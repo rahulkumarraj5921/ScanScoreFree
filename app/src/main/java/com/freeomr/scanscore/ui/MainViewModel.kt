@@ -7,7 +7,6 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.freeomr.scanscore.ScanScoreApp
 import com.freeomr.scanscore.data.export.BackupRestoreManager
-import com.freeomr.scanscore.data.export.McqPaperPdfGenerator
 import com.freeomr.scanscore.data.export.OmrPdfGenerator
 import com.freeomr.scanscore.data.export.ReportOptions
 import com.freeomr.scanscore.data.export.ReportPdfGenerator
@@ -15,20 +14,14 @@ import com.freeomr.scanscore.data.export.ShareAndExportHelper
 import com.freeomr.scanscore.data.local.AnswerKeyEntity
 import com.freeomr.scanscore.data.local.ExamEntity
 import com.freeomr.scanscore.data.local.JsonCodec
-import com.freeomr.scanscore.data.local.McqItemEntity
 import com.freeomr.scanscore.data.local.ScanResultEntity
-import com.freeomr.scanscore.data.local.SchoolClassEntity
-import com.freeomr.scanscore.data.local.StudentEntity
 import com.freeomr.scanscore.data.local.WorkspaceEntity
 import com.freeomr.scanscore.domain.model.AttendanceStatus
 import com.freeomr.scanscore.domain.model.CancelMode
 import com.freeomr.scanscore.domain.model.ClassAnalysisSummary
 import com.freeomr.scanscore.domain.model.ExamConfig
-import com.freeomr.scanscore.domain.model.McqQuestion
-import com.freeomr.scanscore.domain.model.MultiSetPaperBundle
 import com.freeomr.scanscore.domain.model.OmrReadResult
 import com.freeomr.scanscore.domain.omr.GradingEngine
-import com.freeomr.scanscore.domain.omr.OfflineMcqEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,24 +56,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val allAnswerKeys: StateFlow<List<AnswerKeyEntity>> = repository.allAnswerKeys
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val allClasses: StateFlow<List<SchoolClassEntity>> = repository.allClasses
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val allStudents: StateFlow<List<StudentEntity>> = repository.allStudents
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
     val allScanResults: StateFlow<List<ScanResultEntity>> = repository.allScanResults
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val allMcqs: StateFlow<List<McqItemEntity>> = repository.allMcqs
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val workspaceExams: StateFlow<List<ExamEntity>> = combine(allExams, selectedWorkspaceId) { exams, wsId ->
         exams.filter { it.workspaceId == wsId }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
-
-    val workspaceClasses: StateFlow<List<SchoolClassEntity>> = combine(allClasses, selectedWorkspaceId) { classes, wsId ->
-        classes.filter { it.workspaceId == wsId }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val currentWorkspace: StateFlow<WorkspaceEntity?> = combine(workspaces, selectedWorkspaceId) { list, wsId ->
@@ -113,8 +93,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun observeAnswerKeys(examId: Long): Flow<List<AnswerKeyEntity>> = repository.observeAnswerKeys(examId)
     fun observeScanResults(examId: Long): Flow<List<ScanResultEntity>> = repository.observeScanResults(examId)
     fun observeScanResult(scanId: Long): Flow<ScanResultEntity?> = repository.observeScanResult(scanId)
-    fun observeStudents(classId: Long): Flow<List<StudentEntity>> = repository.observeStudents(classId)
-    fun observeClass(classId: Long): Flow<SchoolClassEntity?> = repository.observeClass(classId)
 
     fun saveExam(config: ExamConfig, onSaved: (Long) -> Unit = {}) {
         viewModelScope.launch {
@@ -209,58 +187,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun markStudentAbsent(examId: Long, student: StudentEntity) {
+    fun markRollAbsent(examId: Long, rollNumber: String, name: String) {
         viewModelScope.launch {
-            repository.markStudentAbsent(examId, student)
-            _statusMessage.value = "${student.name} marked absent"
-        }
-    }
-
-    fun saveClass(name: String, section: String, subject: String) {
-        viewModelScope.launch {
-            repository.saveClass(
-                SchoolClassEntity(
-                    workspaceId = selectedWorkspaceId.value,
-                    name = name,
-                    section = section,
-                    subject = subject
-                )
-            )
-            _statusMessage.value = "Class '$name' added"
-        }
-    }
-
-    fun deleteClass(schoolClass: SchoolClassEntity) {
-        viewModelScope.launch {
-            repository.deleteClass(schoolClass)
-            _statusMessage.value = "Class deleted"
-        }
-    }
-
-    fun saveStudent(classId: Long, name: String, rollNumber: String, parentPhone: String) {
-        viewModelScope.launch {
-            repository.saveStudent(
-                StudentEntity(
-                    classId = classId,
-                    name = name,
-                    rollNumber = rollNumber,
-                    parentPhone = parentPhone
-                )
-            )
-            _statusMessage.value = "Student '$name' saved"
-        }
-    }
-
-    fun importStudentsBulk(classId: Long, rawLines: String) {
-        viewModelScope.launch {
-            val count = repository.importStudentsBulk(classId, rawLines)
-            _statusMessage.value = if (count > 0) "Imported $count students" else "No valid rows found (use Roll, Name)"
-        }
-    }
-
-    fun deleteStudent(student: StudentEntity) {
-        viewModelScope.launch {
-            repository.deleteStudent(student)
+            repository.markRollAbsent(examId, rollNumber, name)
+            _statusMessage.value = "Roll $rollNumber marked absent"
         }
     }
 
@@ -352,73 +282,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             ShareAndExportHelper.openOrPrintPdf(context, file)
-        }
-    }
-
-    fun saveMcqQuestion(question: McqQuestion) {
-        viewModelScope.launch {
-            repository.saveMcq(question)
-            _statusMessage.value = "Question added to offline bank"
-        }
-    }
-
-    fun deleteMcq(item: McqItemEntity) {
-        viewModelScope.launch {
-            repository.deleteMcq(item)
-        }
-    }
-
-    fun generateMultiSetPaperAndExam(
-        context: Context,
-        title: String,
-        subject: String,
-        className: String,
-        selectedQuestions: List<McqQuestion>,
-        setCount: Int,
-        positiveMarks: Double,
-        negativeMarks: Double,
-        createExamInApp: Boolean,
-        exportPdf: Boolean,
-        onExamCreated: (Long) -> Unit = {}
-    ) {
-        viewModelScope.launch {
-            val bundle: MultiSetPaperBundle = withContext(Dispatchers.Default) {
-                OfflineMcqEngine.generateMultiSetPaper(
-                    title = title,
-                    subject = subject,
-                    className = className,
-                    questions = selectedQuestions,
-                    setCount = setCount
-                )
-            }
-            if (createExamInApp) {
-                val config = ExamConfig(
-                    workspaceId = selectedWorkspaceId.value,
-                    title = title,
-                    subject = subject,
-                    className = className,
-                    questionCount = selectedQuestions.size.coerceIn(1, 200),
-                    optionCount = (selectedQuestions.maxOfOrNull { it.options.size } ?: 4).coerceIn(4, 5),
-                    setCount = setCount,
-                    markingScheme = com.freeomr.scanscore.domain.model.MarkingScheme(
-                        positiveMarks = positiveMarks,
-                        negativeMarks = negativeMarks
-                    )
-                )
-                val examId = repository.saveExam(config)
-                for (paperSet in bundle.sets) {
-                    val topics = paperSet.items.associate { it.setQuestionNumber to it.topic }
-                    repository.saveAnswerKey(examId, paperSet.setCode, paperSet.answerKey, topics)
-                }
-                _statusMessage.value = "Created exam & ${bundle.sets.size} shuffled answer keys!"
-                onExamCreated(examId)
-            }
-            if (exportPdf) {
-                val pdfFile = withContext(Dispatchers.IO) {
-                    McqPaperPdfGenerator.generatePaperBundlePdf(context, bundle)
-                }
-                ShareAndExportHelper.openOrPrintPdf(context, pdfFile)
-            }
         }
     }
 

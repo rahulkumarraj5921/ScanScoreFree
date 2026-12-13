@@ -22,18 +22,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Backup
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
-import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Print
-import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Button
@@ -77,9 +74,7 @@ fun HomeScreen(
     scans: List<ScanResultEntity>,
     onAddExam: () -> Unit,
     onOpenExams: () -> Unit,
-    onOpenClasses: () -> Unit,
     onManageOrg: () -> Unit,
-    onOpenMcqStudio: () -> Unit,
     onOpenAnalytics: () -> Unit,
     onPrintOmr: () -> Unit,
     onOpenScanTips: () -> Unit,
@@ -89,13 +84,10 @@ fun HomeScreen(
     val gridItems = listOf(
         HomeTileItem("Add Exam", Icons.Rounded.AddCircle, Color(0xFF1A9E5A), Color(0xFFE6F5EC), onAddExam),
         HomeTileItem("Exams", Icons.Rounded.Description, Color(0xFFE08B00), Color(0xFFFFF3DC), onOpenExams),
-        HomeTileItem("Classes", Icons.Rounded.Groups, Color(0xFF2563EB), Color(0xFFE8F0FE), onOpenClasses),
-        HomeTileItem("Manage Org", Icons.Rounded.School, Color(0xFFD97706), Color(0xFFFEF3C7), onManageOrg),
-        HomeTileItem("MCQ Studio", Icons.Rounded.Quiz, Color(0xFF6B46B5), Color(0xFFEDE7F8), onOpenMcqStudio),
-        HomeTileItem("Analytics", Icons.Rounded.BarChart, Color(0xFF059669), Color(0xFFD1FAE5), onOpenAnalytics),
         HomeTileItem("Print OMR", Icons.Rounded.Print, Color(0xFF0284C7), Color(0xFFE0F2FE), onPrintOmr),
-        HomeTileItem("Scan tips", Icons.Rounded.Lightbulb, Color(0xFF0D9488), Color(0xFFCCFBF1), onOpenScanTips),
-        HomeTileItem("Backup & Export", Icons.Rounded.Backup, Color(0xFFDC2626), Color(0xFFFEE2E2), onOpenBackup)
+        HomeTileItem("Analytics", Icons.Rounded.BarChart, Color(0xFF059669), Color(0xFFD1FAE5), onOpenAnalytics),
+        HomeTileItem("Manage Org", Icons.Rounded.School, Color(0xFFD97706), Color(0xFFFEF3C7), onManageOrg),
+        HomeTileItem("Scan tips", Icons.Rounded.Lightbulb, Color(0xFF0D9488), Color(0xFFCCFBF1), onOpenScanTips)
     )
 
     LazyColumn(

@@ -39,7 +39,6 @@ import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -73,7 +72,6 @@ import androidx.compose.ui.unit.sp
 import com.freeomr.scanscore.data.export.ShareAndExportHelper
 import com.freeomr.scanscore.data.local.ExamEntity
 import com.freeomr.scanscore.data.local.ScanResultEntity
-import com.freeomr.scanscore.data.local.StudentEntity
 import com.freeomr.scanscore.domain.model.AttendanceStatus
 import com.freeomr.scanscore.domain.model.CancelMode
 import com.freeomr.scanscore.domain.model.ClassAnalysisSummary
@@ -97,14 +95,13 @@ private enum class ResultSortMode(val label: String) {
 fun ExamResultsScreen(
     examEntity: ExamEntity,
     scans: List<ScanResultEntity>,
-    allStudents: List<StudentEntity>,
     analysis: ClassAnalysisSummary,
     onBack: () -> Unit,
     onOpenReportStudio: (Long?) -> Unit,
     onOpenScanResult: (Long) -> Unit,
     onScanMore: () -> Unit,
     onExportCsv: () -> Unit,
-    onMarkAbsent: (StudentEntity) -> Unit,
+    onMarkRollAbsent: (rollNumber: String, name: String) -> Unit,
     onToggleCancelQuestion: (Int, CancelMode?) -> Unit,
     onDeleteScan: (ScanResultEntity) -> Unit
 ) {
@@ -362,8 +359,8 @@ fun ExamResultsScreen(
             }
         } else {
             // CLASS ANALYSIS & ITEM DIAGNOSTICS TAB (mirrors analysis.webp)
-            val totalStudentsCount = maxOf(allStudents.size, presentScans.size + absentScans.size)
-            val awaitingCount = (totalStudentsCount - presentScans.size - absentScans.size).coerceAtLeast(0)
+            val totalStudentsCount = presentScans.size + absentScans.size
+            val awaitingCount = 0
 
             LazyColumn(
                 contentPadding = PaddingValues(16.dp),
@@ -601,42 +598,57 @@ fun ExamResultsScreen(
     }
 
     if (showAttendanceDialog) {
-        val absentIds = absentScans.mapNotNull { it.studentId }.toSet()
-        val presentIds = presentScans.mapNotNull { it.studentId }.toSet()
+        var absentRoll by remember { mutableStateOf("") }
+        var absentName by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { showAttendanceDialog = false },
-            title = { Text("Take Attendance") },
+            title = { Text("Exam Attendance") },
             text = {
-                if (allStudents.isEmpty()) {
-                    Text("Add students inside Classes first to mark absent candidates.")
-                } else {
-                    LazyColumn(modifier = Modifier.height(280.dp)) {
-                        itemsIndexed(allStudents) { _, st ->
-                            val isAbsent = st.id in absentIds
-                            val isPresent = st.id in presentIds || presentScans.any { it.rollNumber == st.rollNumber }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clickable { if (!isPresent) onMarkAbsent(st) }
-                                    .padding(vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(
-                                    checked = isAbsent,
-                                    enabled = !isPresent,
-                                    onCheckedChange = { if (!isPresent) onMarkAbsent(st) }
-                                )
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text("${st.name} (${st.rollNumber})", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                                    Text(
-                                        when {
-                                            isPresent -> "Graded"
-                                            isAbsent -> "Marked Absent"
-                                            else -> "Tap to mark Absent"
-                                        },
-                                        fontSize = 12.sp,
-                                        color = if (isPresent) ScanColors.PassGreen else ScanColors.MutedText
-                                    )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        "Graded: ${presentScans.size} • Marked Absent: ${absentScans.size}",
+                        fontSize = 13.sp,
+                        color = ScanColors.MutedText
+                    )
+                    OutlinedTextField(
+                        value = absentRoll,
+                        onValueChange = { absentRoll = it },
+                        label = { Text("Absent Roll Number") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = absentName,
+                        onValueChange = { absentName = it },
+                        label = { Text("Student Name (Optional)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            if (absentRoll.isNotBlank()) {
+                                onMarkRollAbsent(absentRoll.trim(), absentName.trim())
+                                absentRoll = ""
+                                absentName = ""
+                            }
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("Mark Roll Absent")
+                    }
+                    if (absentScans.isNotEmpty()) {
+                        LazyColumn(modifier = Modifier.height(140.dp)) {
+                            itemsIndexed(absentScans) { _, ab ->
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("${ab.studentNameSnapshot} (Roll ${ab.rollNumber})", fontSize = 13.sp)
+                                    IconButton(onClick = { onDeleteScan(ab) }, modifier = Modifier.size(28.dp)) {
+                                        Icon(Icons.Rounded.Delete, contentDescription = "Remove", tint = ScanColors.WrongRed, modifier = Modifier.size(16.dp))
+                                    }
                                 }
                             }
                         }

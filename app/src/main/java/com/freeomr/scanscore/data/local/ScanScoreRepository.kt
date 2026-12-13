@@ -237,16 +237,17 @@ class ScanScoreRepository(
         db.scanResultDao().delete(scan)
     }
 
-    suspend fun markStudentAbsent(examId: Long, student: StudentEntity) = withContext(Dispatchers.IO) {
+    suspend fun markRollAbsent(examId: Long, rollNumber: String, name: String) = withContext(Dispatchers.IO) {
+        val cleanRoll = rollNumber.trim()
+        val cleanName = name.trim().ifBlank { "Student $cleanRoll" }
         val existing = db.scanResultDao().getByExam(examId)
-            .firstOrNull { it.studentId == student.id || it.rollNumber == student.rollNumber }
+            .firstOrNull { it.rollNumber == cleanRoll && cleanRoll.isNotEmpty() }
         if (existing == null) {
             db.scanResultDao().insert(
                 ScanResultEntity(
                     examId = examId,
-                    studentId = student.id,
-                    studentNameSnapshot = student.name,
-                    rollNumber = student.rollNumber,
+                    studentNameSnapshot = cleanName,
+                    rollNumber = cleanRoll,
                     attendanceStatus = AttendanceStatus.ABSENT.name
                 )
             )

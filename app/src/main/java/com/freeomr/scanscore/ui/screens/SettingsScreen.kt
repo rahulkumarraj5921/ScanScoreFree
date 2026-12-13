@@ -46,7 +46,6 @@ import com.freeomr.scanscore.ui.theme.ScanColors
 fun SettingsScreen(
     examsCount: Int,
     scansCount: Int,
-    studentsCount: Int,
     onManageOrg: () -> Unit,
     onExportBackup: () -> Unit,
     onRestoreBackup: (Uri) -> Unit,
@@ -85,7 +84,7 @@ fun SettingsScreen(
                             color = ScanColors.EmeraldPrimary
                         )
                         Text(
-                            "Stored locally: $examsCount exams • $scansCount scanned sheets • $studentsCount students",
+                            "Stored locally: $examsCount exams • $scansCount scanned sheets",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = ScanColors.EmeraldDark

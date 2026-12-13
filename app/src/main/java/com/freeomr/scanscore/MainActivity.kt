@@ -21,9 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Description
-import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
@@ -62,13 +60,10 @@ import com.freeomr.scanscore.ui.components.BrandSplashScreen
 import com.freeomr.scanscore.ui.components.WorkspaceSwitcherPill
 import com.freeomr.scanscore.ui.screens.AddExamScreen
 import com.freeomr.scanscore.ui.screens.AnswerKeyScreen
-import com.freeomr.scanscore.ui.screens.ClassDetailScreen
-import com.freeomr.scanscore.ui.screens.ClassesScreen
 import com.freeomr.scanscore.ui.screens.ExamResultsScreen
 import com.freeomr.scanscore.ui.screens.ExamsScreen
 import com.freeomr.scanscore.ui.screens.HomeScreen
 import com.freeomr.scanscore.ui.screens.ManageOrgScreen
-import com.freeomr.scanscore.ui.screens.McqStudioScreen
 import com.freeomr.scanscore.ui.screens.ReportStudioScreen
 import com.freeomr.scanscore.ui.screens.ScanResultScreen
 import com.freeomr.scanscore.ui.screens.ScanTipsScreen
@@ -80,8 +75,6 @@ import com.freeomr.scanscore.ui.theme.ScanScoreTheme
 private object Routes {
     const val HOME = "home"
     const val EXAMS = "exams"
-    const val CLASSES = "classes"
-    const val MCQ_STUDIO = "mcq_studio"
     const val SETTINGS = "settings"
 
     const val ADD_EXAM = "add_exam?examId={examId}"
@@ -90,7 +83,6 @@ private object Routes {
     const val SCAN_RESULT = "scan_result/{examId}/{scanId}"
     const val EXAM_RESULTS = "exam_results/{examId}"
     const val REPORT_STUDIO = "report_studio/{examId}?scanId={scanId}"
-    const val CLASS_DETAIL = "class_detail/{classId}"
     const val MANAGE_ORG = "manage_org"
     const val SCAN_TIPS = "scan_tips"
 
@@ -100,7 +92,6 @@ private object Routes {
     fun scanResult(examId: Long, scanId: Long) = "scan_result/$examId/$scanId"
     fun examResults(examId: Long) = "exam_results/$examId"
     fun reportStudio(examId: Long, scanId: Long? = null) = "report_studio/$examId?scanId=${scanId ?: -1L}"
-    fun classDetail(classId: Long) = "class_detail/$classId"
 }
 
 private data class BottomNavTab(
@@ -132,10 +123,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
     val currentWorkspace by vm.currentWorkspace.collectAsStateWithLifecycle()
     val workspaceExams by vm.workspaceExams.collectAsStateWithLifecycle()
     val allAnswerKeys by vm.allAnswerKeys.collectAsStateWithLifecycle()
-    val workspaceClasses by vm.workspaceClasses.collectAsStateWithLifecycle()
-    val allStudents by vm.allStudents.collectAsStateWithLifecycle()
     val allScanResults by vm.allScanResults.collectAsStateWithLifecycle()
-    val allMcqs by vm.allMcqs.collectAsStateWithLifecycle()
     val scannedKeyHolder by vm.scannedKeyHolder.collectAsStateWithLifecycle()
     val statusMsg by vm.statusMessage.collectAsStateWithLifecycle()
 
@@ -156,8 +144,6 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
     val topTabs = listOf(
         BottomNavTab(Routes.HOME, "Home", Icons.Rounded.Home),
         BottomNavTab(Routes.EXAMS, "Exams", Icons.Rounded.Description),
-        BottomNavTab(Routes.CLASSES, "Classes", Icons.Rounded.Groups),
-        BottomNavTab(Routes.MCQ_STUDIO, "MCQ Studio", Icons.Rounded.Quiz),
         BottomNavTab(Routes.SETTINGS, "Settings", Icons.Rounded.Settings)
     )
     val showBottomChrome = currentRoute in topTabs.map { it.route }
@@ -168,7 +154,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
         bottomBar = {
             if (showBottomChrome) {
                 Column(modifier = Modifier.fillMaxWidth()) {
-                    if (currentRoute == Routes.HOME || currentRoute == Routes.EXAMS || currentRoute == Routes.CLASSES) {
+                    if (currentRoute == Routes.HOME || currentRoute == Routes.EXAMS) {
                         WorkspaceSwitcherPill(
                             workspaces = workspaces,
                             selectedWorkspaceId = selectedWorkspaceId,
@@ -215,9 +201,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                         scans = allScanResults,
                         onAddExam = { navController.navigate(Routes.addExam()) },
                         onOpenExams = { navController.navigate(Routes.EXAMS) },
-                        onOpenClasses = { navController.navigate(Routes.CLASSES) },
                         onManageOrg = { navController.navigate(Routes.MANAGE_ORG) },
-                        onOpenMcqStudio = { navController.navigate(Routes.MCQ_STUDIO) },
                         onOpenAnalytics = {
                             when {
                                 workspaceExams.isEmpty() -> navController.navigate(Routes.addExam())
@@ -263,43 +247,10 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                     )
                 }
 
-                composable(Routes.CLASSES) {
-                    ClassesScreen(
-                        classes = workspaceClasses,
-                        allStudents = allStudents,
-                        onAddClass = { n, sec, subj -> vm.saveClass(n, sec, subj) },
-                        onDeleteClass = { vm.deleteClass(it) },
-                        onOpenClassDetail = { id -> navController.navigate(Routes.classDetail(id)) }
-                    )
-                }
-
-                composable(Routes.MCQ_STUDIO) {
-                    McqStudioScreen(
-                        mcqItems = allMcqs,
-                        onAddMcq = { vm.saveMcqQuestion(it) },
-                        onDeleteMcq = { vm.deleteMcq(it) },
-                        onGenerateBundleAndExam = { title, subj, cls, selected, sets, createExam, exportPdf ->
-                            vm.generateMultiSetPaperAndExam(
-                                context = context,
-                                title = title,
-                                subject = subj,
-                                className = cls,
-                                selectedQuestions = selected,
-                                setCount = sets,
-                                positiveMarks = 1.0,
-                                negativeMarks = 0.0,
-                                createExamInApp = createExam,
-                                exportPdf = exportPdf
-                            )
-                        }
-                    )
-                }
-
                 composable(Routes.SETTINGS) {
                     SettingsScreen(
                         examsCount = workspaceExams.size,
                         scansCount = allScanResults.size,
-                        studentsCount = allStudents.size,
                         onManageOrg = { navController.navigate(Routes.MANAGE_ORG) },
                         onExportBackup = { vm.exportFullBackup(context) },
                         onRestoreBackup = { uri -> vm.restoreFullBackup(context, uri) },
@@ -421,7 +372,6 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                         ExamResultsScreen(
                             examEntity = exam,
                             scans = scans,
-                            allStudents = allStudents,
                             analysis = analysis,
                             onBack = { navController.popBackStack() },
                             onOpenReportStudio = { scanId ->
@@ -432,7 +382,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                             },
                             onScanMore = { navController.navigate(Routes.scanner(examId)) },
                             onExportCsv = { vm.exportCsvResults(context, exam.toDomain(), scans) },
-                            onMarkAbsent = { student -> vm.markStudentAbsent(examId, student) },
+                            onMarkRollAbsent = { roll, name -> vm.markRollAbsent(examId, roll, name) },
                             onToggleCancelQuestion = { qNum, mode -> vm.toggleCancelQuestion(examId, qNum, mode) },
                             onDeleteScan = { vm.deleteScanResult(it) }
                         )
@@ -468,25 +418,6 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                                     selectedScan = selScan
                                 )
                             }
-                        )
-                    }
-                }
-
-                composable(
-                    route = Routes.CLASS_DETAIL,
-                    arguments = listOf(navArgument("classId") { type = NavType.LongType })
-                ) { entry ->
-                    val classId = entry.arguments?.getLong("classId") ?: 0L
-                    val cls by vm.observeClass(classId).collectAsStateWithLifecycle(initialValue = null)
-                    val students by vm.observeStudents(classId).collectAsStateWithLifecycle(initialValue = emptyList())
-                    cls?.let { schoolClass ->
-                        ClassDetailScreen(
-                            schoolClass = schoolClass,
-                            students = students,
-                            onBack = { navController.popBackStack() },
-                            onAddStudent = { name, roll, phone -> vm.saveStudent(classId, name, roll, phone) },
-                            onBulkImport = { raw -> vm.importStudentsBulk(classId, raw) },
-                            onDeleteStudent = { vm.deleteStudent(it) }
                         )
                     }
                 }

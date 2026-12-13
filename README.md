@@ -3,7 +3,7 @@
 An open, **100% free & offline** Android Studio (Kotlin + Jetpack Compose + Material 3) OMR answer sheet scanner, adaptive A4 OMR PDF generator, exam grader, analytics dashboard, and Report Studio — with **all paywalls, subscriptions, and credit limits completely removed**.
 
 **Developer:** Rahul Kumar Raj (`rahulkumarrajak592@gmail.com`)  
-**Version:** `1.2.0`
+**Version:** `1.3.0`
 
 ## All Features Unlocked (Zero Subscriptions, Zero Ads)
 - **Adaptive Space-Compressing A4 OMR Sheet PDF Generator** (`OmrPdfGenerator`):
@@ -11,7 +11,7 @@ An open, **100% free & offline** Android Studio (Kotlin + Jetpack Compose + Mate
   - Royal Blue & black high-contrast registration frame, L-brackets, timing rails, corner anchor squares, orientation finder dot, shaded student/roll boxes, and candidate/invigilator signatures
   - Supports **Hindi & English coaching names** with circular white-label coaching logo and customizable sheet accent color (`Royal Blue`, `Emerald`, `Crimson`, `Slate`)
 - **High-Accuracy On-Device Computer Vision OMR Scanner** (`CameraX` + `OmrVisionEngine`):
-  - Multi-feature bubble fill scorer (normalized darkness + dark-pixel coverage with 8-point local paper-white estimation)
+  - Multi-feature bubble fill scorer with sheet-wide blank baseline & strict multi-mark rejection (partial 2nd marks, tied marks, and all-4-filled rows are strictly flagged `MULTI` and graded wrong)
   - 2-pass 4-corner fiducial detection + 8-DOF projective perspective straightening + automatic 180° rotation correction
   - Auto-capture continuous batch scanning + Manual shutter + Gallery image import
   - Automatic Roll Number (`2–8` digits) and Paper Set (`A–J`) detection + tap-to-correct bubble verification

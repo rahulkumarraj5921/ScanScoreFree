@@ -564,10 +564,10 @@ object OmrVisionEngine {
         refs.sort()
         // 6th sample (~75th percentile) resists neighbor marks while accurately reflecting local lighting
         val paperWhite = refs[5].coerceAtLeast(80f)
-        val darkCutoff = paperWhite * 0.74f
+        val darkCutoff = paperWhite * 0.75f
 
-        val r = max(2f, rPx * 0.66f)
-        val step = max(0.85f, r / 4.0f)
+        val r = max(2f, rPx * 0.67f)
+        val step = max(0.70f, r / 5.0f)
         var lumSum = 0f
         var darkCount = 0
         var totalCount = 0
@@ -653,16 +653,43 @@ object OmrVisionEngine {
         canonToSrc: DoubleArray,
         layout: OmrTemplateLayout
     ): List<QuestionBubbleRead> {
-        return layout.questionRows.map { row ->
-            val fills = row.bubbles.map { sampleBubbleFill(pixels, w, h, canonToSrc, it) }
-            val rowBaseline = fills.minOrNull() ?: 0f
+        val allRowFills = layout.questionRows.map { row ->
+            row.bubbles.map { sampleBubbleFill(pixels, w, h, canonToSrc, it) }
+        }
+        // Sheet-wide empty-bubble baseline (30th percentile of row minimums) resists rows where all bubbles are filled
+        val rowMins = allRowFills.mapNotNull { it.minOrNull() }.sorted()
+        val sheetBlankRef = if (rowMins.isNotEmpty()) {
+            rowMins[(rowMins.size * 0.30f).toInt().coerceIn(0, rowMins.lastIndex)].coerceAtMost(0.14f)
+        } else 0.06f
+
+        return layout.questionRows.mapIndexed { rowIdx, row ->
+            val fills = allRowFills[rowIdx]
+            val rowMin = fills.minOrNull() ?: 0f
+            val effectiveBlank = min(rowMin, sheetBlankRef + 0.035f)
             val sorted = fills.mapIndexed { idx, v -> idx to v }.sortedByDescending { it.second }
             val bestVal = sorted[0].second
             val secondVal = sorted.getOrNull(1)?.second ?: 0f
 
-            // Adaptive mark threshold per question row
-            val marked = fills.mapIndexedNotNull { idx, v ->
-                if (v >= 0.20f && (v - rowBaseline) >= 0.13f) idx else null
+            // Primary filled bubbles clearly above both absolute darkness and empty baseline
+            val primaryMarked = fills.mapIndexedNotNull { idx, v ->
+                if (v >= 0.19f && (v - effectiveBlank) >= 0.115f) idx else null
+            }
+
+            // Secondary multi-mark pass: catch partial fills, lighter pen/pencil marks, ticks, or crosses on extra bubbles
+            val secondaryMarked = fills.mapIndexedNotNull { idx, v ->
+                if (v >= 0.175f && (v - effectiveBlank) >= 0.095f) idx else null
+            }
+
+            var marked = when {
+                primaryMarked.isNotEmpty() && secondaryMarked.size > primaryMarked.size -> secondaryMarked
+                primaryMarked.isNotEmpty() -> primaryMarked
+                secondaryMarked.size > 1 -> secondaryMarked
+                else -> emptyList()
+            }
+
+            // Anti-tie guard: if top two bubbles are nearly tied and noticeably darker than blank, treat as MULTI
+            if (marked.size == 1 && (bestVal - secondVal) < 0.07f && secondVal >= (effectiveBlank + 0.055f) && sorted.size > 1) {
+                marked = listOf(marked[0], sorted[1].first).distinct().sorted()
             }
 
             val state: BubbleState
@@ -673,7 +700,7 @@ object OmrVisionEngine {
                 marked.size > 1 -> {
                     state = BubbleState.MULTI
                     selected = null
-                    confidence = 0.4f
+                    confidence = 0.25f
                 }
                 marked.size == 1 -> {
                     val margin = bestVal - secondVal
@@ -688,8 +715,8 @@ object OmrVisionEngine {
                     }
                 }
                 else -> {
-                    // Check if there is a borderline faint pencil mark worth flagging as DOUBTFUL
-                    if (bestVal >= 0.14f && (bestVal - rowBaseline) >= 0.085f && (bestVal - secondVal) >= 0.06f) {
+                    // Check if there is a single borderline faint pencil mark worth flagging as DOUBTFUL
+                    if (bestVal >= 0.14f && (bestVal - effectiveBlank) >= 0.085f && (bestVal - secondVal) >= 0.06f) {
                         state = BubbleState.DOUBTFUL
                         selected = sorted[0].first
                         confidence = 0.35f

@@ -3,6 +3,10 @@ package com.freeomr.scanscore.ui.components
 import android.graphics.BitmapFactory
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -20,10 +24,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Person
@@ -33,6 +39,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,11 +51,17 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -72,59 +85,117 @@ fun ScanScoreBrandLogo(
         val w = this.size.width
         val h = this.size.height
 
-        // Rounded outer badge
+        // Smooth Deep Emerald -> Royal Blue diagonal badge (no hard seam)
         drawRoundRect(
             brush = Brush.linearGradient(
-                colors = listOf(Color(0xFF1557A0), Color(0xFF154738))
+                colors = listOf(Color(0xFF0A2E23), Color(0xFF13483A), Color(0xFF1557A0)),
+                start = Offset.Zero,
+                end = Offset(w, h)
             ),
-            cornerRadius = CornerRadius(w * 0.24f, h * 0.24f),
+            cornerRadius = CornerRadius(w * 0.25f, h * 0.25f),
             size = Size(w, h)
         )
 
-        // Inner white OMR sheet card
-        val sheetL = w * 0.22f
-        val sheetT = h * 0.16f
-        val sheetW = w * 0.56f
-        val sheetH = h * 0.68f
+        // Subtle ambient center highlight
+        drawCircle(
+            brush = Brush.radialGradient(
+                colors = listOf(Color.White.copy(alpha = 0.14f), Color.Transparent),
+                center = Offset(w * 0.5f, h * 0.48f),
+                radius = w * 0.44f
+            ),
+            radius = w * 0.44f,
+            center = Offset(w * 0.5f, h * 0.48f)
+        )
+
+        // 4 Camera Scanner Viewfinder Corner Brackets
+        val bkStroke = w * 0.036f
+        val bkL = w * 0.15f
+        val bkR = w * 0.85f
+        val bkLen = w * 0.12f
+        val mintStroke = Stroke(width = bkStroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+        fun drawBracket(path: Path, color: Color) {
+            drawPath(path = path, color = color, style = mintStroke)
+        }
+        drawBracket(Path().apply { moveTo(bkL, bkL + bkLen); lineTo(bkL, bkL); lineTo(bkL + bkLen, bkL) }, Color(0xFF6EE7B7))
+        drawBracket(Path().apply { moveTo(bkR - bkLen, bkL); lineTo(bkR, bkL); lineTo(bkR, bkL + bkLen) }, Color(0xFF7DD3FC))
+        drawBracket(Path().apply { moveTo(bkL, bkR - bkLen); lineTo(bkL, bkR); lineTo(bkL + bkLen, bkR) }, Color(0xFF7DD3FC))
+        drawBracket(Path().apply { moveTo(bkR - bkLen, bkR); lineTo(bkR, bkR); lineTo(bkR, bkR - bkLen) }, Color(0xFF6EE7B7))
+
+        // Drop shadow + Crisp white A4 OMR card
+        val sheetL = w * 0.26f
+        val sheetT = h * 0.19f
+        val sheetW = w * 0.48f
+        val sheetH = h * 0.61f
+        drawRoundRect(
+            color = Color(0xFF041510).copy(alpha = 0.36f),
+            topLeft = Offset(sheetL + w * 0.02f, sheetT + h * 0.025f),
+            size = Size(sheetW, sheetH),
+            cornerRadius = CornerRadius(w * 0.06f, h * 0.06f)
+        )
         drawRoundRect(
             color = Color.White,
             topLeft = Offset(sheetL, sheetT),
             size = Size(sheetW, sheetH),
-            cornerRadius = CornerRadius(w * 0.08f, h * 0.08f)
+            cornerRadius = CornerRadius(w * 0.06f, h * 0.06f)
         )
 
-        // Top sheet header bar
-        drawRect(
+        // Royal Blue header bar inside sheet
+        drawRoundRect(
             color = Color(0xFF1557A0),
-            topLeft = Offset(sheetL + sheetW * 0.14f, sheetT + sheetH * 0.12f),
-            size = Size(sheetW * 0.72f, sheetH * 0.12f)
+            topLeft = Offset(sheetL + sheetW * 0.12f, sheetT + sheetH * 0.10f),
+            size = Size(sheetW * 0.76f, sheetH * 0.11f),
+            cornerRadius = CornerRadius(w * 0.02f, h * 0.02f)
         )
 
-        // Bubble grid (3x3)
-        val dotR = w * 0.042f
+        // 3x3 OMR Bubble Grid
+        val dotR = w * 0.039f
         for (r in 0 until 3) {
             for (c in 0 until 3) {
                 val cx = sheetL + sheetW * (0.24f + c * 0.26f)
-                val cy = sheetT + sheetH * (0.38f + r * 0.19f)
+                val cy = sheetT + sheetH * (0.37f + r * 0.20f)
                 val isMarked = (r == 0 && c == 2) || (r == 1 && c == 1) || (r == 2 && c == 0)
                 if (isMarked) {
-                    drawCircle(color = Color(0xFF1A9E5A), radius = dotR * 1.15f, center = Offset(cx, cy))
+                    val markColor = if (r == 1) Color(0xFF16A34A) else Color(0xFF1557A0)
+                    drawCircle(color = markColor, radius = dotR * 1.12f, center = Offset(cx, cy))
                 } else {
                     drawCircle(
-                        color = Color(0xFF94A3B8),
+                        color = Color(0xFFCBD5E1),
                         radius = dotR,
                         center = Offset(cx, cy),
-                        style = Stroke(width = w * 0.02f)
+                        style = Stroke(width = w * 0.022f)
                     )
                 }
             }
         }
 
-        // Laser scan bar
+        // Glowing Laser Scan Halo + Crisp Beam
         drawRect(
+            color = Color(0xFF4ADE80).copy(alpha = 0.28f),
+            topLeft = Offset(w * 0.16f, h * 0.455f),
+            size = Size(w * 0.68f, h * 0.08f)
+        )
+        drawLine(
             color = Color(0xFF22C55E),
-            topLeft = Offset(w * 0.13f, h * 0.49f),
-            size = Size(w * 0.74f, h * 0.045f)
+            start = Offset(w * 0.14f, h * 0.495f),
+            end = Offset(w * 0.86f, h * 0.495f),
+            strokeWidth = w * 0.032f,
+            cap = StrokeCap.Round
+        )
+
+        // Bottom-right Verified Check Badge
+        val badgeCenter = Offset(w * 0.72f, h * 0.74f)
+        drawCircle(color = Color.White, radius = w * 0.118f, center = badgeCenter)
+        drawCircle(color = Color(0xFF16A34A), radius = w * 0.095f, center = badgeCenter)
+        val checkPath = Path().apply {
+            moveTo(badgeCenter.x - w * 0.045f, badgeCenter.y + h * 0.002f)
+            lineTo(badgeCenter.x - w * 0.012f, badgeCenter.y + h * 0.036f)
+            lineTo(badgeCenter.x + w * 0.050f, badgeCenter.y - h * 0.032f)
+        }
+        drawPath(
+            path = checkPath,
+            color = Color.White,
+            style = Stroke(width = w * 0.028f, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
     }
 }
@@ -167,13 +238,23 @@ fun BrandSplashScreen(
     workspace: WorkspaceEntity?,
     onFinished: () -> Unit
 ) {
-    val scale = remember { Animatable(0.84f) }
+    val scale = remember { Animatable(0.86f) }
     val alpha = remember { Animatable(0f) }
+    val infiniteTransition = rememberInfiniteTransition(label = "splashScan")
+    val scanSweep by infiniteTransition.animateFloat(
+        initialValue = 0.18f,
+        targetValue = 0.82f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "scanSweep"
+    )
 
     LaunchedEffect(Unit) {
-        alpha.animateTo(1f, animationSpec = tween(420, easing = FastOutSlowInEasing))
-        scale.animateTo(1f, animationSpec = tween(480, easing = FastOutSlowInEasing))
-        delay(1350L)
+        alpha.animateTo(1f, animationSpec = tween(380, easing = FastOutSlowInEasing))
+        scale.animateTo(1f, animationSpec = tween(460, easing = FastOutSlowInEasing))
+        delay(1500L)
         onFinished()
     }
 
@@ -182,110 +263,255 @@ fun BrandSplashScreen(
             .fillMaxSize()
             .background(
                 brush = Brush.verticalGradient(
-                    colors = listOf(Color(0xFF0E3328), Color(0xFF154738), Color(0xFF1557A0))
+                    colors = listOf(
+                        Color(0xFF07211A),
+                        Color(0xFF0D382C),
+                        Color(0xFF114A6B),
+                        Color(0xFF1557A0)
+                    )
                 )
             )
             .clickable { onFinished() }
-            .padding(24.dp)
+            .systemBarsPadding()
+            .padding(horizontal = 24.dp, vertical = 18.dp)
     ) {
+        // Subtle ambient radial glow layers for depth
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFF22C55E).copy(alpha = 0.16f), Color.Transparent),
+                    center = Offset(size.width * 0.5f, size.height * 0.36f),
+                    radius = size.width * 0.58f
+                ),
+                radius = size.width * 0.58f,
+                center = Offset(size.width * 0.5f, size.height * 0.36f)
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(Color(0xFF38BDF8).copy(alpha = 0.14f), Color.Transparent),
+                    center = Offset(size.width * 0.82f, size.height * 0.78f),
+                    radius = size.width * 0.50f
+                ),
+                radius = size.width * 0.50f,
+                center = Offset(size.width * 0.82f, size.height * 0.78f)
+            )
+        }
+
+        // Top Clean Status Pill
+        Surface(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .padding(top = 8.dp)
+                .alpha(alpha.value),
+            shape = RoundedCornerShape(50),
+            color = Color.White.copy(alpha = 0.10f),
+            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Icon(
+                    Icons.Rounded.AutoAwesome,
+                    contentDescription = null,
+                    tint = Color(0xFF86EFAC),
+                    modifier = Modifier.size(14.dp)
+                )
+                Text(
+                    text = "100% OFFLINE • FREE FOREVER",
+                    color = Color(0xFFDCFCE7),
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = 0.6.sp
+                )
+            }
+        }
+
+        // Center Brand Showcase with Animated Scanner Halo
         Column(
             modifier = Modifier
                 .align(Alignment.Center)
+                .padding(bottom = 44.dp)
                 .scale(scale.value)
                 .alpha(alpha.value),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            ScanScoreBrandLogo(size = 96.dp)
-            Spacer(Modifier.height(18.dp))
+            Surface(
+                shape = RoundedCornerShape(32.dp),
+                color = Color.White.copy(alpha = 0.08f),
+                border = BorderStroke(1.5.dp, Color(0xFF6EE7B7).copy(alpha = 0.35f)),
+                modifier = Modifier.size(144.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    ScanScoreBrandLogo(size = 110.dp)
+                    // Subtle live scanning laser line sweeping across the logo
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val y = size.height * scanSweep
+                        drawRect(
+                            brush = Brush.horizontalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color(0xFF4ADE80).copy(alpha = 0.38f),
+                                    Color.Transparent
+                                )
+                            ),
+                            topLeft = Offset(size.width * 0.08f, y - 5f),
+                            size = Size(size.width * 0.84f, 10f)
+                        )
+                        drawLine(
+                            color = Color(0xFF86EFAC).copy(alpha = 0.85f),
+                            start = Offset(size.width * 0.12f, y),
+                            end = Offset(size.width * 0.88f, y),
+                            strokeWidth = 2.5f,
+                            cap = StrokeCap.Round
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(22.dp))
             Text(
-                text = "ScanScore Free",
-                color = Color.White,
-                fontSize = 30.sp,
-                fontWeight = FontWeight.ExtraBold
+                text = buildAnnotatedString {
+                    withStyle(SpanStyle(color = Color.White)) { append("ScanScore ") }
+                    withStyle(SpanStyle(color = Color(0xFF4ADE80))) { append("Free") }
+                },
+                fontSize = 33.sp,
+                fontWeight = FontWeight.ExtraBold,
+                letterSpacing = (-0.5).sp
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "Offline OMR Scanner • 50–200 Q • Report Studio",
-                color = Color.White.copy(alpha = 0.85f),
-                fontSize = 13.5.sp,
+                text = "High-Accuracy Offline OMR Evaluation",
+                color = Color(0xFFE0F2FE),
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.Medium,
                 textAlign = TextAlign.Center
             )
+            Spacer(Modifier.height(14.dp))
+
+            // Compact Feature Chips
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SplashChip("50–200 Q")
+                SplashChip("Strict Multi-Mark")
+                SplashChip("PDF Reports")
+            }
+
             if (workspace?.isOrganisation == true && workspace.name.isNotBlank()) {
-                Spacer(Modifier.height(14.dp))
+                Spacer(Modifier.height(16.dp))
                 Surface(
                     shape = RoundedCornerShape(50),
-                    color = Color.White.copy(alpha = 0.14f),
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f))
+                    color = Color.White.copy(alpha = 0.13f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f))
                 ) {
-                    Text(
-                        text = workspace.name,
-                        color = Color(0xFFBFDBFE),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
-                    )
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CoachingAvatar(workspace = workspace, size = 24.dp)
+                        Text(
+                            text = workspace.name,
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
         }
 
-        // Developer Name & Email Card shown clearly on app open
+        // Sleek Developer Credit Card anchored cleanly above system navigation bar
         Surface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(bottom = 16.dp)
                 .alpha(alpha.value),
-            shape = RoundedCornerShape(18.dp),
-            color = Color.White.copy(alpha = 0.12f),
-            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f))
+            shape = RoundedCornerShape(20.dp),
+            color = Color(0xFF061B16).copy(alpha = 0.56f),
+            border = BorderStroke(1.dp, Color(0xFF6EE7B7).copy(alpha = 0.25f))
         ) {
-            Column(
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 13.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xFF16A34A).copy(alpha = 0.22f),
+                    border = BorderStroke(1.dp, Color(0xFF4ADE80).copy(alpha = 0.45f)),
+                    modifier = Modifier.size(40.dp)
                 ) {
-                    Icon(
-                        Icons.Rounded.Code,
-                        contentDescription = null,
-                        tint = Color(0xFF86EFAC),
-                        modifier = Modifier.size(16.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Rounded.Code,
+                            contentDescription = null,
+                            tint = Color(0xFF86EFAC),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Developed by ${DeveloperInfo.NAME}",
                         color = Color.White,
-                        fontSize = 14.5.sp,
+                        fontSize = 14.sp,
                         fontWeight = FontWeight.Bold
                     )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(
+                            Icons.Rounded.Email,
+                            contentDescription = null,
+                            tint = Color(0xFF7DD3FC),
+                            modifier = Modifier.size(13.dp)
+                        )
+                        Text(
+                            text = DeveloperInfo.EMAIL,
+                            color = Color(0xFFBAE6FD),
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
                 }
-                Spacer(Modifier.height(4.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.White.copy(alpha = 0.12f)
                 ) {
-                    Icon(
-                        Icons.Rounded.Email,
-                        contentDescription = null,
-                        tint = Color(0xFFBFDBFE),
-                        modifier = Modifier.size(14.dp)
-                    )
                     Text(
-                        text = DeveloperInfo.EMAIL,
-                        color = Color(0xFFE0F2FE),
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium
+                        text = "v${BuildConfig.VERSION_NAME}",
+                        color = Color(0xFF86EFAC),
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "v${BuildConfig.VERSION_NAME} • Tap anywhere to continue",
-                    color = Color.White.copy(alpha = 0.65f),
-                    fontSize = 11.sp
-                )
             }
         }
+    }
+}
+
+@Composable
+private fun SplashChip(label: String) {
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = Color(0xFF0A2A22).copy(alpha = 0.55f),
+        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.18f))
+    ) {
+        Text(
+            text = label,
+            color = Color(0xFFECFDF5),
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
     }
 }
 

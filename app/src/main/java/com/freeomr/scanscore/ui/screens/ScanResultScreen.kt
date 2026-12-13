@@ -221,6 +221,9 @@ fun ScanResultScreen(
                     ) {
                         SummaryStat(scanEntity.correctCount.toString(), "Correct", ScanColors.PassGreen)
                         SummaryStat(scanEntity.wrongCount.toString(), "Wrong", ScanColors.WrongRed)
+                        if (scanEntity.multiMarkedCount > 0) {
+                            SummaryStat(scanEntity.multiMarkedCount.toString(), "Multi (Wrong)", ScanColors.AmberWarn)
+                        }
                         SummaryStat(scanEntity.skippedCount.toString(), "Skipped", ScanColors.MutedText)
                     }
                 }
@@ -312,9 +315,12 @@ fun ScanResultScreen(
                             .padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.width(54.dp)) {
+                        val isMulti = marked.size > 1
+                        Column(modifier = Modifier.width(64.dp)) {
                             Text("Q$qNum", fontWeight = FontWeight.Bold, fontSize = 14.sp)
-                            if (correct != null) {
+                            if (isMulti) {
+                                Text("MULTI • Wrong", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = ScanColors.WrongRed)
+                            } else if (correct != null) {
                                 Text("Key: ${'A' + correct}", fontSize = 11.sp, color = ScanColors.MutedText)
                             }
                         }
@@ -326,12 +332,14 @@ fun ScanResultScreen(
                                 val isMarked = opt in marked
                                 val isKey = correct == opt
                                 val bg = when {
+                                    isMulti && isMarked -> ScanColors.WrongRed
                                     isMarked && isKey -> ScanColors.PassGreen
                                     isMarked && correct != null -> ScanColors.WrongRed
                                     isMarked -> ScanColors.EmeraldPrimary
                                     else -> Color.Transparent
                                 }
                                 val borderClr = when {
+                                    isKey && isMulti -> ScanColors.PassGreen
                                     bg != Color.Transparent -> bg
                                     isKey -> ScanColors.PassGreen
                                     else -> ScanColors.BorderSage

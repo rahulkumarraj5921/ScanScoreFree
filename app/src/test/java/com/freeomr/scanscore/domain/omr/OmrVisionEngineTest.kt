@@ -1,8 +1,12 @@
 package com.freeomr.scanscore.domain.omr
 
 import com.freeomr.scanscore.domain.model.BubbleState
+import com.freeomr.scanscore.domain.model.ExamConfig
+import com.freeomr.scanscore.domain.model.MarkingScheme
 import com.freeomr.scanscore.domain.model.OmrTemplateSpec
+import com.freeomr.scanscore.domain.model.QuestionEvalStatus
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.math.hypot
@@ -145,6 +149,74 @@ class OmrVisionEngineTest {
         }
     }
 
+    @Test
+    fun `rejects partial second marks and all-filled rows as MULTI and grades strictly wrong`() {
+        val spec = OmrTemplateSpec(questionCount = 50, optionCount = 4, rollDigits = 6, setCount = 1)
+        val answers = (1..50).associateWith { q ->
+            when (q) {
+                5 -> listOf(0, 1, 2, 3) // All 4 bubbles colored
+                10 -> listOf(0)         // Will add half-filled / X-crossed 2nd bubble B (index 1) below
+                else -> listOf(0)       // Clean single answer A
+            }
+        }
+        val (pixels, w, h) = renderSyntheticSheet(
+            spec = spec,
+            rollDigitsStr = "123456",
+            setIndex = 0,
+            answers = answers,
+            skewX = 8f,
+            skewY = 8f,
+            rotate180 = false,
+            shadowGradient = true,
+            simulatedPrintedLetters = true,
+            partialExtraMarks = mapOf(10 to 1) // Half-fill + X mark on Q10 option B while A is fully filled
+        )
+
+        val read = OmrVisionEngine.analyze(pixels, w, h, spec, produceWarpedImage = false)
+        assertTrue("Expected scan success: ${read.errorMessage}", read.success)
+
+        val q5 = read.questionReads[4]
+        assertEquals("All-4-filled Q5 must be MULTI", BubbleState.MULTI, q5.state)
+        assertNull(q5.selectedOption)
+        assertEquals(listOf(0, 1, 2, 3), q5.markedOptions)
+
+        val q10 = read.questionReads[9]
+        assertEquals("Partially double-marked Q10 must be MULTI", BubbleState.MULTI, q10.state)
+        assertNull(q10.selectedOption)
+        assertTrue("Q10 markedOptions should include both 0 and 1, was ${q10.markedOptions}", q10.markedOptions.containsAll(listOf(0, 1)))
+
+        // Single clean marks with printed letters inside empty bubbles must still be FILLED (no false multi-mark)
+        val q1 = read.questionReads[0]
+        assertEquals(BubbleState.FILLED, q1.state)
+        assertEquals(0, q1.selectedOption)
+        assertEquals(listOf(0), q1.markedOptions)
+
+        // Strict grading check: key is all 0 (A), so Q5 & Q10 MUST be MULTI_MARKED (Wrong with -0.25), NEVER Correct!
+        val exam = ExamConfig(
+            title = "Strict Multi Test",
+            subject = "Math",
+            questionCount = 50,
+            optionCount = 4,
+            markingScheme = MarkingScheme(positiveMarks = 1.0, negativeMarks = 0.25, multiMarkCountsAsWrong = true)
+        )
+        val key = (1..50).associateWith { 0 }
+        val markedMap = read.questionReads.associate { it.questionNumber to it.markedOptions }
+        val graded = GradingEngine.grade(exam, key, markedMap)
+
+        val unexpected = graded.evaluations.filter {
+            it.questionNumber != 5 && it.questionNumber != 10 && it.status != QuestionEvalStatus.CORRECT
+        }.map { ev ->
+            val r = read.questionReads[ev.questionNumber - 1]
+            "Q${ev.questionNumber}:${ev.status}:${r.state}:marked=${r.markedOptions}:scores=${r.optionScores.map { "%.3f".format(it) }}"
+        }
+        assertEquals("Unexpected non-correct questions: $unexpected", 48, graded.correctCount)
+        assertEquals(2, graded.wrongCount)
+        assertEquals(2, graded.multiMarkedCount)
+        assertEquals(QuestionEvalStatus.MULTI_MARKED, graded.evaluations[4].status)
+        assertEquals(QuestionEvalStatus.MULTI_MARKED, graded.evaluations[9].status)
+        assertEquals(47.5, graded.totalScore, 0.001)
+    }
+
     private fun renderSyntheticSheet(
         spec: OmrTemplateSpec,
         rollDigitsStr: String,
@@ -154,7 +226,9 @@ class OmrVisionEngineTest {
         skewY: Float,
         rotate180: Boolean,
         shadowGradient: Boolean,
-        bubbleFillColor: Int = 0xFF1E293B.toInt()
+        bubbleFillColor: Int = 0xFF1E293B.toInt(),
+        simulatedPrintedLetters: Boolean = false,
+        partialExtraMarks: Map<Int, Int> = emptyMap()
     ): Triple<IntArray, Int, Int> {
         val w = 850
         val h = 1203
@@ -235,10 +309,30 @@ class OmrVisionEngineTest {
         // Question bubbles
         layout.questionRows.forEach { row ->
             val marked = answers[row.questionNumber].orEmpty()
+            val extraPartial = partialExtraMarks[row.questionNumber]
             row.bubbles.forEachIndexed { optIdx, slot ->
                 drawCircleRing(slot.cx, slot.cy, slot.radius, 0xFF205040.toInt())
+                if (simulatedPrintedLetters && optIdx !in marked) {
+                    // Simulate small printed A/B/C/D letter glyph inside empty bubbles (~0.28r core)
+                    drawCircleFilled(slot.cx, slot.cy, slot.radius * 0.22f, 0xFF334155.toInt())
+                }
                 if (optIdx in marked) {
                     drawCircleFilled(slot.cx, slot.cy, slot.radius * 0.85f, bubbleFillColor)
+                } else if (extraPartial == optIdx) {
+                    // Half-shaded lighter blue/pencil mark inside second bubble
+                    val cx = slot.cx * w
+                    val cy = slot.cy * h
+                    val r = slot.radius * w * 0.78f
+                    val rInt = r.roundToInt() + 1
+                    for (y in ((cy - rInt).toInt())..((cy + rInt).toInt())) {
+                        if (y !in 0 until h) continue
+                        for (x in ((cx - rInt).toInt())..(cx.toInt())) {
+                            if (x !in 0 until w) continue
+                            if (hypot(x - cx, y - cy) <= r) {
+                                sheet[y * w + x] = 0xFF64748B.toInt()
+                            }
+                        }
+                    }
                 }
             }
         }

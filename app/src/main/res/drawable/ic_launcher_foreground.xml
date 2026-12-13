@@ -4,44 +4,106 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Deep Emerald Base -->
-    <path
-        android:fillColor="#113C30"
-        android:pathData="M0,0h108v108h-108z" />
-    <!-- Subtle Royal Accent Corner Glow -->
-    <path
-        android:fillColor="#1557A0"
-        android:fillAlpha="0.35"
-        android:pathData="M0,0h108v54h-108z" />
-    <!-- White A4 OMR Sheet -->
+
+    <!-- Subtle ambient spotlight behind center OMR card (no hard split line) -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M30,22h48a5,5 0,0 1,5 5v54a5,5 0,0 1,-5 5H30a5,5 0,0 1,-5 -5V27a5,5 0,0 1,5 -5z" />
-    <!-- 4 Corner Registration L-Ticks -->
+        android:fillAlpha="0.06"
+        android:pathData="M54,20a34,34 0,1 0,0 68a34,34 0,1 0,0 -68z" />
+
+    <!-- Camera Scanner Viewfinder Corner Brackets (inside 66dp safe zone) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#6EE7B7"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M30,38 L30,32 Q30,30 32,30 L38,30" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#7DD3FC"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M70,30 L76,30 Q78,30 78,32 L78,38" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#7DD3FC"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M30,70 L30,76 Q30,78 32,78 L38,78" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#6EE7B7"
+        android:strokeWidth="2.4"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M70,78 L76,78 Q78,78 78,76 L78,70" />
+
+    <!-- Soft Shadow under OMR Sheet Card -->
+    <path
+        android:fillColor="#041510"
+        android:fillAlpha="0.38"
+        android:pathData="M41.5,33.5h29a4,4 0,0 1,4 4v38a4,4 0,0 1,-4 4h-29a4,4 0,0 1,-4 -4v-38a4,4 0,0 1,4 -4z" />
+
+    <!-- Crisp Elevated White OMR Card -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M39.5,32h29a4,4 0,0 1,4 4v37a4,4 0,0 1,-4 4h-29a4,4 0,0 1,-4 -4v-37a4,4 0,0 1,4 -4z" />
+
+    <!-- Royal Blue Header Strip inside OMR Sheet -->
+    <path
+        android:fillColor="#1557A0"
+        android:pathData="M40.5,35.5h27a1.5,1.5 0,0 1,1.5 1.5v3.5a1.5,1.5 0,0 1,-1.5 1.5h-27a1.5,1.5 0,0 1,-1.5 -1.5v-3.5a1.5,1.5 0,0 1,1.5 -1.5z" />
+
+    <!-- Micro corner registration dots on OMR sheet -->
     <path
         android:fillColor="#0F172A"
-        android:pathData="M29,26h7v2.5h-4.5v4.5H29zM72,26h7v7h-2.5v-4.5H72zM29,75h2.5v4.5H36V82h-7zM76.5,75H79v7h-7v-2.5h4.5z" />
-    <!-- Top Header Strip on Sheet -->
+        android:pathData="M38,34h2v2h-2zM68,34h2v2h-2zM38,73h2v2h-2z" />
+
+    <!-- Empty OMR Bubbles (Clean Slate Stroke Rings, 3 rows x 3 cols) -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#CBD5E1"
+        android:strokeWidth="1.4"
+        android:pathData="M45,48.5m-2.8,0a2.8,2.8 0,1 0,5.6 0a2.8,2.8 0,1 0,-5.6 0 M54,48.5m-2.8,0a2.8,2.8 0,1 0,5.6 0a2.8,2.8 0,1 0,-5.6 0 M45,58m-2.8,0a2.8,2.8 0,1 0,5.6 0a2.8,2.8 0,1 0,-5.6 0 M63,58m-2.8,0a2.8,2.8 0,1 0,5.6 0a2.8,2.8 0,1 0,-5.6 0 M54,67.5m-2.8,0a2.8,2.8 0,1 0,5.6 0a2.8,2.8 0,1 0,-5.6 0 M63,67.5m-2.8,0a2.8,2.8 0,1 0,5.6 0a2.8,2.8 0,1 0,-5.6 0" />
+
+    <!-- Marked Bubbles (Emerald & Royal Blue) -->
     <path
         android:fillColor="#1557A0"
-        android:pathData="M35,31h38v7H35z" />
-    <!-- OMR Bubble Rows: Empty Rings & Filled Bubbles -->
+        android:pathData="M63,48.5m-3.1,0a3.1,3.1 0,1 0,6.2 0a3.1,3.1 0,1 0,-6.2 0" />
     <path
-        android:fillColor="#CBD5E1"
-        android:pathData="M41,44a3.5,3.5 0,1 0,0 7a3.5,3.5 0,1 0,0 -7zM54,44a3.5,3.5 0,1 0,0 7a3.5,3.5 0,1 0,0 -7zM41,56a3.5,3.5 0,1 0,0 7a3.5,3.5 0,1 0,0 -7zM67,56a3.5,3.5 0,1 0,0 7a3.5,3.5 0,1 0,0 -7zM54,68a3.5,3.5 0,1 0,0 7a3.5,3.5 0,1 0,0 -7zM67,68a3.5,3.5 0,1 0,0 7a3.5,3.5 0,1 0,0 -7z" />
-    <!-- Filled Correct Bubbles -->
+        android:fillColor="#16A34A"
+        android:pathData="M54,58m-3.2,0a3.2,3.2 0,1 0,6.4 0a3.2,3.2 0,1 0,-6.4 0" />
     <path
-        android:fillColor="#1A9E5A"
-        android:pathData="M67,44a3.8,3.8 0,1 0,0 7.6a3.8,3.8 0,1 0,0 -7.6zM54,56a3.8,3.8 0,1 0,0 7.6a3.8,3.8 0,1 0,0 -7.6zM41,68a3.8,3.8 0,1 0,0 7.6a3.8,3.8 0,1 0,0 -7.6z" />
-    <!-- Active Laser Scan Bar -->
+        android:fillColor="#1557A0"
+        android:pathData="M45,67.5m-3.1,0a3.1,3.1 0,1 0,6.2 0a3.1,3.1 0,1 0,-6.2 0" />
+
+    <!-- Glowing Scanner Laser Halo + Crisp Beam -->
     <path
-        android:fillColor="#22C55E"
-        android:pathData="M23,51.5h62v3H23z" />
-    <!-- Verified Badge Circle at Bottom-Right -->
+        android:fillColor="#4ADE80"
+        android:fillAlpha="0.28"
+        android:pathData="M31.5,51h45v6h-45z" />
     <path
-        android:fillColor="#1A9E5A"
-        android:pathData="M77,67a11,11 0,1 0,0 22a11,11 0,1 0,0 -22z" />
+        android:fillColor="#00000000"
+        android:strokeColor="#22C55E"
+        android:strokeWidth="2.2"
+        android:strokeLineCap="round"
+        android:pathData="M29,54 L79,54" />
+
+    <!-- Compact Verified Checkmark Badge (safely inside bottom-right of 66dp circle) -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M75.2,82.2l-4.2,-4.2 1.6,-1.6 2.6,2.6 5.6,-5.6 1.6,1.6z" />
+        android:pathData="M69.5,71m-8.8,0a8.8,8.8 0,1 0,17.6 0a8.8,8.8 0,1 0,-17.6 0" />
+    <path
+        android:fillColor="#16A34A"
+        android:pathData="M69.5,71m-7.2,0a7.2,7.2 0,1 0,14.4 0a7.2,7.2 0,1 0,-14.4 0" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="2.0"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:pathData="M66.2,71.2 L68.5,73.5 L73.1,68.7" />
 </vector>

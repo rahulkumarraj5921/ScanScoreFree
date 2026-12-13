@@ -1,0 +1,263 @@
+package com.freeomr.scanscore.domain.omr
+
+import com.freeomr.scanscore.domain.model.BubbleState
+import com.freeomr.scanscore.domain.model.OmrTemplateSpec
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.math.hypot
+import kotlin.math.roundToInt
+
+class OmrVisionEngineTest {
+
+    @Test
+    fun `detects 100-question 4-option sheet with roll number and set C`() {
+        val spec = OmrTemplateSpec(questionCount = 100, optionCount = 4, rollDigits = 6, setCount = 4)
+        val expectedRoll = "042719"
+        val expectedSet = 2 // C
+        val expectedAnswers = (1..100).associateWith { (it * 3 + 1) % 4 }
+
+        val (pixels, w, h) = renderSyntheticSheet(
+            spec = spec,
+            rollDigitsStr = expectedRoll,
+            setIndex = expectedSet,
+            answers = expectedAnswers.mapValues { listOf(it.value) },
+            skewX = 24f,
+            skewY = 16f,
+            rotate180 = false,
+            shadowGradient = true
+        )
+
+        val result = OmrVisionEngine.analyze(pixels, w, h, spec, produceWarpedImage = true)
+        assertTrue("Expected scan success: ${result.errorMessage}", result.success)
+        assertEquals(expectedRoll, result.rollNumber)
+        assertEquals("C", result.detectedSetCode)
+        assertEquals(100, result.questionReads.size)
+
+        for (q in 1..100) {
+            val read = result.questionReads[q - 1]
+            assertEquals("Mismatch at Q$q", expectedAnswers[q], read.selectedOption)
+            assertEquals(BubbleState.FILLED, read.state)
+        }
+    }
+
+    @Test
+    fun `automatically corrects 180-degree upside-down sheet and detects multi-marks`() {
+        val spec = OmrTemplateSpec(questionCount = 50, optionCount = 5, rollDigits = 4, setCount = 2)
+        val expectedRoll = "1905"
+        val answers = mutableMapOf<Int, List<Int>>()
+        for (q in 1..50) {
+            answers[q] = when (q) {
+                10 -> listOf(0, 2) // multi-mark A & C
+                25 -> emptyList()  // blank
+                else -> listOf(q % 5)
+            }
+        }
+
+        val (pixels, w, h) = renderSyntheticSheet(
+            spec = spec,
+            rollDigitsStr = expectedRoll,
+            setIndex = 1, // Set B
+            answers = answers,
+            skewX = 10f,
+            skewY = 12f,
+            rotate180 = true,
+            shadowGradient = false
+        )
+
+        val result = OmrVisionEngine.analyze(pixels, w, h, spec, produceWarpedImage = false)
+        assertTrue("Expected scan success on 180-rotated sheet: ${result.errorMessage}", result.success)
+        assertTrue("Should detect 180 rotation", result.rotated180)
+        assertEquals(expectedRoll, result.rollNumber)
+        assertEquals("B", result.detectedSetCode)
+
+        val q10 = result.questionReads[9]
+        assertEquals(BubbleState.MULTI, q10.state)
+        assertEquals(listOf(0, 2), q10.markedOptions)
+
+        val q25 = result.questionReads[24]
+        assertEquals(BubbleState.EMPTY, q25.state)
+
+        for (q in 1..50) {
+            if (q != 10 && q != 25) {
+                assertEquals("Mismatch at Q$q", q % 5, result.questionReads[q - 1].selectedOption)
+            }
+        }
+    }
+
+    @Test
+    fun `handles high-density 200-question 5-option layout accurately`() {
+        val spec = OmrTemplateSpec(questionCount = 200, optionCount = 5, rollDigits = 6, setCount = 1)
+        val answers = (1..200).associateWith { listOf((it + 2) % 5) }
+
+        val (pixels, w, h) = renderSyntheticSheet(
+            spec = spec,
+            rollDigitsStr = "550123",
+            setIndex = 0,
+            answers = answers,
+            skewX = 0f,
+            skewY = 0f,
+            rotate180 = false,
+            shadowGradient = true
+        )
+
+        val result = OmrVisionEngine.analyze(pixels, w, h, spec, produceWarpedImage = false)
+        assertTrue("Expected 200Q scan success: ${result.errorMessage}", result.success)
+        assertEquals("550123", result.rollNumber)
+        for (q in 1..200) {
+            assertEquals("Q$q mismatch", (q + 2) % 5, result.questionReads[q - 1].selectedOption)
+        }
+    }
+
+    private fun renderSyntheticSheet(
+        spec: OmrTemplateSpec,
+        rollDigitsStr: String,
+        setIndex: Int,
+        answers: Map<Int, List<Int>>,
+        skewX: Float,
+        skewY: Float,
+        rotate180: Boolean,
+        shadowGradient: Boolean
+    ): Triple<IntArray, Int, Int> {
+        val w = 850
+        val h = 1203
+        val sheet = IntArray(w * h) { 0xFFFDFDFD.toInt() }
+        val layout = OmrTemplateGeometry.computeLayout(spec)
+
+        fun drawRect(cxNorm: Float, cyNorm: Float, sideNorm: Float, color: Int) {
+            val half = (sideNorm * w * 0.5f).roundToInt()
+            val cx = (cxNorm * w).roundToInt()
+            val cy = (cyNorm * h).roundToInt()
+            for (y in (cy - half)..(cy + half)) {
+                if (y !in 0 until h) continue
+                for (x in (cx - half)..(cx + half)) {
+                    if (x !in 0 until w) continue
+                    sheet[y * w + x] = color
+                }
+            }
+        }
+
+        fun drawCircleFilled(cxNorm: Float, cyNorm: Float, rNorm: Float, color: Int) {
+            val cx = cxNorm * w
+            val cy = cyNorm * h
+            val r = rNorm * w
+            val rInt = r.roundToInt() + 1
+            for (y in ((cy - rInt).toInt())..((cy + rInt).toInt())) {
+                if (y !in 0 until h) continue
+                for (x in ((cx - rInt).toInt())..((cx + rInt).toInt())) {
+                    if (x !in 0 until w) continue
+                    if (hypot(x - cx, y - cy) <= r) {
+                        sheet[y * w + x] = color
+                    }
+                }
+            }
+        }
+
+        fun drawCircleRing(cxNorm: Float, cyNorm: Float, rNorm: Float, color: Int) {
+            val cx = cxNorm * w
+            val cy = cyNorm * h
+            val r = rNorm * w
+            val rInt = r.roundToInt() + 2
+            for (y in ((cy - rInt).toInt())..((cy + rInt).toInt())) {
+                if (y !in 0 until h) continue
+                for (x in ((cx - rInt).toInt())..((cx + rInt).toInt())) {
+                    if (x !in 0 until w) continue
+                    val d = hypot(x - cx, y - cy)
+                    if (d >= r - 1.3f && d <= r + 0.5f) {
+                        sheet[y * w + x] = color
+                    }
+                }
+            }
+        }
+
+        // Draw 4 solid black corner squares + orientation dot
+        listOf(layout.cornerTL, layout.cornerTR, layout.cornerBR, layout.cornerBL).forEach {
+            drawRect(it.x, it.y, layout.cornerSize, 0xFF111111.toInt())
+        }
+        drawCircleFilled(layout.orientationDotBR.x, layout.orientationDotBR.y, layout.orientationDotRadius, 0xFF111111.toInt())
+
+        // Roll number bubbles
+        layout.rollColumns.forEachIndexed { colIdx, colSlots ->
+            val targetDigit = rollDigitsStr.getOrNull(colIdx)?.digitToIntOrNull() ?: 0
+            colSlots.forEachIndexed { digit, slot ->
+                drawCircleRing(slot.cx, slot.cy, slot.radius, 0xFF205040.toInt())
+                if (digit == targetDigit) {
+                    drawCircleFilled(slot.cx, slot.cy, slot.radius * 0.85f, 0xFF1E293B.toInt())
+                }
+            }
+        }
+
+        // Set bubbles
+        layout.setBubbles.forEachIndexed { idx, slot ->
+            drawCircleRing(slot.cx, slot.cy, slot.radius, 0xFF205040.toInt())
+            if (idx == setIndex) {
+                drawCircleFilled(slot.cx, slot.cy, slot.radius * 0.85f, 0xFF1E293B.toInt())
+            }
+        }
+
+        // Question bubbles
+        layout.questionRows.forEach { row ->
+            val marked = answers[row.questionNumber].orEmpty()
+            row.bubbles.forEachIndexed { optIdx, slot ->
+                drawCircleRing(slot.cx, slot.cy, slot.radius, 0xFF205040.toInt())
+                if (optIdx in marked) {
+                    drawCircleFilled(slot.cx, slot.cy, slot.radius * 0.85f, 0xFF1E293B.toInt())
+                }
+            }
+        }
+
+        // Optional shadow gradient to test adaptive paper baseline invariance
+        if (shadowGradient) {
+            for (y in 0 until h) {
+                for (x in 0 until w) {
+                    val shade = 1f - (x.toFloat() / w) * 0.25f - (y.toFloat() / h) * 0.15f
+                    val c = sheet[y * w + x]
+                    val r = (((c ushr 16) and 0xFF) * shade).roundToInt().coerceIn(0, 255)
+                    val g = (((c ushr 8) and 0xFF) * shade).roundToInt().coerceIn(0, 255)
+                    val b = ((c and 0xFF) * shade).roundToInt().coerceIn(0, 255)
+                    sheet[y * w + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+                }
+            }
+        }
+
+        // Optional 180 rotation
+        var workSheet = sheet
+        if (rotate180) {
+            workSheet = IntArray(w * h) { idx -> sheet[w * h - 1 - idx] }
+        }
+
+        if (skewX == 0f && skewY == 0f) {
+            return Triple(workSheet, w, h)
+        }
+
+        // Place sheet inside slightly larger dark background canvas with perspective skew
+        val outW = w + 120
+        val outH = h + 140
+        val dstPts = listOf(
+            PerspectiveMath.Point2D(60f + skewX, 70f),
+            PerspectiveMath.Point2D(outW - 60f - skewX, 70f + skewY),
+            PerspectiveMath.Point2D(outW - 40f, outH - 70f),
+            PerspectiveMath.Point2D(40f, outH - 70f - skewY)
+        )
+        val srcPts = listOf(
+            PerspectiveMath.Point2D(0f, 0f),
+            PerspectiveMath.Point2D((w - 1).toFloat(), 0f),
+            PerspectiveMath.Point2D((w - 1).toFloat(), (h - 1).toFloat()),
+            PerspectiveMath.Point2D(0f, (h - 1).toFloat())
+        )
+        val hDstToSrc = PerspectiveMath.solveHomography(dstPts, srcPts)!!
+        val warped = IntArray(outW * outH) { 0xFF334155.toInt() }
+        val pt = FloatArray(2)
+        for (y in 0 until outH) {
+            for (x in 0 until outW) {
+                PerspectiveMath.project(hDstToSrc, x.toFloat(), y.toFloat(), pt)
+                val sx = pt[0].roundToInt()
+                val sy = pt[1].roundToInt()
+                if (sx in 0 until w && sy in 0 until h) {
+                    warped[y * outW + x] = workSheet[sy * w + sx]
+                }
+            }
+        }
+        return Triple(warped, outW, outH)
+    }
+}

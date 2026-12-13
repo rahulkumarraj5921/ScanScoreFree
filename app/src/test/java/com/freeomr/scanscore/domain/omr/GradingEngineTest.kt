@@ -1,0 +1,87 @@
+package com.freeomr.scanscore.domain.omr
+
+import com.freeomr.scanscore.domain.model.CancelMode
+import com.freeomr.scanscore.domain.model.ExamConfig
+import com.freeomr.scanscore.domain.model.ExamSection
+import com.freeomr.scanscore.domain.model.MarkingScheme
+import com.freeomr.scanscore.domain.model.QuestionEvalStatus
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class GradingEngineTest {
+
+    @Test
+    fun `grades fractional negative marks and Option E unattempted rule`() {
+        val exam = ExamConfig(
+            title = "PSC Mock",
+            subject = "GS",
+            questionCount = 5,
+            optionCount = 5,
+            markingScheme = MarkingScheme(
+                positiveMarks = 1.0,
+                negativeMarks = 0.25,
+                optionEUnattemptedRule = true
+            )
+        )
+        val key = mapOf(1 to 0, 2 to 1, 3 to 2, 4 to 3, 5 to 0)
+        val marked = mapOf(
+            1 to listOf(0),       // Correct (+1.0)
+            2 to listOf(2),       // Wrong (-0.25)
+            3 to listOf(4),       // Option E = Unattempted (0.0)
+            4 to listOf(0, 3),    // Multi-mark = Wrong (-0.25)
+            5 to emptyList()      // Blank = Skipped (0.0)
+        )
+
+        val result = GradingEngine.grade(exam, key, marked)
+        assertEquals(0.5, result.totalScore, 0.001)
+        assertEquals(5.0, result.maxScore, 0.001)
+        assertEquals(1, result.correctCount)
+        assertEquals(2, result.wrongCount)
+        assertEquals(2, result.skippedCount)
+        assertEquals(QuestionEvalStatus.UNATTEMPTED_E, result.evaluations[2].status)
+    }
+
+    @Test
+    fun `handles section marks and defective question cancellation`() {
+        val exam = ExamConfig(
+            title = "Mini NEET",
+            subject = "Science",
+            questionCount = 4,
+            sections = listOf(
+                ExamSection("Physics", 1, 2, positiveMarks = 4.0, negativeMarks = 1.0),
+                ExamSection("Biology", 3, 4, positiveMarks = 4.0, negativeMarks = 1.0)
+            ),
+            cancelledQuestions = mapOf(2 to CancelMode.GIVE_TO_ALL)
+        )
+        val key = mapOf(1 to 0, 2 to 1, 3 to 2, 4 to 3)
+        val marked = mapOf(
+            1 to listOf(0), // +4
+            2 to listOf(3), // wrong answer, but Q2 cancelled GIVE_TO_ALL -> +4
+            3 to listOf(0), // -1
+            4 to emptyList() // 0
+        )
+
+        val result = GradingEngine.grade(exam, key, marked)
+        assertEquals(7.0, result.totalScore, 0.001)
+        assertEquals(1, result.cancelledAwardedCount)
+        assertEquals(2, result.sectionScores.size)
+        assertEquals(8.0, result.sectionScores[0].score, 0.001)
+        assertEquals(-1.0, result.sectionScores[1].score, 0.001)
+    }
+
+    @Test
+    fun `computes class analysis median and item diagnostics`() {
+        val exam = ExamConfig(title = "Quiz", subject = "Math", questionCount = 2)
+        val key = mapOf(1 to 0, 2 to 1)
+        val r1 = GradingEngine.grade(exam, key, mapOf(1 to listOf(0), 2 to listOf(1))) to key // 2
+        val r2 = GradingEngine.grade(exam, key, mapOf(1 to listOf(0), 2 to listOf(0))) to key // 1
+        val r3 = GradingEngine.grade(exam, key, mapOf(1 to listOf(1), 2 to listOf(0))) to key // 0
+
+        val summary = GradingEngine.computeClassAnalysis(exam, listOf(r1, r2, r3))
+        assertEquals(3, summary.totalGraded)
+        assertEquals(1.0, summary.averageScore, 0.001)
+        assertEquals(1.0, summary.medianScore, 0.001)
+        assertEquals(2.0, summary.highestScore, 0.001)
+        assertEquals(0.0, summary.lowestScore, 0.001)
+    }
+}

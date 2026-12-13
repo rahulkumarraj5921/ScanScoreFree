@@ -84,4 +84,42 @@ class GradingEngineTest {
         assertEquals(2.0, summary.highestScore, 0.001)
         assertEquals(0.0, summary.lowestScore, 0.001)
     }
+
+    @Test
+    fun `streams class analysis for 10000 students cleanly in bounded memory`() {
+        val exam = ExamConfig(
+            title = "Mega Mock Test",
+            subject = "Physics",
+            questionCount = 50,
+            optionCount = 4,
+            passPercentage = 40.0,
+            markingScheme = MarkingScheme(positiveMarks = 1.0, negativeMarks = 0.25)
+        )
+        val key = (1..50).associateWith { it % 4 }
+        val topics = (1..50).associateWith { if (it <= 25) "Mechanics" else "Optics" }
+        val keysBySet = mapOf("A" to (key to topics))
+
+        val highAns = (1..50).associateWith { listOf(it % 4) } // 50.0 marks (pass)
+        val zeroAns = (1..50).associateWith { emptyList<Int>() } // 0.0 marks (fail)
+        val batch = ArrayList<GradingEngine.StreamingScanInput>(10_000)
+        for (i in 0 until 10_000) {
+            batch.add(
+                GradingEngine.StreamingScanInput(
+                    detectedSetCode = "A",
+                    markedAnswers = if (i % 2 == 0) highAns else zeroAns
+                )
+            )
+        }
+
+        val summary = GradingEngine.computeClassAnalysisStreaming(exam, batch, keysBySet)
+        assertEquals(10_000, summary.totalGraded)
+        assertEquals(5_000, summary.passCount)
+        assertEquals(50.0, summary.passRatePercent, 0.01)
+        assertEquals(25.0, summary.averageScore, 0.01)
+        assertEquals(25.0, summary.medianScore, 0.01)
+        assertEquals(50.0, summary.highestScore, 0.01)
+        assertEquals(0.0, summary.lowestScore, 0.01)
+        assertEquals(50, summary.itemDiagnostics.size)
+        assertEquals(2, summary.topicMastery.size)
+    }
 }

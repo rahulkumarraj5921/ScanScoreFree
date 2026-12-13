@@ -46,6 +46,7 @@ object ReportPdfGenerator {
 
     private const val PAGE_W = 595
     private const val PAGE_H = 842
+    private const val MAX_BULK_STUDENT_PAGES = 250
 
     fun generateStudentReportPdf(
         context: Context,
@@ -59,29 +60,43 @@ object ReportPdfGenerator {
             .filter { it.attendanceStatus != AttendanceStatus.ABSENT.name }
             .sortedByDescending { it.totalScore }
 
-        val targetScans = if (singleScan != null) listOf(singleScan) else ranked
+        val targetScans = if (singleScan != null) listOf(singleScan) else ranked.take(MAX_BULK_STUDENT_PAGES)
         val doc = PdfDocument()
 
-        targetScans.forEachIndexed { idx, scan ->
-            val rank = ranked.indexOfFirst { it.id == scan.id }.let { if (it >= 0) it + 1 else idx + 1 }
-            val page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, idx + 1).create())
-            drawStudentPage(page.canvas, exam, scan, rank, ranked.size, workspace, options)
-            doc.finishPage(page)
-        }
+        val logoBmp = if (options.includeOrgBranding && !workspace?.logoPath.isNullOrBlank()) {
+            val logoFile = File(workspace!!.logoPath)
+            if (logoFile.exists()) {
+                runCatching {
+                    val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
+                    BitmapFactory.decodeFile(logoFile.absolutePath, opts)
+                }.getOrNull()
+            } else null
+        } else null
 
-        if (targetScans.isEmpty()) {
-            val page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, 1).create())
-            val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 14f; color = Color.DKGRAY }
-            page.canvas.drawText("No scanned sheets available yet for ${exam.title}", 40f, 100f, p)
-            doc.finishPage(page)
-        }
+        try {
+            targetScans.forEachIndexed { idx, scan ->
+                val rank = ranked.indexOfFirst { it.id == scan.id }.let { if (it >= 0) it + 1 else idx + 1 }
+                val page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, idx + 1).create())
+                drawStudentPage(page.canvas, exam, scan, rank, ranked.size, workspace, logoBmp, options)
+                doc.finishPage(page)
+            }
 
-        val dir = File(context.filesDir, "exports").apply { mkdirs() }
-        val suffix = if (singleScan != null) "Roll_${singleScan.rollNumber}" else "All_Students"
-        val outFile = File(dir, "${options.documentTitle.name}_${suffix}_${System.currentTimeMillis()}.pdf")
-        FileOutputStream(outFile).use { doc.writeTo(it) }
-        doc.close()
-        return outFile
+            if (targetScans.isEmpty()) {
+                val page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, 1).create())
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 14f; color = Color.DKGRAY }
+                page.canvas.drawText("No scanned sheets available yet for ${exam.title}", 40f, 100f, p)
+                doc.finishPage(page)
+            }
+
+            val dir = File(context.filesDir, "exports").apply { mkdirs() }
+            val suffix = if (singleScan != null) "Roll_${singleScan.rollNumber}" else "All_Students"
+            val outFile = File(dir, "${options.documentTitle.name}_${suffix}_${System.currentTimeMillis()}.pdf")
+            FileOutputStream(outFile).use { doc.writeTo(it) }
+            return outFile
+        } finally {
+            runCatching { logoBmp?.recycle() }
+            runCatching { doc.close() }
+        }
     }
 
     fun generateClassSummaryPdf(
@@ -212,6 +227,7 @@ object ReportPdfGenerator {
         rank: Int,
         totalStudents: Int,
         workspace: WorkspaceEntity?,
+        cachedLogoBmp: android.graphics.Bitmap?,
         options: ReportOptions
     ) {
         val accent = when (options.templateStyle) {
@@ -239,17 +255,10 @@ object ReportPdfGenerator {
         // Top Header
         canvas.drawRect(0f, 0f, PAGE_W.toFloat(), 96f, fillAccent)
         var textStartX = 36f
-        if (options.includeOrgBranding && !workspace?.logoPath.isNullOrBlank()) {
-            val logoFile = File(workspace!!.logoPath)
-            if (logoFile.exists()) {
-                runCatching {
-                    val bmp = BitmapFactory.decodeFile(logoFile.absolutePath)
-                    if (bmp != null) {
-                        canvas.drawBitmap(bmp, null, RectF(32f, 20f, 84f, 72f), null)
-                        bmp.recycle()
-                        textStartX = 96f
-                    }
-                }
+        if (options.includeOrgBranding && cachedLogoBmp != null && !cachedLogoBmp.isRecycled) {
+            runCatching {
+                canvas.drawBitmap(cachedLogoBmp, null, RectF(32f, 20f, 84f, 72f), null)
+                textStartX = 96f
             }
         }
         val brandName = if (options.includeOrgBranding && workspace?.isOrganisation == true) {

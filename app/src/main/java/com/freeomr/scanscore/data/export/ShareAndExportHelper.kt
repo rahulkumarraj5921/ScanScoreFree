@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.core.content.FileProvider
+import androidx.room.withTransaction
 import com.freeomr.scanscore.data.local.AnswerKeyEntity
 import com.freeomr.scanscore.data.local.ExamEntity
 import com.freeomr.scanscore.data.local.JsonCodec
@@ -90,24 +91,23 @@ object ShareAndExportHelper {
             .filter { it.attendanceStatus != AttendanceStatus.ABSENT.name }
             .sortedByDescending { it.totalScore }
 
-        val sb = StringBuilder()
-        sb.append("Rank,Roll Number,Student Name,Set,Status,Score,Max Score,Percentage,Grade,Correct,Wrong,Skipped")
-        for (q in 1..exam.questionCount) {
-            sb.append(",Q$q")
-        }
-        sb.append('\n')
-
-        ranked.forEachIndexed { idx, s ->
-            val marked = JsonCodec.fromMarkedOptionsJson(s.markedOptionsJson)
-            sb.append("${idx + 1},\"${s.rollNumber}\",\"${s.studentNameSnapshot.replace("\"", "\"\"")}\",${s.detectedSetCode},${s.attendanceStatus},${GradingEngine.formatScore(s.totalScore)},${GradingEngine.formatScore(s.maxScore)},${GradingEngine.formatScore(s.percentage)},${s.letterGrade},${s.correctCount},${s.wrongCount},${s.skippedCount}")
+        outFile.bufferedWriter(Charsets.UTF_8).use { writer ->
+            writer.write("Rank,Roll Number,Student Name,Set,Status,Score,Max Score,Percentage,Grade,Correct,Wrong,Skipped")
             for (q in 1..exam.questionCount) {
-                val opts = marked[q].orEmpty().joinToString("/") { ('A' + it).toString() }
-                sb.append(",\"$opts\"")
+                writer.write(",Q$q")
             }
-            sb.append('\n')
-        }
+            writer.write('\n'.code)
 
-        FileOutputStream(outFile).use { it.write(sb.toString().toByteArray(Charsets.UTF_8)) }
+            ranked.forEachIndexed { idx, s ->
+                val marked = JsonCodec.fromMarkedOptionsJson(s.markedOptionsJson)
+                writer.write("${idx + 1},\"${s.rollNumber}\",\"${s.studentNameSnapshot.replace("\"", "\"\"")}\",${s.detectedSetCode},${s.attendanceStatus},${GradingEngine.formatScore(s.totalScore)},${GradingEngine.formatScore(s.maxScore)},${GradingEngine.formatScore(s.percentage)},${s.letterGrade},${s.correctCount},${s.wrongCount},${s.skippedCount}")
+                for (q in 1..exam.questionCount) {
+                    val opts = marked[q].orEmpty().joinToString("/") { ('A' + it).toString() }
+                    writer.write(",\"$opts\"")
+                }
+                writer.write('\n'.code)
+            }
+        }
         return outFile
     }
 }
@@ -147,13 +147,15 @@ object BackupRestoreManager {
         val payload = JsonCodec.gson.fromJson(json, FullBackupPayload::class.java)
             ?: throw IllegalArgumentException("Invalid backup file")
 
-        payload.workspaces.forEach { db.workspaceDao().insert(it) }
-        payload.exams.forEach { db.examDao().insert(it) }
-        payload.answerKeys.forEach { db.answerKeyDao().upsert(it) }
-        payload.classes.forEach { db.schoolClassDao().insert(it) }
-        db.studentDao().insertAll(payload.students)
-        payload.scanResults.forEach { db.scanResultDao().insert(it) }
-        db.mcqItemDao().insertAll(payload.mcqItems)
+        db.withTransaction {
+            payload.workspaces.forEach { db.workspaceDao().insert(it) }
+            payload.exams.forEach { db.examDao().insert(it) }
+            payload.answerKeys.forEach { db.answerKeyDao().upsert(it) }
+            payload.classes.forEach { db.schoolClassDao().insert(it) }
+            payload.students.chunked(500).forEach { db.studentDao().insertAll(it) }
+            payload.scanResults.chunked(500).forEach { db.scanResultDao().insertAll(it) }
+            payload.mcqItems.chunked(500).forEach { db.mcqItemDao().insertAll(it) }
+        }
 
         payload.exams.size + payload.scanResults.size + payload.students.size
     }

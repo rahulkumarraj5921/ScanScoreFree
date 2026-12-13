@@ -304,6 +304,211 @@ object GradingEngine {
         )
     }
 
+    /**
+     * Memory-bounded O(Q + Topics + N_double) aggregator designed for 10,000+ scanned sheets.
+     * Avoids allocating N * Q QuestionEvaluation objects in memory.
+     */
+    data class StreamingScanInput(
+        val detectedSetCode: String,
+        val markedAnswers: Map<Int, List<Int>>,
+        val cachedScore: Double? = null,
+        val cachedPercent: Double? = null,
+        val cachedPassed: Boolean? = null
+    )
+
+    private class TopicAccumulator {
+        var total = 0
+        var correct = 0
+        var wrong = 0
+        var skipped = 0
+    }
+
+    fun computeClassAnalysisStreaming(
+        exam: ExamConfig,
+        scans: List<StreamingScanInput>,
+        keysBySet: Map<String, Pair<Map<Int, Int>, Map<Int, String>>>
+    ): ClassAnalysisSummary {
+        if (scans.isEmpty()) {
+            return ClassAnalysisSummary(
+                totalGraded = 0,
+                averageScore = 0.0,
+                averagePercent = 0.0,
+                medianScore = 0.0,
+                highestScore = 0.0,
+                lowestScore = 0.0,
+                passCount = 0,
+                passRatePercent = 0.0,
+                itemDiagnostics = emptyList(),
+                topicMastery = emptyList()
+            )
+        }
+
+        val scheme = exam.markingScheme
+        val sections = exam.sections.ifEmpty {
+            listOf(
+                ExamSection(
+                    name = exam.subject.ifBlank { "General" },
+                    startQuestion = 1,
+                    endQuestion = exam.questionCount,
+                    positiveMarks = scheme.positiveMarks,
+                    negativeMarks = scheme.negativeMarks,
+                    subjectTag = exam.subject
+                )
+            )
+        }
+        val qPos = DoubleArray(exam.questionCount + 1)
+        val qNeg = DoubleArray(exam.questionCount + 1)
+        val qSecName = Array(exam.questionCount + 1) { exam.subject.ifBlank { "General" } }
+        var baseMax = 0.0
+        var cancelledPool = 0.0
+        var activeCount = 0
+        for (q in 1..exam.questionCount) {
+            val sec = sections.firstOrNull { q in it.startQuestion..it.endQuestion } ?: sections.first()
+            val pos = sec.positiveMarks ?: scheme.positiveMarks
+            val neg = sec.negativeMarks ?: scheme.negativeMarks
+            qPos[q] = pos
+            qNeg[q] = neg
+            qSecName[q] = sec.subjectTag.ifBlank { sec.name }
+            baseMax += pos
+            val cancel = exam.cancelledQuestions[q]
+            if (cancel == CancelMode.REDISTRIBUTE) cancelledPool += pos
+            else if (cancel == null) activeCount++
+        }
+        val bonusPerActive = if (cancelledPool > 0.0 && activeCount > 0) cancelledPool / activeCount else 0.0
+        val maxScore = baseMax.coerceAtLeast(0.0)
+
+        val n = scans.size
+        val scores = DoubleArray(n)
+        var scoreSum = 0.0
+        var pctSum = 0.0
+        var highest = Double.NEGATIVE_INFINITY
+        var lowest = Double.POSITIVE_INFINITY
+        var passCount = 0
+
+        val qCorrect = IntArray(exam.questionCount + 1)
+        val qWrong = IntArray(exam.questionCount + 1)
+        val qSkipped = IntArray(exam.questionCount + 1)
+        val optCounts = IntArray((exam.questionCount + 1) * exam.optionCount)
+        val topicAccMap = HashMap<String, TopicAccumulator>()
+
+        val fallbackPair = keysBySet["A"] ?: (emptyMap<Int, Int>() to emptyMap())
+
+        for (i in 0 until n) {
+            val s = scans[i]
+            val pair = keysBySet[s.detectedSetCode] ?: fallbackPair
+            val key = pair.first
+            val topics = pair.second
+
+            var studentScore = 0.0
+            for (q in 1..exam.questionCount) {
+                val marked = s.markedAnswers[q]
+                if (marked != null) {
+                    for (m in marked.indices) {
+                        val opt = marked[m]
+                        if (opt in 0 until exam.optionCount) {
+                            optCounts[q * exam.optionCount + opt]++
+                        }
+                    }
+                }
+                val correctOpt = key[q]
+                val cancelMode = exam.cancelledQuestions[q]
+                val topicName = topics[q]?.ifBlank { qSecName[q] } ?: qSecName[q]
+                val acc = topicAccMap.getOrPut(topicName) { TopicAccumulator() }
+                acc.total++
+
+                when {
+                    cancelMode == CancelMode.GIVE_TO_ALL -> studentScore += qPos[q]
+                    cancelMode == CancelMode.REDISTRIBUTE -> {}
+                    marked.isNullOrEmpty() -> {
+                        studentScore += scheme.unattemptedMarks
+                        qSkipped[q]++
+                        acc.skipped++
+                    }
+                    marked.size > 1 -> {
+                        if (scheme.multiMarkCountsAsWrong) studentScore -= qNeg[q]
+                        qWrong[q]++
+                        acc.wrong++
+                    }
+                    exam.optionCount == 5 && scheme.optionEUnattemptedRule && marked[0] == 4 -> {
+                        studentScore += scheme.unattemptedMarks
+                        qSkipped[q]++
+                        acc.skipped++
+                    }
+                    correctOpt == null -> {
+                        qSkipped[q]++
+                        acc.skipped++
+                    }
+                    marked[0] == correctOpt -> {
+                        studentScore += qPos[q] + bonusPerActive
+                        qCorrect[q]++
+                        acc.correct++
+                    }
+                    else -> {
+                        studentScore -= qNeg[q]
+                        qWrong[q]++
+                        acc.wrong++
+                    }
+                }
+            }
+
+            val finalScore = s.cachedScore ?: roundScore(studentScore)
+            val finalPct = s.cachedPercent ?: if (maxScore > 0.0) roundScore(((finalScore / maxScore) * 100.0).coerceIn(-100.0, 100.0)) else 0.0
+            val passed = s.cachedPassed ?: (finalPct >= exam.passPercentage)
+
+            scores[i] = finalScore
+            scoreSum += finalScore
+            pctSum += finalPct
+            if (finalScore > highest) highest = finalScore
+            if (finalScore < lowest) lowest = finalScore
+            if (passed) passCount++
+        }
+
+        scores.sort()
+        val median = if (n % 2 == 1) scores[n / 2] else (scores[n / 2 - 1] + scores[n / 2]) * 0.5
+        val primaryKey = keysBySet["A"]?.first ?: keysBySet.values.firstOrNull()?.first ?: emptyMap()
+        val primaryTopics = keysBySet["A"]?.second ?: keysBySet.values.firstOrNull()?.second ?: emptyMap()
+
+        val itemDiagnostics = (1..exam.questionCount).map { q ->
+            val opts = (0 until exam.optionCount).map { optCounts[q * exam.optionCount + it] }
+            QuestionItemDiagnostic(
+                questionNumber = q,
+                correctOption = primaryKey[q],
+                topicTag = primaryTopics[q]?.ifBlank { qSecName[q] } ?: qSecName[q],
+                totalResponses = n,
+                correctCount = qCorrect[q],
+                wrongCount = qWrong[q],
+                skippedCount = qSkipped[q],
+                optionCounts = opts,
+                accuracyPercent = roundScore((qCorrect[q].toDouble() / n) * 100.0),
+                isCancelled = exam.cancelledQuestions.containsKey(q)
+            )
+        }
+
+        val topicMastery = topicAccMap.map { (topic, acc) ->
+            TopicScore(
+                topic = topic,
+                totalQuestions = acc.total,
+                correct = acc.correct,
+                wrong = acc.wrong,
+                skipped = acc.skipped,
+                accuracyPercent = if (acc.total > 0) roundScore((acc.correct.toDouble() / acc.total) * 100.0) else 0.0
+            )
+        }.sortedBy { it.accuracyPercent }
+
+        return ClassAnalysisSummary(
+            totalGraded = n,
+            averageScore = roundScore(scoreSum / n),
+            averagePercent = roundScore(pctSum / n),
+            medianScore = roundScore(median),
+            highestScore = roundScore(highest),
+            lowestScore = roundScore(lowest),
+            passCount = passCount,
+            passRatePercent = roundScore((passCount.toDouble() / n) * 100.0),
+            itemDiagnostics = itemDiagnostics,
+            topicMastery = topicMastery
+        )
+    }
+
     fun computeLetterGrade(percentage: Double): String = when {
         percentage >= 90.0 -> "A+"
         percentage >= 80.0 -> "A"

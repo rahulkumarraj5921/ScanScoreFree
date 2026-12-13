@@ -115,6 +115,9 @@ interface StudentDao {
     @Query("SELECT * FROM students WHERE rollNumber = :rollNumber LIMIT 1")
     suspend fun findByRollNumber(rollNumber: String): StudentEntity?
 
+    @Query("SELECT * FROM students WHERE COALESCE(NULLIF(LTRIM(rollNumber, '0'), ''), '0') = :strippedRoll LIMIT 1")
+    suspend fun findByStrippedRollNumber(strippedRoll: String): StudentEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: StudentEntity): Long
 
@@ -128,10 +131,24 @@ interface StudentDao {
     suspend fun delete(entity: StudentEntity)
 }
 
+data class ExamScanCount(
+    val examId: Long,
+    val count: Int
+)
+
 @Dao
 interface ScanResultDao {
     @Query("SELECT * FROM scan_results WHERE examId = :examId ORDER BY totalScore DESC, scannedAt DESC")
     fun observeByExam(examId: Long): Flow<List<ScanResultEntity>>
+
+    @Query("SELECT COUNT(*) FROM scan_results")
+    fun observeTotalCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM scan_results WHERE examId = :examId")
+    fun observeCountForExam(examId: Long): Flow<Int>
+
+    @Query("SELECT examId, COUNT(*) AS count FROM scan_results WHERE attendanceStatus != 'ABSENT' GROUP BY examId")
+    fun observePresentCountsByExam(): Flow<List<ExamScanCount>>
 
     @Query("SELECT * FROM scan_results ORDER BY scannedAt DESC")
     fun observeAll(): Flow<List<ScanResultEntity>>
@@ -154,8 +171,14 @@ interface ScanResultDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: ScanResultEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entities: List<ScanResultEntity>)
+
     @Update
     suspend fun update(entity: ScanResultEntity)
+
+    @Update
+    suspend fun updateAll(entities: List<ScanResultEntity>)
 
     @Delete
     suspend fun delete(entity: ScanResultEntity)

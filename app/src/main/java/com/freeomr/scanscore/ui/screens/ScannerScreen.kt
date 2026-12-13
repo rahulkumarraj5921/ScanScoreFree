@@ -73,6 +73,8 @@ import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -184,6 +186,8 @@ fun ScannerScreen(
     val recentScans = remember { mutableStateListOf<ScanResultEntity>() }
     var lastAutoCaptureMs by remember { mutableLongStateOf(0L) }
     var stableCornerStreak by remember { mutableIntStateOf(0) }
+    var scanProblemDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var lastScanWasFromGallery by remember { mutableStateOf(false) }
 
     val currentPendingDraft by rememberUpdatedState(pendingDraft)
     val currentAutoEnabled by rememberUpdatedState(autoCaptureEnabled)
@@ -210,20 +214,37 @@ fun ScannerScreen(
         }
     }
 
-    suspend fun processBitmapAndGrade(bitmap: Bitmap) {
+    suspend fun processBitmapAndGrade(bitmap: Bitmap, showErrorDialog: Boolean) {
         isProcessingCapture = true
         try {
             val outcome = withContext(Dispatchers.Default) {
-                val scaled = scaleBitmapDown(bitmap, maxDim = 1600)
-                val w = scaled.width
-                val h = scaled.height
-                val pixels = IntArray(w * h)
-                scaled.getPixels(pixels, 0, w, 0, 0, w, h)
-                if (scaled != bitmap) scaled.recycle()
-                OmrVisionEngine.analyze(pixels, w, h, spec, produceWarpedImage = true)
+                try {
+                    val scaled = scaleBitmapDown(bitmap, maxDim = 1600)
+                    val w = scaled.width
+                    val h = scaled.height
+                    val pixels = IntArray(w * h)
+                    scaled.getPixels(pixels, 0, w, 0, 0, w, h)
+                    if (scaled != bitmap) scaled.recycle()
+                    OmrVisionEngine.analyze(pixels, w, h, spec, produceWarpedImage = true)
+                } catch (oom: OutOfMemoryError) {
+                    System.gc()
+                    OmrReadResult(
+                        success = false,
+                        errorMessage = "Device memory was low while decoding this image. Try picking a smaller photo or closing background apps."
+                    )
+                } catch (t: Throwable) {
+                    OmrReadResult(
+                        success = false,
+                        errorMessage = "Could not process OMR image: ${t.localizedMessage ?: "Unknown error"}"
+                    )
+                }
             }
             if (!outcome.success) {
-                statusTip = outcome.errorMessage ?: "Could not detect all 4 corner marks"
+                val msg = outcome.errorMessage ?: "Could not detect all 4 black corner marks"
+                statusTip = msg
+                if (showErrorDialog) {
+                    scanProblemDialog = (if (lastScanWasFromGallery) "Gallery Scan Issue" else "Capture Scan Issue") to msg
+                }
                 return
             }
             playConfirmationBeep()
@@ -242,12 +263,23 @@ fun ScannerScreen(
                 if (saved != null) {
                     batchBannerScan = saved
                     recentScans.add(0, saved)
+                    if (recentScans.size > 15) {
+                        recentScans.removeAt(recentScans.lastIndex)
+                    }
                     statusTip = "Saved • Place next sheet"
+                } else {
+                    scanProblemDialog = "Save Issue" to "Could not save scanned sheet to the database. Please try again."
                 }
             } else {
                 // Default ScanScore flow: show Preview-first popup before committing to DB
                 onPreparePreviewScan(outcome)
                 statusTip = "Review score, then tap Preview or Next"
+            }
+        } catch (t: Throwable) {
+            val msg = t.localizedMessage ?: "Unexpected error while evaluating sheet"
+            statusTip = msg
+            if (showErrorDialog) {
+                scanProblemDialog = "Scan Error" to msg
             }
         } finally {
             isProcessingCapture = false
@@ -259,22 +291,31 @@ fun ScannerScreen(
     ) { uri: Uri? ->
         if (uri != null) {
             scope.launch {
+                lastScanWasFromGallery = true
                 isProcessingCapture = true
-                val bmp = withContext(Dispatchers.IO) { loadOrientedBitmapFromUri(context, uri, maxDim = 1600) }
+                val (bmp, decodeError) = withContext(Dispatchers.IO) {
+                    loadOrientedBitmapWithError(context, uri, maxDim = 1600)
+                }
                 if (bmp != null) {
-                    processBitmapAndGrade(bmp)
-                    bmp.recycle()
+                    try {
+                        processBitmapAndGrade(bmp, showErrorDialog = true)
+                    } finally {
+                        if (!bmp.isRecycled) bmp.recycle()
+                    }
                 } else {
                     isProcessingCapture = false
-                    statusTip = "Unable to decode selected image"
+                    val err = decodeError ?: "Unable to read the selected image file. Pick a clear JPG/PNG photo of the OMR sheet."
+                    statusTip = err
+                    scanProblemDialog = "Cannot Open Gallery Image" to err
                 }
             }
         }
     }
 
-    fun triggerShutterCapture() {
+    fun triggerShutterCapture(fromAutoLock: Boolean = false) {
         val capture = imageCaptureRef ?: return
-        if (isProcessingCapture || pendingDraft != null) return
+        if (isProcessingCapture || pendingDraft != null || scanProblemDialog != null) return
+        lastScanWasFromGallery = false
         isProcessingCapture = true
         capture.takePicture(
             ContextCompat.getMainExecutor(context),
@@ -284,10 +325,16 @@ fun ScannerScreen(
                         try {
                             val bmp = withContext(Dispatchers.Default) { imageProxyToRotatedBitmap(image, maxDim = 1600) }
                             if (bmp != null) {
-                                processBitmapAndGrade(bmp)
-                                bmp.recycle()
+                                try {
+                                    processBitmapAndGrade(bmp, showErrorDialog = !fromAutoLock)
+                                } finally {
+                                    if (!bmp.isRecycled) bmp.recycle()
+                                }
                             } else {
                                 statusTip = "Capture failed, try again"
+                                if (!fromAutoLock) {
+                                    scanProblemDialog = "Camera Capture Failed" to "Could not decode the camera frame cleanly. Hold the phone steady in good light and try again."
+                                }
                             }
                         } finally {
                             image.close()
@@ -298,7 +345,11 @@ fun ScannerScreen(
 
                 override fun onError(exception: ImageCaptureException) {
                     isProcessingCapture = false
-                    statusTip = "Capture error: ${exception.message}"
+                    val err = "Capture error: ${exception.message ?: "Camera busy"}"
+                    statusTip = err
+                    if (!fromAutoLock) {
+                        scanProblemDialog = "Camera Error" to err
+                    }
                 }
             }
         )
@@ -347,7 +398,7 @@ fun ScannerScreen(
                             .build()
 
                         analysis.setAnalyzer(analysisExecutor) { imageProxy ->
-                            if (currentPendingDraft != null || currentProcessing) {
+                            if (currentPendingDraft != null || currentProcessing || scanProblemDialog != null) {
                                 imageProxy.close()
                                 return@setAnalyzer
                             }
@@ -364,7 +415,12 @@ fun ScannerScreen(
                                     bmp.getPixels(pixels, 0, w, 0, 0, w, h)
                                     bmp.recycle()
 
-                                    val corners = OmrVisionEngine.detectCornersOnly(pixels, w, h)
+                                    val corners = OmrVisionEngine.detectCornersOnly(
+                                        pixels = pixels,
+                                        width = w,
+                                        height = h,
+                                        expectedHalfSheet = isHalfSheet
+                                    )
                                     ContextCompat.getMainExecutor(ctx).execute {
                                         if (corners.size == 4) {
                                             detectedCorners = corners
@@ -373,12 +429,13 @@ fun ScannerScreen(
                                             if (currentAutoEnabled &&
                                                 currentPendingDraft == null &&
                                                 !currentProcessing &&
+                                                scanProblemDialog == null &&
                                                 stableCornerStreak >= 2 &&
                                                 (now - lastAutoCaptureMs) > 1650L
                                             ) {
                                                 lastAutoCaptureMs = now
                                                 stableCornerStreak = 0
-                                                triggerShutterCapture()
+                                                triggerShutterCapture(fromAutoLock = true)
                                             }
                                         } else {
                                             detectedCorners = emptyList()
@@ -386,6 +443,8 @@ fun ScannerScreen(
                                         }
                                     }
                                 }
+                            } catch (_: Throwable) {
+                                // Ignore transient frame decode / OOM glitches on live analyzer
                             } finally {
                                 imageProxy.close()
                                 isAnalyzing.set(false)
@@ -799,7 +858,7 @@ fun ScannerScreen(
                     }
 
                     Surface(
-                        onClick = { triggerShutterCapture() },
+                        onClick = { triggerShutterCapture(fromAutoLock = false) },
                         shape = CircleShape,
                         color = Color.White,
                         border = BorderStroke(5.dp, ScanColors.EmeraldPrimary),
@@ -995,6 +1054,66 @@ fun ScannerScreen(
                 }
             }
         }
+        // Clear Gallery / Capture Problem Popup Dialog (shows exact issue & recovery action)
+        scanProblemDialog?.let { (errTitle, errMsg) ->
+            AlertDialog(
+                onDismissRequest = { scanProblemDialog = null },
+                icon = {
+                    Icon(
+                        Icons.Rounded.WarningAmber,
+                        contentDescription = null,
+                        tint = ScanColors.AmberWarn,
+                        modifier = Modifier.size(34.dp)
+                    )
+                },
+                title = { Text(errTitle, fontWeight = FontWeight.Bold) },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text(errMsg, fontSize = 14.sp, color = ScanColors.InkText)
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = ScanColors.SoftSurface,
+                            border = BorderStroke(1.dp, ScanColors.BorderSage)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Text("Quick Checklist (${spec.questionCount}Q Exam):", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = ScanColors.EmeraldPrimary)
+                                if (isHalfSheet) {
+                                    Text("• Print 2-per-A4 & cut along the dotted middle line first", fontSize = 11.5.sp, color = ScanColors.MutedText)
+                                    Text("• All 4 solid black corner squares must be inside the photo", fontSize = 11.5.sp, color = ScanColors.MutedText)
+                                } else {
+                                    Text("• All 4 black corner squares must be uncropped & well lit", fontSize = 11.5.sp, color = ScanColors.MutedText)
+                                    Text("• Confirm this exam (${spec.questionCount}Q) matches the printed sheet", fontSize = 11.5.sp, color = ScanColors.MutedText)
+                                }
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            scanProblemDialog = null
+                            galleryLauncher.launch("image/*")
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ScanColors.EmeraldPrimary,
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Icon(Icons.Rounded.PhotoLibrary, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Pick Another Photo", color = Color.White)
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { scanProblemDialog = null }) {
+                        Text("Use Camera")
+                    }
+                }
+            )
+        }
     }
 }
 
@@ -1021,8 +1140,8 @@ private fun imageProxyToRotatedBitmap(imageProxy: ImageProxy, maxDim: Int): Bitm
     return scaled
 }
 
-private fun loadOrientedBitmapFromUri(context: Context, uri: Uri, maxDim: Int = 1600): Bitmap? {
-    return runCatching {
+private fun loadOrientedBitmapWithError(context: Context, uri: Uri, maxDim: Int = 1600): Pair<Bitmap?, String?> {
+    return try {
         val orientation = context.contentResolver.openInputStream(uri)?.use { input ->
             ExifInterface(input).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
         } ?: ExifInterface.ORIENTATION_NORMAL
@@ -1031,16 +1150,38 @@ private fun loadOrientedBitmapFromUri(context: Context, uri: Uri, maxDim: Int = 
         context.contentResolver.openInputStream(uri)?.use { input ->
             BitmapFactory.decodeStream(input, null, boundsOpts)
         }
+        if (boundsOpts.outWidth <= 0 || boundsOpts.outHeight <= 0) {
+            return null to "Selected file is not a valid image (unable to read width/height). Pick a PNG or JPEG photo."
+        }
+        if (minOf(boundsOpts.outWidth, boundsOpts.outHeight) < 120) {
+            return null to "Selected photo (${boundsOpts.outWidth}x${boundsOpts.outHeight}) is too small. Pick a clearer OMR sheet photo."
+        }
         var sampleSize = 1
         val rawMax = max(boundsOpts.outWidth, boundsOpts.outHeight)
         while (rawMax / (sampleSize * 2) >= maxDim) {
             sampleSize *= 2
         }
 
-        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
-        val raw = context.contentResolver.openInputStream(uri)?.use { input ->
-            BitmapFactory.decodeStream(input, null, decodeOpts)
-        } ?: return null
+        var raw: Bitmap? = null
+        var attempt = 0
+        while (raw == null && attempt < 3) {
+            try {
+                val decodeOpts = BitmapFactory.Options().apply {
+                    inSampleSize = sampleSize
+                    inPreferredConfig = Bitmap.Config.ARGB_8888
+                }
+                raw = context.contentResolver.openInputStream(uri)?.use { input ->
+                    BitmapFactory.decodeStream(input, null, decodeOpts)
+                }
+            } catch (_: OutOfMemoryError) {
+                System.gc()
+                sampleSize *= 2
+            }
+            attempt++
+        }
+        if (raw == null) {
+            return null to "Could not decode image (file may be corrupted or too large for memory)."
+        }
 
         val angle = when (orientation) {
             ExifInterface.ORIENTATION_ROTATE_90 -> 90f
@@ -1056,6 +1197,8 @@ private fun loadOrientedBitmapFromUri(context: Context, uri: Uri, maxDim: Int = 
         } else raw
         val scaled = scaleBitmapDown(rotated, maxDim)
         if (scaled != rotated) rotated.recycle()
-        scaled
-    }.getOrNull()
+        scaled to null
+    } catch (t: Throwable) {
+        null to "Failed to load selected gallery image: ${t.localizedMessage ?: "Permission or file read error"}"
+    }
 }

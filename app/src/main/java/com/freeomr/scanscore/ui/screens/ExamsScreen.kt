@@ -80,7 +80,7 @@ private enum class ExamSortMode(val label: String) {
 fun ExamsScreen(
     exams: List<ExamEntity>,
     answerKeys: List<AnswerKeyEntity>,
-    scanResults: List<ScanResultEntity>,
+    scanCountsByExam: Map<Long, Int>,
     onBack: (() -> Unit)? = null,
     onCreateExam: () -> Unit,
     onEditExam: (Long) -> Unit,
@@ -94,12 +94,13 @@ fun ExamsScreen(
     var query by remember { mutableStateOf("") }
     var sortMode by remember { mutableStateOf(ExamSortMode.NEWEST) }
 
-    val keysByExam = remember(answerKeys) { answerKeys.groupBy { it.examId } }
-    val scansByExam = remember(scanResults) {
-        scanResults.filter { it.attendanceStatus != AttendanceStatus.ABSENT.name }.groupBy { it.examId }
+    val examHasKeyMap = remember(answerKeys) {
+        answerKeys.groupBy { it.examId }.mapValues { (_, list) ->
+            list.any { JsonCodec.fromAnswersJson(it.answersJson).isNotEmpty() }
+        }
     }
 
-    val filtered = remember(exams, query, sortMode, scansByExam) {
+    val filtered = remember(exams, query, sortMode, scanCountsByExam) {
         val q = query.trim().lowercase()
         val list = if (q.isEmpty()) exams else exams.filter {
             it.title.lowercase().contains(q) || it.subject.lowercase().contains(q) || it.className.lowercase().contains(q)
@@ -107,7 +108,7 @@ fun ExamsScreen(
         when (sortMode) {
             ExamSortMode.NEWEST -> list.sortedByDescending { it.createdAt }
             ExamSortMode.NAME -> list.sortedBy { it.title.lowercase() }
-            ExamSortMode.MOST_SCANNED -> list.sortedByDescending { scansByExam[it.id]?.size ?: 0 }
+            ExamSortMode.MOST_SCANNED -> list.sortedByDescending { scanCountsByExam[it.id] ?: 0 }
         }
     }
 
@@ -215,14 +216,13 @@ fun ExamsScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 items(filtered, key = { it.id }) { exam ->
-                    val examKeys = keysByExam[exam.id].orEmpty()
-                    val hasAnswerKey = examKeys.any { JsonCodec.fromAnswersJson(it.answersJson).isNotEmpty() }
-                    val examScans = scansByExam[exam.id].orEmpty()
+                    val hasAnswerKey = examHasKeyMap[exam.id] == true
+                    val scannedCount = scanCountsByExam[exam.id] ?: 0
 
                     ExamListCard(
                         exam = exam,
                         hasAnswerKey = hasAnswerKey,
-                        scannedCount = examScans.size,
+                        scannedCount = scannedCount,
                         onOpenResults = { onOpenResults(exam.id) },
                         onScan = { onScanExam(exam.id) },
                         onSetKey = { onSetAnswerKey(exam.id) },

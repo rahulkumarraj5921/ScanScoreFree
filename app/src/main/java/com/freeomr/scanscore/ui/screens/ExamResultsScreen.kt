@@ -41,6 +41,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -58,8 +59,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -95,7 +99,7 @@ private enum class ResultSortMode(val label: String) {
 fun ExamResultsScreen(
     examEntity: ExamEntity,
     scans: List<ScanResultEntity>,
-    analysis: ClassAnalysisSummary,
+    analysis: ClassAnalysisSummary?,
     onBack: () -> Unit,
     onOpenReportStudio: (Long?) -> Unit,
     onOpenScanResult: (Long) -> Unit,
@@ -112,24 +116,40 @@ fun ExamResultsScreen(
     var sortMode by remember { mutableStateOf(ResultSortMode.RANK) }
     var showAttendanceDialog by remember { mutableStateOf(false) }
 
-    val presentScans = remember(scans) {
-        scans.filter { it.attendanceStatus != AttendanceStatus.ABSENT.name }
-    }
-    val absentScans = remember(scans) {
-        scans.filter { it.attendanceStatus == AttendanceStatus.ABSENT.name }
-    }
-    val rankedIds = remember(presentScans) {
-        presentScans.sortedByDescending { it.totalScore }.mapIndexed { idx, s -> s.id to (idx + 1) }.toMap()
-    }
-    val filteredList = remember(presentScans, searchQuery, sortMode) {
-        val q = searchQuery.trim().lowercase()
-        val list = if (q.isEmpty()) presentScans else presentScans.filter {
-            it.studentNameSnapshot.lowercase().contains(q) || it.rollNumber.lowercase().contains(q)
+    val splitState by produceState(
+        initialValue = Triple(emptyList<ScanResultEntity>(), emptyList<ScanResultEntity>(), emptyMap<Long, Int>()),
+        key1 = scans
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val present = ArrayList<ScanResultEntity>(scans.size)
+            val absent = ArrayList<ScanResultEntity>()
+            for (s in scans) {
+                if (s.attendanceStatus == AttendanceStatus.ABSENT.name) absent.add(s) else present.add(s)
+            }
+            val ranks = present.sortedByDescending { it.totalScore }.mapIndexed { idx, s -> s.id to (idx + 1) }.toMap()
+            Triple(present, absent, ranks)
         }
-        when (sortMode) {
-            ResultSortMode.RANK -> list.sortedByDescending { it.totalScore }
-            ResultSortMode.ROLL -> list.sortedBy { it.rollNumber }
-            ResultSortMode.NEWEST -> list.sortedByDescending { it.scannedAt }
+    }
+    val presentScans = splitState.first
+    val absentScans = splitState.second
+    val rankedIds = splitState.third
+
+    val filteredList by produceState(
+        initialValue = presentScans,
+        key1 = presentScans,
+        key2 = searchQuery,
+        key3 = sortMode
+    ) {
+        value = withContext(Dispatchers.Default) {
+            val q = searchQuery.trim().lowercase()
+            val list = if (q.isEmpty()) presentScans else presentScans.filter {
+                it.studentNameSnapshot.lowercase().contains(q) || it.rollNumber.lowercase().contains(q)
+            }
+            when (sortMode) {
+                ResultSortMode.RANK -> list.sortedByDescending { it.totalScore }
+                ResultSortMode.ROLL -> list.sortedBy { it.rollNumber }
+                ResultSortMode.NEWEST -> list.sortedByDescending { it.scannedAt }
+            }
         }
     }
 
@@ -278,6 +298,11 @@ fun ExamResultsScreen(
 
                 // Summary Strip: Class Avg | Top Score | Pass Rate
                 item {
+                    val avgPctStr = analysis?.let { "${GradingEngine.formatScore(it.averagePercent)}%" } ?: "…"
+                    val avgScoreStr = analysis?.let { GradingEngine.formatScore(it.averageScore) } ?: "…"
+                    val highStr = analysis?.let { GradingEngine.formatScore(it.highestScore) } ?: "…"
+                    val passPctStr = analysis?.let { "${GradingEngine.formatScore(it.passRatePercent)}%" } ?: "…"
+                    val passSubStr = analysis?.let { "${it.passCount} of ${it.totalGraded}" } ?: "${presentScans.size} sheets"
                     ScanCard {
                         Row(
                             modifier = Modifier
@@ -288,13 +313,13 @@ fun ExamResultsScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("Class Avg", fontSize = 12.sp, color = ScanColors.MutedText)
                                 Text(
-                                    "${GradingEngine.formatScore(analysis.averagePercent)}%",
+                                    avgPctStr,
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = ScanColors.EmeraldPrimary
                                 )
                                 Text(
-                                    "${GradingEngine.formatScore(analysis.averageScore)}/${GradingEngine.formatScore(exam.questionCount * exam.markingScheme.positiveMarks)}",
+                                    "$avgScoreStr/${GradingEngine.formatScore(exam.questionCount * exam.markingScheme.positiveMarks)}",
                                     fontSize = 11.sp,
                                     color = ScanColors.MutedText
                                 )
@@ -302,7 +327,7 @@ fun ExamResultsScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("Top Score", fontSize = 12.sp, color = ScanColors.MutedText)
                                 Text(
-                                    GradingEngine.formatScore(analysis.highestScore),
+                                    highStr,
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = ScanColors.PassGreen
@@ -312,12 +337,12 @@ fun ExamResultsScreen(
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Text("Pass Rate", fontSize = 12.sp, color = ScanColors.MutedText)
                                 Text(
-                                    "${GradingEngine.formatScore(analysis.passRatePercent)}%",
+                                    passPctStr,
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.ExtraBold,
                                     color = ScanColors.AmberWarn
                                 )
-                                Text("${analysis.passCount} of ${analysis.totalGraded}", fontSize = 11.sp, color = ScanColors.MutedText)
+                                Text(passSubStr, fontSize = 11.sp, color = ScanColors.MutedText)
                             }
                         }
                     }
@@ -362,6 +387,14 @@ fun ExamResultsScreen(
             val totalStudentsCount = presentScans.size + absentScans.size
             val awaitingCount = 0
 
+            if (analysis == null) {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        CircularProgressIndicator(color = ScanColors.EmeraldPrimary)
+                        Text("Computing class & item diagnostics...", color = ScanColors.MutedText, fontSize = 13.5.sp)
+                    }
+                }
+            } else {
             LazyColumn(
                 contentPadding = PaddingValues(16.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -593,6 +626,7 @@ fun ExamResultsScreen(
                         }
                     }
                 }
+            }
             }
         }
     }

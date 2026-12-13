@@ -44,9 +44,15 @@ object OmrVisionEngine {
     /**
      * Ultra-fast corner-only detector for CameraX live preview locking (no warp or bubble reads).
      */
-    fun detectCornersOnly(pixels: IntArray, width: Int, height: Int): List<NormalizedPoint> {
-        if (width < 120 || height < 120 || pixels.size < width * height) return emptyList()
-        val found = findCornerQuad(pixels, width, height, targetShort = 340f) ?: return emptyList()
+    fun detectCornersOnly(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        expectedHalfSheet: Boolean? = null
+    ): List<NormalizedPoint> {
+        if (width < 120 || height < 120 || pixels.size.toLong() < width.toLong() * height) return emptyList()
+        val found = findCornerQuad(pixels, width, height, targetShort = 320f, expectedHalfSheet = expectedHalfSheet)
+            ?: return emptyList()
         return found.quad.map { blob ->
             NormalizedPoint(
                 x = ((blob.cx / found.downScale) / width.toFloat()).coerceIn(0f, 1f),
@@ -59,7 +65,8 @@ object OmrVisionEngine {
         pixels: IntArray,
         width: Int,
         height: Int,
-        targetShort: Float
+        targetShort: Float,
+        expectedHalfSheet: Boolean? = null
     ): QuadDetection? {
         val shortDim = min(width, height).toFloat()
         val downScale = if (shortDim > targetShort) targetShort / shortDim else 1f
@@ -83,17 +90,42 @@ object OmrVisionEngine {
 
         val integral = buildIntegral(gray, dw, dh)
         val binary = adaptiveThreshold(gray, integral, dw, dh, thresholdMul = 0.77f, minDelta = 16f, maxLum = 185)
-        var blobs = findCornerCandidates(binary, gray, dw, dh, minFill = 0.52f, minContrast = 35f)
-        var quadDown = selectBestCornerQuad(blobs, dw, dh)
+
+        // Pass 1: Crisp solid squares (strictest shape & area match)
+        var blobs = findCornerCandidates(binary, gray, dw, dh, minFill = 0.56f, minContrast = 35f, maxAspect = 1.48f)
+        var quadDown = selectBestCornerQuad(blobs, dw, dh, expectedHalfSheet, areaFactor = 0.34f)
+
+        // Pass 2: Cross-erosion severs thin 1-2px border lines accidentally bridging corner squares
         if (quadDown == null) {
-            blobs = findCornerCandidates(binary, gray, dw, dh, minFill = 0.42f, minContrast = 24f)
-            quadDown = selectBestCornerQuad(blobs, dw, dh)
+            val eroded = erodeCross3(binary, dw, dh)
+            blobs = findCornerCandidates(
+                eroded, gray, dw, dh,
+                minFill = 0.52f, minContrast = 28f, maxAspect = 1.52f,
+                minSideOverride = max(3, (min(dw, dh) * 0.008f).toInt())
+            )
+            quadDown = selectBestCornerQuad(blobs, dw, dh, expectedHalfSheet, areaFactor = 0.18f)
         }
+
+        // Pass 3: Slightly relaxed fill/contrast without erosion
         if (quadDown == null) {
-            // 3rd pass for dim / low-contrast indoor lighting
-            val softBinary = adaptiveThreshold(gray, integral, dw, dh, thresholdMul = 0.85f, minDelta = 10f, maxLum = 210)
-            blobs = findCornerCandidates(softBinary, gray, dw, dh, minFill = 0.36f, minContrast = 17f)
-            quadDown = selectBestCornerQuad(blobs, dw, dh)
+            blobs = findCornerCandidates(binary, gray, dw, dh, minFill = 0.45f, minContrast = 24f, maxAspect = 1.55f)
+            quadDown = selectBestCornerQuad(blobs, dw, dh, expectedHalfSheet, areaFactor = 0.30f)
+        }
+
+        // Pass 4: Soft adaptive threshold + erosion fallback for dim indoor lighting
+        if (quadDown == null) {
+            val softBinary = adaptiveThreshold(gray, integral, dw, dh, thresholdMul = 0.85f, minDelta = 10f, maxLum = 205)
+            blobs = findCornerCandidates(softBinary, gray, dw, dh, minFill = 0.44f, minContrast = 18f, maxAspect = 1.55f)
+            quadDown = selectBestCornerQuad(blobs, dw, dh, expectedHalfSheet, areaFactor = 0.28f)
+            if (quadDown == null) {
+                val erodedSoft = erodeCross3(softBinary, dw, dh)
+                blobs = findCornerCandidates(
+                    erodedSoft, gray, dw, dh,
+                    minFill = 0.48f, minContrast = 22f, maxAspect = 1.55f,
+                    minSideOverride = max(3, (min(dw, dh) * 0.008f).toInt())
+                )
+                quadDown = selectBestCornerQuad(blobs, dw, dh, expectedHalfSheet, areaFactor = 0.16f)
+            }
         }
         return quadDown?.let { QuadDetection(it, downScale) }
     }
@@ -105,16 +137,26 @@ object OmrVisionEngine {
         spec: OmrTemplateSpec,
         produceWarpedImage: Boolean = true
     ): OmrReadResult {
-        if (width < 120 || height < 120 || pixels.size < width * height) {
-            return OmrReadResult(success = false, errorMessage = "Image resolution too small for OMR detection")
+        if (width < 120 || height < 120 || pixels.size.toLong() < width.toLong() * height) {
+            return OmrReadResult(
+                success = false,
+                errorMessage = "Image resolution (${width}x${height}) is too small for OMR detection. Use a sharper image."
+            )
         }
 
         val layout = OmrTemplateGeometry.computeLayout(spec)
-        val detected = findCornerQuad(pixels, width, height, targetShort = 460f)
-            ?: return OmrReadResult(
-                success = false,
-                errorMessage = "Hold camera steady over the full OMR sheet so all 4 black corner markers are visible"
-            )
+        val detected = findCornerQuad(
+            pixels = pixels,
+            width = width,
+            height = height,
+            targetShort = 440f,
+            expectedHalfSheet = layout.isHalfSheet
+        ) ?: return OmrReadResult(
+            success = false,
+            errorMessage = "Could not find all 4 black corner squares. Keep the entire ${
+                if (layout.isHalfSheet) "${spec.questionCount}Q cut half-sheet" else "A4 OMR sheet"
+            } flat, bright, and uncropped inside the frame."
+        )
         val quadDown = detected.quad
         val downScale = detected.downScale
 
@@ -178,6 +220,27 @@ object OmrVisionEngine {
             ordered = listOf(ordered[2], ordered[3], ordered[0], ordered[1])
             canonToSrc = PerspectiveMath.solveHomography(canonicalCorners, ordered)
                 ?: return OmrReadResult(success = false, errorMessage = "Unable to solve rotated transform")
+        }
+
+        // Post-homography sanity check: verify warped corners & orientation dot match the expected sheet layout
+        val validCornerCount = verifyWarpedCorners(pixels, width, height, canonToSrc, layout, canonW, canonH)
+        if (validCornerCount < 3) {
+            return OmrReadResult(
+                success = false,
+                errorMessage = "Corner marks could not be aligned cleanly ($validCornerCount/4 verified). Ensure this photo matches a ${spec.questionCount}Q OMR sheet and all 4 corners are clearly visible."
+            )
+        }
+        val finalBrLum = if (rotated180) tlLum else brLum
+        val finalTlLum = if (rotated180) brLum else tlLum
+        if (finalBrLum > 170f || (finalTlLum - finalBrLum) < 20f) {
+            return OmrReadResult(
+                success = false,
+                errorMessage = if (layout.isHalfSheet) {
+                    "This image does not match a cut 50Q half-sheet layout. If you printed 2 sheets on 1 A4 page, cut along the dotted line first (or check the selected exam matches the printed sheet)."
+                } else {
+                    "Template mismatch or blurry sheet: orientation marker not found. Check that the selected exam (${spec.questionCount}Q) matches the printed OMR sheet."
+                }
+            )
         }
 
         // Compute image quality score from corner contrast & aspect sanity
@@ -295,18 +358,76 @@ object OmrVisionEngine {
         return out
     }
 
+    private fun erodeCross3(binary: ByteArray, w: Int, h: Int): ByteArray {
+        val out = ByteArray(w * h)
+        for (y in 1 until (h - 1)) {
+            val row = y * w
+            val prev = (y - 1) * w
+            val next = (y + 1) * w
+            for (x in 1 until (w - 1)) {
+                val idx = row + x
+                if (binary[idx] == 1.toByte() &&
+                    binary[idx - 1] == 1.toByte() &&
+                    binary[idx + 1] == 1.toByte() &&
+                    binary[prev + x] == 1.toByte() &&
+                    binary[next + x] == 1.toByte()
+                ) {
+                    out[idx] = 1
+                }
+            }
+        }
+        return out
+    }
+
+    private fun verifyWarpedCorners(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        canonToSrc: DoubleArray,
+        layout: OmrTemplateLayout,
+        canonW: Int,
+        canonH: Int
+    ): Int {
+        val corners = listOf(layout.cornerTL, layout.cornerTR, layout.cornerBR, layout.cornerBL)
+        val pt = FloatArray(2)
+        val cRad = (layout.cornerSize * canonW * 0.28f).coerceAtLeast(2.2f)
+        val stepPx = layout.cornerSize * canonW * 1.45f
+        val dirSigns = arrayOf(
+            floatArrayOf(1f, 0.35f),
+            floatArrayOf(-1f, 0.35f),
+            floatArrayOf(-1f, -0.35f),
+            floatArrayOf(1f, -0.35f)
+        )
+        var verified = 0
+        corners.forEachIndexed { idx, corner ->
+            val cx = corner.x * canonW
+            val cy = corner.y * canonH
+            val coreLum = sampleCircleLuminanceFull(pixels, width, height, canonToSrc, cx, cy, cRad)
+            val qx = cx + dirSigns[idx][0] * stepPx
+            val qy = cy + dirSigns[idx][1] * stepPx
+            PerspectiveMath.project(canonToSrc, qx, qy, pt)
+            val quietLum = samplePixelLuminance(pixels, width, height, pt[0], pt[1])
+            if (coreLum < 160f && (quietLum - coreLum) >= 28f) {
+                verified++
+            }
+        }
+        return verified
+    }
+
     private fun findCornerCandidates(
         binary: ByteArray,
         gray: IntArray,
         w: Int,
         h: Int,
         minFill: Float,
-        minContrast: Float
+        minContrast: Float,
+        maxAspect: Float = 1.62f,
+        minSideOverride: Int? = null
     ): List<CandidateBlob> {
         val visited = BooleanArray(w * h)
         val queue = IntArray(w * h)
         val minDim = min(w, h)
-        val minSide = max(4, (minDim * 0.011f).toInt())
+        val minSide = minSideOverride ?: max(4, (minDim * 0.011f).toInt())
         val maxSide = max(16, (minDim * 0.095f).toInt())
         val candidates = ArrayList<CandidateBlob>(32)
 
@@ -363,7 +484,7 @@ object OmrVisionEngine {
                 if (bw !in minSide..maxSide || bh !in minSide..maxSide) continue
 
                 val aspect = max(bw, bh).toFloat() / min(bw, bh).toFloat()
-                if (aspect > 1.70f) continue
+                if (aspect > maxAspect) continue
 
                 val fillRatio = area.toFloat() / (bw * bh).toFloat()
                 if (fillRatio < minFill) continue
@@ -411,73 +532,133 @@ object OmrVisionEngine {
         return candidates
     }
 
-    private fun selectBestCornerQuad(blobs: List<CandidateBlob>, w: Int, h: Int): List<CandidateBlob>? {
+    private fun selectBestCornerQuad(
+        blobs: List<CandidateBlob>,
+        w: Int,
+        h: Int,
+        expectedHalfSheet: Boolean? = null,
+        areaFactor: Float = 0.25f
+    ): List<CandidateBlob>? {
         if (blobs.size < 4) return null
 
-        val midX = w * 0.5f
-        val midY = h * 0.5f
         val maxDist = hypot(w.toFloat(), h.toFloat()).coerceAtLeast(1f)
         val maxArea = (blobs.maxOfOrNull { it.area } ?: 1).toFloat().coerceAtLeast(1f)
+        val imgArea = (w * h).toFloat()
 
         fun rankForCorner(list: List<CandidateBlob>, cornerX: Float, cornerY: Float): List<CandidateBlob> {
             return list.sortedByDescending { b ->
                 val proximity = 1f - (hypot(b.cx - cornerX, b.cy - cornerY) / maxDist)
                 val sizeTerm = (b.area / maxArea).coerceIn(0f, 1f)
-                b.score * 0.35f + proximity * 0.45f + sizeTerm * 0.20f
+                b.score * 0.35f + proximity * 0.30f + sizeTerm * 0.35f
             }.take(8)
         }
 
-        val tlCands = rankForCorner(blobs.filter { it.cx < midX && it.cy < midY }, 0f, 0f)
-        val trCands = rankForCorner(blobs.filter { it.cx >= midX && it.cy < midY }, w.toFloat(), 0f)
-        val brCands = rankForCorner(blobs.filter { it.cx >= midX && it.cy >= midY }, w.toFloat(), h.toFloat())
-        val blCands = rankForCorner(blobs.filter { it.cx < midX && it.cy >= midY }, 0f, h.toFloat())
+        fun evalSplit(splitX: Float, splitY: Float, x0: Float, y0: Float, x1: Float, y1: Float): Pair<List<CandidateBlob>, Float>? {
+            val tlCands = rankForCorner(blobs.filter { it.cx < splitX && it.cy < splitY }, x0, y0)
+            val trCands = rankForCorner(blobs.filter { it.cx >= splitX && it.cy < splitY }, x1, y0)
+            val brCands = rankForCorner(blobs.filter { it.cx >= splitX && it.cy >= splitY }, x1, y1)
+            val blCands = rankForCorner(blobs.filter { it.cx < splitX && it.cy >= splitY }, x0, y1)
+            if (tlCands.isEmpty() || trCands.isEmpty() || brCands.isEmpty() || blCands.isEmpty()) return null
 
-        if (tlCands.isEmpty() || trCands.isEmpty() || brCands.isEmpty() || blCands.isEmpty()) {
-            return null
-        }
+            var bestQuad: List<CandidateBlob>? = null
+            var bestScore = -1f
+            for (tl in tlCands) {
+                for (tr in trCands) {
+                    for (br in brCands) {
+                        for (bl in blCands) {
+                            val quadArea = quadArea(tl, tr, br, bl)
+                            val areaFrac = quadArea / imgArea
+                            if (areaFrac < 0.08f) continue
+                            if (!isConvexQuad(tl, tr, br, bl)) continue
 
-        var bestQuad: List<CandidateBlob>? = null
-        var bestQuadScore = -1f
-        val imgArea = (w * h).toFloat()
+                            val sizes = listOf(tl.area, tr.area, br.area, bl.area)
+                            val maxA = sizes.max().toFloat()
+                            val minA = sizes.min().toFloat().coerceAtLeast(1f)
+                            if (maxA / minA > 2.8f) continue
 
-        for (tl in tlCands) {
-            for (tr in trCands) {
-                for (br in brCands) {
-                    for (bl in blCands) {
-                        val quadArea = quadArea(tl, tr, br, bl)
-                        val areaFrac = quadArea / imgArea
-                        if (areaFrac < 0.12f) continue
-                        if (!isConvexQuad(tl, tr, br, bl)) continue
+                            val topW = hypot(tr.cx - tl.cx, tr.cy - tl.cy)
+                            val botW = hypot(br.cx - bl.cx, br.cy - bl.cy)
+                            val leftH = hypot(bl.cx - tl.cx, bl.cy - tl.cy)
+                            val rightH = hypot(br.cx - tr.cx, br.cy - tr.cy)
+                            if (min(topW, botW) < w * 0.16f || min(leftH, rightH) < h * 0.16f) continue
 
-                        // Check size consistency of the 4 corner squares
-                        val sizes = listOf(tl.area, tr.area, br.area, bl.area)
-                        val maxA = sizes.max().toFloat()
-                        val minA = sizes.min().toFloat().coerceAtLeast(1f)
-                        if (maxA / minA > 3.2f) continue
+                            val wRatio = max(topW, botW) / min(topW, botW).coerceAtLeast(1f)
+                            val hRatio = max(leftH, rightH) / min(leftH, rightH).coerceAtLeast(1f)
+                            if (wRatio > 1.40f || hRatio > 1.40f) continue
 
-                        val topW = hypot(tr.cx - tl.cx, tr.cy - tl.cy)
-                        val botW = hypot(br.cx - bl.cx, br.cy - bl.cy)
-                        val leftH = hypot(bl.cx - tl.cx, bl.cy - tl.cy)
-                        val rightH = hypot(br.cx - tr.cx, br.cy - tr.cy)
-                        if (min(topW, botW) < w * 0.2f || min(leftH, rightH) < h * 0.2f) continue
+                            // Reject sheared false diamonds: diagonals must balance & corner angles near 90 deg
+                            val diag1 = hypot(br.cx - tl.cx, br.cy - tl.cy)
+                            val diag2 = hypot(bl.cx - tr.cx, bl.cy - tr.cy)
+                            val diagRatio = max(diag1, diag2) / min(diag1, diag2).coerceAtLeast(1f)
+                            if (diagRatio > 1.32f) continue
 
-                        val wRatio = max(topW, botW) / min(topW, botW).coerceAtLeast(1f)
-                        val hRatio = max(leftH, rightH) / min(leftH, rightH).coerceAtLeast(1f)
-                        if (wRatio > 1.45f || hRatio > 1.45f) continue
+                            if (!hasReasonableCornerAngles(tl, tr, br, bl)) continue
 
-                        val avgBlobScore = (tl.score + tr.score + br.score + bl.score) * 0.25f
-                        val symScore = 1f - ((wRatio - 1f) + (hRatio - 1f)) * 0.5f
-                        val totalScore = avgBlobScore * 0.45f + areaFrac.coerceAtMost(0.9f) * 0.35f + symScore * 0.20f
+                            val quadW = (topW + botW) * 0.5f
+                            val quadH = (leftH + rightH) * 0.5f
+                            val quadAspect = max(quadW, quadH) / min(quadW, quadH).coerceAtLeast(1f)
+                            if (quadAspect < 1.10f || quadAspect > 2.02f) continue
 
-                        if (totalScore > bestQuadScore) {
-                            bestQuadScore = totalScore
-                            bestQuad = listOf(tl, tr, br, bl)
+                            // Scale-invariant corner size check: reject tiny text letters masquerading as corners
+                            val expSide = if (expectedHalfSheet == true) {
+                                max(quadW, quadH) * 0.024f
+                            } else {
+                                min(quadW, quadH) * 0.026f
+                            }
+                            val expArea = (expSide * expSide).coerceAtLeast(16f)
+                            val avgArea = sizes.average().toFloat()
+                            if (avgArea < expArea * areaFactor) continue
+
+                            val avgBlobScore = (tl.score + tr.score + br.score + bl.score) * 0.25f
+                            val symScore = 1f - ((wRatio - 1f) + (hRatio - 1f) + (diagRatio - 1f)) * 0.35f
+                            val sizeConsistency = 1f - ((maxA / minA - 1f) / 2f).coerceIn(0f, 1f)
+                            val totalScore = avgBlobScore * 0.40f +
+                                areaFrac.coerceAtMost(0.9f) * 0.30f +
+                                symScore * 0.20f +
+                                sizeConsistency * 0.10f
+
+                            if (totalScore > bestScore) {
+                                bestScore = totalScore
+                                bestQuad = listOf(tl, tr, br, bl)
+                            }
                         }
                     }
                 }
             }
+            return bestQuad?.let { it to bestScore }
         }
-        return bestQuad
+
+        // Primary split around image center
+        val centerRes = evalSplit(w * 0.5f, h * 0.5f, 0f, 0f, w.toFloat(), h.toFloat())
+        if (centerRes != null) return centerRes.first
+
+        // Secondary split around bounding box of strong square blobs (handles letterboxed screenshots & off-center sheets)
+        val strongBlobs = blobs.filter { it.area >= max(18, (min(w, h) * 0.014f).let { s -> (s * s).toInt() }) }
+        val ref = if (strongBlobs.size >= 4) strongBlobs else blobs
+        val minBx = ref.minOf { it.cx }
+        val maxBx = ref.maxOf { it.cx }
+        val minBy = ref.minOf { it.cy }
+        val maxBy = ref.maxOf { it.cy }
+        return evalSplit((minBx + maxBx) * 0.5f, (minBy + maxBy) * 0.5f, minBx, minBy, maxBx, maxBy)?.first
+    }
+
+    private fun hasReasonableCornerAngles(tl: CandidateBlob, tr: CandidateBlob, br: CandidateBlob, bl: CandidateBlob): Boolean {
+        val pts = listOf(tl, tr, br, bl)
+        for (i in 0 until 4) {
+            val prev = pts[(i + 3) % 4]
+            val curr = pts[i]
+            val next = pts[(i + 1) % 4]
+            val ux = prev.cx - curr.cx
+            val uy = prev.cy - curr.cy
+            val vx = next.cx - curr.cx
+            val vy = next.cy - curr.cy
+            val len1 = hypot(ux, uy)
+            val len2 = hypot(vx, vy)
+            if (len1 < 1f || len2 < 1f) return false
+            val cosTheta = abs((ux * vx + uy * vy) / (len1 * len2))
+            if (cosTheta > 0.42f) return false // angle outside ~65..115 deg
+        }
+        return true
     }
 
     private fun quadArea(tl: CandidateBlob, tr: CandidateBlob, br: CandidateBlob, bl: CandidateBlob): Float {

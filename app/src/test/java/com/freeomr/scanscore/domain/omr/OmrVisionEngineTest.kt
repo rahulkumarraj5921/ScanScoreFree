@@ -315,6 +315,61 @@ class OmrVisionEngineTest {
         assertEquals(0.0, graded.totalScore, 0.001)
     }
 
+    @Test
+    fun `blank 50Q cut half-sheet returns all empty and rejects non-OMR noise or template mismatch`() {
+        val spec50 = OmrTemplateSpec(questionCount = 50, optionCount = 4, rollDigits = 6, setCount = 2)
+        val (blankPx, bw, bh) = renderSyntheticSheet(
+            spec = spec50,
+            rollDigitsStr = "",
+            setIndex = -1,
+            answers = emptyMap(),
+            skewX = 8f,
+            skewY = 6f,
+            rotate180 = false,
+            shadowGradient = true,
+            simulatedPrintedLetters = true
+        )
+        val blankRes = OmrVisionEngine.analyze(blankPx, bw, bh, spec50, produceWarpedImage = true)
+        assertTrue("Blank 50Q half-sheet failed: ${blankRes.errorMessage}", blankRes.success)
+        assertTrue(
+            "All 50 blank questions must be EMPTY",
+            blankRes.questionReads.all { it.state == BubbleState.EMPTY }
+        )
+
+        // Random text/noise non-OMR gallery image must fail cleanly with informative error message (never false diamond warp)
+        val nw = 600
+        val nh = 800
+        val noise = IntArray(nw * nh) { 0xFFFFFFFF.toInt() }
+        // Draw random rectangular diamond blobs inside center (similar to UI buttons/avatars)
+        val pts = listOf(190 to 250, 420 to 210, 320 to 560, 120 to 490)
+        for ((bx, by) in pts) {
+            for (y in (by - 12)..(by + 12)) {
+                for (x in (bx - 12)..(bx + 12)) {
+                    noise[y * nw + x] = 0xFF1557A0.toInt()
+                }
+            }
+        }
+        val noiseRes = OmrVisionEngine.analyze(noise, nw, nh, spec50, produceWarpedImage = false)
+        assertTrue("Non-OMR noise must return success=false", !noiseRes.success)
+        assertTrue(!noiseRes.errorMessage.isNullOrBlank())
+
+        // Mismatched 100Q full-sheet scanned into a 50Q half-sheet exam must fail cleanly
+        val spec100 = OmrTemplateSpec(questionCount = 100, optionCount = 4, rollDigits = 6, setCount = 1)
+        val (px100, w100, h100) = renderSyntheticSheet(
+            spec = spec100,
+            rollDigitsStr = "000001",
+            setIndex = 0,
+            answers = (1..100).associateWith { listOf(0) },
+            skewX = 0f,
+            skewY = 0f,
+            rotate180 = false,
+            shadowGradient = false
+        )
+        val mismatchRes = OmrVisionEngine.analyze(px100, w100, h100, spec50, produceWarpedImage = false)
+        assertTrue("100Q full-sheet must be rejected when scanning as 50Q half-sheet", !mismatchRes.success)
+        assertTrue(!mismatchRes.errorMessage.isNullOrBlank())
+    }
+
     private fun renderSyntheticSheet(
         spec: OmrTemplateSpec,
         rollDigitsStr: String,

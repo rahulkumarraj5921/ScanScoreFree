@@ -43,6 +43,7 @@ abstract class ScanScoreDatabase : RoomDatabase() {
                     ScanScoreDatabase::class.java,
                     "scanscore_free.db"
                 )
+                    .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {
                             super.onCreate(db)

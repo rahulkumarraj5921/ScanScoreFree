@@ -1,5 +1,6 @@
 package com.freeomr.scanscore.ui.components
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -40,7 +41,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -206,16 +210,21 @@ fun CoachingAvatar(
     size: Dp = 44.dp,
     modifier: Modifier = Modifier
 ) {
-    val logoBmp = remember(workspace?.logoPath) {
-        val p = workspace?.logoPath
-        if (!p.isNullOrBlank() && File(p).exists()) {
-            runCatching { BitmapFactory.decodeFile(p) }.getOrNull()
-        } else null
+    val logoBmp by produceState<Bitmap?>(initialValue = null, key1 = workspace?.logoPath) {
+        value = workspace?.logoPath?.takeIf { it.isNotBlank() }?.let { path ->
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val f = File(path)
+                    if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+                }.getOrNull()
+            }
+        }
     }
 
-    if (logoBmp != null) {
+    val currentLogo = logoBmp
+    if (currentLogo != null) {
         Image(
-            bitmap = logoBmp.asImageBitmap(),
+            bitmap = currentLogo.asImageBitmap(),
             contentDescription = "Coaching Logo",
             contentScale = ContentScale.Crop,
             modifier = modifier

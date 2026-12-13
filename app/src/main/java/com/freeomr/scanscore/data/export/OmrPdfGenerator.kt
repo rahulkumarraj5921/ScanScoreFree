@@ -172,16 +172,16 @@ object OmrPdfGenerator {
         paints: SheetPaints
     ) {
         val spec = layout.spec
-        drawRegistrationFrame(canvas, sheetW, sheetH, fTopFrac = 0.018f, fBotFrac = 0.982f, railTopFrac = 0.020f, railBotFrac = 0.980f, blackPaint = paints.fillBlack)
+        drawRegistrationFrame(canvas, sheetW, sheetH, fTopFrac = 0.014f, fBotFrac = 0.986f, railTopFrac = 0.015f, railBotFrac = 0.985f, blackPaint = paints.fillBlack, halfSheet = true)
         drawFiducialMarkers(canvas, sheetW, sheetH, layout, paints.fillBlack)
 
-        // Header Bar (0.064 .. 0.174 * sheetH)
+        // Header Bar cleanly inset inside [0.068..0.932] so TL/TR corner fiducials have >=10 pt white margin
         drawHeaderCard(
             canvas = canvas,
-            hdrTop = 0.064f * sheetH,
+            hdrTop = 0.054f * sheetH,
             hdrBot = layout.headerBottomY * sheetH,
-            hdrLeft = 0.048f * sheetW,
-            hdrRight = 0.952f * sheetW,
+            hdrLeft = 0.068f * sheetW,
+            hdrRight = 0.932f * sheetW,
             exam = exam,
             workspace = workspace,
             paints = paints,
@@ -189,13 +189,13 @@ object OmrPdfGenerator {
             extraTag = "COPY $copyIndex/2"
         )
 
-        val bodyTop = 0.192f * sheetH
+        val bodyTop = 0.190f * sheetH
         val bodyBot = layout.candidateSectionBottomY * sheetH
         val barH = 12.0f
 
         // Left Panel: Student Info + Roll Number (0..9) + Paper Set
-        val leftL = 0.048f * sheetW
-        val leftR = 0.340f * sheetW
+        val leftL = 0.068f * sheetW
+        val leftR = 0.348f * sheetW
         canvas.drawRect(leftL, bodyTop, leftR, bodyBot, paints.borderPaint)
         canvas.drawRect(leftL, bodyTop, leftR, bodyTop + barH, paints.fillAccent)
         paints.subHeaderPaint.textAlign = Paint.Align.LEFT
@@ -239,7 +239,7 @@ object OmrPdfGenerator {
 
         // Paper Set row at bottom of Left Panel when setCount > 1
         if (layout.setBubbles.isNotEmpty()) {
-            val setTop = 0.798f * sheetH
+            val setTop = 0.794f * sheetH
             canvas.drawLine(leftL, setTop, leftR, setTop, paints.borderPaint)
             canvas.drawText("SET:", leftL + 6f, setTop + 14f, fieldLabelP)
             layout.setBubbles.forEachIndexed { idx, slot ->
@@ -253,12 +253,12 @@ object OmrPdfGenerator {
         }
 
         // Right Panel: 3-Column Question Bubble Grid (up to 50 Q)
-        val rightL = 0.352f * sheetW
-        val rightR = 0.952f * sheetW
+        val rightL = 0.360f * sheetW
+        val rightR = 0.932f * sheetW
         canvas.drawRect(rightL, bodyTop, rightR, bodyBot, paints.borderPaint)
         canvas.drawRect(rightL, bodyTop, rightR, bodyTop + barH, paints.fillAccent)
 
-        val gridColW = (0.950f - 0.355f) * sheetW / layout.columnCount
+        val gridColW = (0.930f - 0.363f) * sheetW / layout.columnCount
         val numOffset = 0.185f
         val colHdrTextP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
@@ -266,7 +266,7 @@ object OmrPdfGenerator {
             textSize = 6.8f
         }
         for (c in 0 until layout.columnCount) {
-            val colStartX = (0.355f * sheetW) + c * gridColW
+            val colStartX = (0.363f * sheetW) + c * gridColW
             if (c > 0) {
                 canvas.drawLine(colStartX, bodyTop, colStartX, bodyBot, paints.thinGrayPaint)
             }
@@ -281,10 +281,10 @@ object OmrPdfGenerator {
             }
         }
 
-        drawQuestionRowsGrid(canvas, sheetW, sheetH, 0.355f * sheetW, gridColW, numOffset, layout, paints)
+        drawQuestionRowsGrid(canvas, sheetW, sheetH, 0.363f * sheetW, gridColW, numOffset, layout, paints)
 
         // Half-Sheet Footer (kept cleanly inside x in [0.15..0.80] away from corner fiducials & BR orientation dot)
-        val sigLineY = 0.938f * sheetH
+        val sigLineY = 0.936f * sheetH
         val sigTextY = sigLineY + 7.2f
         val sigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = paints.accentColor
@@ -777,14 +777,15 @@ object OmrPdfGenerator {
         fBotFrac: Float,
         railTopFrac: Float,
         railBotFrac: Float,
-        blackPaint: Paint
+        blackPaint: Paint,
+        halfSheet: Boolean = false
     ) {
-        val fL = 0.012f * sheetW
+        val fL = (if (halfSheet) 0.008f else 0.012f) * sheetW
         val fT = fTopFrac * sheetH
-        val fR = 0.988f * sheetW
+        val fR = (if (halfSheet) 0.992f else 0.988f) * sheetW
         val fB = fBotFrac * sheetH
         val arm = 0.068f * sheetW
-        val thick = 3.0f
+        val thick = if (halfSheet) 2.5f else 3.0f
 
         canvas.drawRect(fL, fT, fL + arm, fT + thick, blackPaint)
         canvas.drawRect(fL, fT, fL + thick, fT + arm, blackPaint)
@@ -795,8 +796,8 @@ object OmrPdfGenerator {
         canvas.drawRect(fL, fB - thick, fL + arm, fB, blackPaint)
         canvas.drawRect(fL, fB - arm, fL + thick, fB, blackPaint)
 
-        val tickW = 7.5f
-        val tickH = 4.0f
+        val tickW = if (halfSheet) 6.5f else 7.5f
+        val tickH = if (halfSheet) 3.4f else 4.0f
         var fx = 0.135f
         while (fx <= 0.845f) {
             val x = fx * sheetW
@@ -804,12 +805,13 @@ object OmrPdfGenerator {
             canvas.drawRect(x, railBotFrac * sheetH - tickH, x + tickW, railBotFrac * sheetH, blackPaint)
             fx += 0.048f
         }
-        var fy = 0.14f
-        while (fy <= 0.85f) {
+        var fy = if (halfSheet) 0.145f else 0.14f
+        val fyMax = if (halfSheet) 0.835f else 0.85f
+        while (fy <= fyMax) {
             val y = fy * sheetH
-            canvas.drawRect(0.015f * sheetW, y, 0.015f * sheetW + tickH, y + tickW, blackPaint)
-            canvas.drawRect(0.985f * sheetW - tickH, y, 0.985f * sheetW, y + tickW, blackPaint)
-            fy += if (sheetH < 500f) 0.072f else 0.036f
+            canvas.drawRect((if (halfSheet) 0.010f else 0.015f) * sheetW, y, (if (halfSheet) 0.010f else 0.015f) * sheetW + tickH, y + tickW, blackPaint)
+            canvas.drawRect((if (halfSheet) 0.990f else 0.985f) * sheetW - tickH, y, (if (halfSheet) 0.990f else 0.985f) * sheetW, y + tickW, blackPaint)
+            fy += if (halfSheet) 0.072f else 0.036f
         }
     }
 }

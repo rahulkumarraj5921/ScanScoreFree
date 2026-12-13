@@ -38,10 +38,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import com.freeomr.scanscore.domain.model.ClassAnalysisSummary
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -126,7 +128,8 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
     val currentWorkspace by vm.currentWorkspace.collectAsStateWithLifecycle()
     val workspaceExams by vm.workspaceExams.collectAsStateWithLifecycle()
     val allAnswerKeys by vm.allAnswerKeys.collectAsStateWithLifecycle()
-    val allScanResults by vm.allScanResults.collectAsStateWithLifecycle()
+    val totalScanCount by vm.totalScanCount.collectAsStateWithLifecycle()
+    val presentScanCountsByExam by vm.presentScanCountsByExam.collectAsStateWithLifecycle()
     val scannedKeyHolder by vm.scannedKeyHolder.collectAsStateWithLifecycle()
     val pendingPreviewScan by vm.pendingPreviewScan.collectAsStateWithLifecycle()
     val statusMsg by vm.statusMessage.collectAsStateWithLifecycle()
@@ -203,7 +206,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                     HomeScreen(
                         workspace = currentWorkspace,
                         exams = workspaceExams,
-                        scans = allScanResults,
+                        totalScansCount = totalScanCount,
                         onAddExam = { navController.navigate(Routes.addExam()) },
                         onOpenExams = { navController.navigate(Routes.EXAMS) },
                         onManageOrg = { navController.navigate(Routes.MANAGE_ORG) },
@@ -240,7 +243,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                     ExamsScreen(
                         exams = workspaceExams,
                         answerKeys = allAnswerKeys,
-                        scanResults = allScanResults,
+                        scanCountsByExam = presentScanCountsByExam,
                         onCreateExam = { navController.navigate(Routes.addExam()) },
                         onEditExam = { id -> navController.navigate(Routes.addExam(id)) },
                         onSetAnswerKey = { id -> navController.navigate(Routes.answerKey(id)) },
@@ -255,7 +258,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                 composable(Routes.SETTINGS) {
                     SettingsScreen(
                         examsCount = workspaceExams.size,
-                        scansCount = allScanResults.size,
+                        scansCount = totalScanCount,
                         onManageOrg = { navController.navigate(Routes.MANAGE_ORG) },
                         onExportBackup = { vm.exportFullBackup(context) },
                         onRestoreBackup = { uri -> vm.restoreFullBackup(context, uri) },
@@ -318,9 +321,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                     val examId = entry.arguments?.getLong("examId") ?: 0L
                     val keyMode = entry.arguments?.getBoolean("keyMode") ?: false
                     val examEntity by vm.observeExam(examId).collectAsStateWithLifecycle(initialValue = null)
-                    val savedExamCount = remember(allScanResults, examId) {
-                        allScanResults.count { it.examId == examId }
-                    }
+                    val savedExamCount by vm.observeScanCount(examId).collectAsStateWithLifecycle(initialValue = 0)
                     examEntity?.let { exam ->
                         ScannerScreen(
                             examEntity = exam,
@@ -405,8 +406,13 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                     val examEntity by vm.observeExam(examId).collectAsStateWithLifecycle(initialValue = null)
                     val scans by vm.observeScanResults(examId).collectAsStateWithLifecycle(initialValue = emptyList())
                     examEntity?.let { exam ->
-                        val analysis = remember(exam, scans, allAnswerKeys) {
-                            vm.buildClassAnalysis(exam.toDomain(), scans)
+                        val analysis by produceState<ClassAnalysisSummary?>(
+                            initialValue = null,
+                            key1 = exam,
+                            key2 = scans,
+                            key3 = allAnswerKeys
+                        ) {
+                            value = vm.buildClassAnalysisAsync(exam.toDomain(), scans)
                         }
                         ExamResultsScreen(
                             examEntity = exam,

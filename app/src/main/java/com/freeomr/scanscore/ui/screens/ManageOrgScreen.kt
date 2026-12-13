@@ -1,5 +1,6 @@
 package com.freeomr.scanscore.ui.screens
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -40,8 +41,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.max
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,11 +85,19 @@ fun ManageOrgScreen(
     }
     var pickedLogoUri by remember { mutableStateOf<Uri?>(null) }
 
-    val pickedPreviewBmp = remember(pickedLogoUri) {
-        pickedLogoUri?.let { uri ->
-            runCatching {
-                context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
-            }.getOrNull()
+    val pickedPreviewBmp by produceState<Bitmap?>(initialValue = null, key1 = pickedLogoUri) {
+        value = pickedLogoUri?.let { uri ->
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                    var sample = 1
+                    val rawMax = max(bounds.outWidth, bounds.outHeight)
+                    while (rawMax / (sample * 2) >= 256) sample *= 2
+                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, opts) }
+                }.getOrNull()
+            }
         }
     }
 
@@ -137,9 +150,10 @@ fun ManageOrgScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if (pickedPreviewBmp != null) {
+                            val currentPreview = pickedPreviewBmp
+                            if (currentPreview != null) {
                                 Image(
-                                    bitmap = pickedPreviewBmp.asImageBitmap(),
+                                    bitmap = currentPreview.asImageBitmap(),
                                     contentDescription = "Selected Logo",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier

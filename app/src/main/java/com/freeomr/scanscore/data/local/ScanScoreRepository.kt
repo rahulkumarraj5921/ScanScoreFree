@@ -2,6 +2,7 @@ package com.freeomr.scanscore.data.local
 
 import android.content.Context
 import android.graphics.Bitmap
+import androidx.room.withTransaction
 import com.freeomr.scanscore.domain.model.AttendanceStatus
 import com.freeomr.scanscore.domain.model.CancelMode
 import com.freeomr.scanscore.domain.model.ExamConfig
@@ -11,6 +12,7 @@ import com.freeomr.scanscore.domain.omr.GradingEngine
 import com.freeomr.scanscore.domain.omr.OfflineMcqEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -25,7 +27,12 @@ class ScanScoreRepository(
     val allClasses: Flow<List<SchoolClassEntity>> = db.schoolClassDao().observeAll()
     val allStudents: Flow<List<StudentEntity>> = db.studentDao().observeAll()
     val allScanResults: Flow<List<ScanResultEntity>> = db.scanResultDao().observeAll()
+    val totalScanCount: Flow<Int> = db.scanResultDao().observeTotalCount()
+    val presentScanCountsByExam: Flow<Map<Long, Int>> = db.scanResultDao().observePresentCountsByExam()
+        .map { rows -> rows.associate { it.examId to it.count } }
     val allMcqs: Flow<List<McqItemEntity>> = db.mcqItemDao().observeAll()
+
+    fun observeScanCount(examId: Long): Flow<Int> = db.scanResultDao().observeCountForExam(examId)
 
     fun observeExamsByWorkspace(workspaceId: Long): Flow<List<ExamEntity>> =
         db.examDao().observeByWorkspace(workspaceId)
@@ -307,7 +314,9 @@ class ScanScoreRepository(
         val exam = db.examDao().getById(examId)?.toDomain() ?: return@withContext
         val keys = db.answerKeyDao().getByExam(examId).associateBy { it.setCode }
         val scans = db.scanResultDao().getByExam(examId)
+        if (scans.isEmpty()) return@withContext
 
+        val updatedList = ArrayList<ScanResultEntity>(scans.size)
         for (scan in scans) {
             if (scan.attendanceStatus == AttendanceStatus.ABSENT.name) continue
             val keyEntity = keys[scan.detectedSetCode] ?: keys["A"]
@@ -316,7 +325,7 @@ class ScanScoreRepository(
             val marked = JsonCodec.fromMarkedOptionsJson(scan.markedOptionsJson)
             val graded = GradingEngine.grade(exam, answerKey, marked, topicTags)
 
-            db.scanResultDao().update(
+            updatedList.add(
                 scan.copy(
                     correctCount = graded.correctCount,
                     wrongCount = graded.wrongCount,
@@ -332,6 +341,13 @@ class ScanScoreRepository(
                     topicScoresJson = JsonCodec.toTopicScoresJson(graded.topicScores)
                 )
             )
+        }
+        if (updatedList.isNotEmpty()) {
+            db.withTransaction {
+                updatedList.chunked(400).forEach { batch ->
+                    db.scanResultDao().updateAll(batch)
+                }
+            }
         }
     }
 
@@ -397,11 +413,7 @@ class ScanScoreRepository(
         val exact = db.studentDao().findByRollNumber(roll)
         if (exact != null) return exact
         val stripped = roll.trimStart('0').ifEmpty { "0" }
-        val all = db.studentDao().getAll()
-        return all.firstOrNull {
-            val sRoll = it.rollNumber.trimStart('0').ifEmpty { "0" }
-            sRoll == stripped
-        }
+        return db.studentDao().findByStrippedRollNumber(stripped)
     }
 
     private fun saveWarpedScanImage(omrResult: OmrReadResult): String {
@@ -409,15 +421,17 @@ class ScanScoreRepository(
         val w = omrResult.warpedWidth
         val h = omrResult.warpedHeight
         if (w <= 0 || h <= 0) return ""
+        var bmp: Bitmap? = null
         return runCatching {
             val dir = File(context.filesDir, "scans").apply { mkdirs() }
             val file = File(dir, "scan_${System.currentTimeMillis()}.jpg")
-            val bmp = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+            bmp = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
             FileOutputStream(file).use { out ->
-                bmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                bmp!!.compress(Bitmap.CompressFormat.JPEG, 88, out)
             }
-            bmp.recycle()
             file.absolutePath
-        }.getOrDefault("")
+        }.getOrDefault("").also {
+            runCatching { bmp?.recycle() }
+        }
     }
 }

@@ -2,6 +2,8 @@ package com.freeomr.scanscore.ui
 
 import android.app.Application
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -22,6 +24,7 @@ import com.freeomr.scanscore.domain.model.ClassAnalysisSummary
 import com.freeomr.scanscore.domain.model.ExamConfig
 import com.freeomr.scanscore.domain.model.OmrReadResult
 import com.freeomr.scanscore.domain.omr.GradingEngine
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,15 +34,23 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import kotlin.math.max
+import kotlin.math.roundToInt
 
 class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val app = application as ScanScoreApp
     val repository = app.repository
     private val db = app.database
+    private val scanMutex = Mutex()
+    private val safeHandler = CoroutineExceptionHandler { _, throwable ->
+        _statusMessage.value = "Action failed safely: ${throwable.localizedMessage ?: "Unexpected error"}"
+    }
 
     private val _selectedWorkspaceId = MutableStateFlow(1L)
     val selectedWorkspaceId: StateFlow<Long> = _selectedWorkspaceId.asStateFlow()
@@ -56,8 +67,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val allAnswerKeys: StateFlow<List<AnswerKeyEntity>> = repository.allAnswerKeys
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    val allScanResults: StateFlow<List<ScanResultEntity>> = repository.allScanResults
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    val totalScanCount: StateFlow<Int> = repository.totalScanCount
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
+
+    val presentScanCountsByExam: StateFlow<Map<Long, Int>> = repository.presentScanCountsByExam
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
 
     val workspaceExams: StateFlow<List<ExamEntity>> = combine(allExams, selectedWorkspaceId) { exams, wsId ->
         exams.filter { it.workspaceId == wsId }
@@ -96,10 +110,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun observeExam(examId: Long): Flow<ExamEntity?> = repository.observeExam(examId)
     fun observeAnswerKeys(examId: Long): Flow<List<AnswerKeyEntity>> = repository.observeAnswerKeys(examId)
     fun observeScanResults(examId: Long): Flow<List<ScanResultEntity>> = repository.observeScanResults(examId)
+    fun observeScanCount(examId: Long): Flow<Int> = repository.observeScanCount(examId)
     fun observeScanResult(scanId: Long): Flow<ScanResultEntity?> = repository.observeScanResult(scanId)
 
     fun saveExam(config: ExamConfig, onSaved: (Long) -> Unit = {}) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             val id = repository.saveExam(config.copy(workspaceId = selectedWorkspaceId.value))
             _statusMessage.value = "Exam '${config.title}' saved"
             onSaved(id)
@@ -168,30 +183,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     suspend fun prepareScanPreview(examId: Long, readResult: OmrReadResult): ScanResultEntity? {
-        _pendingPreviewScan.value?.let { previous ->
-            if (previous.id == 0L) repository.discardDraftScan(previous)
+        return scanMutex.withLock {
+            _pendingPreviewScan.value?.let { previous ->
+                if (previous.id == 0L) repository.discardDraftScan(previous)
+            }
+            val draft = repository.prepareDraftScanFromOmr(examId, readResult)
+            _pendingPreviewScan.value = draft
+            draft
         }
-        val draft = repository.prepareDraftScanFromOmr(examId, readResult)
-        _pendingPreviewScan.value = draft
-        return draft
     }
 
     suspend fun saveOmrScan(examId: Long, readResult: OmrReadResult): ScanResultEntity? {
-        return repository.saveScanFromOmr(examId, readResult)
+        return scanMutex.withLock {
+            repository.saveScanFromOmr(examId, readResult)
+        }
     }
 
     suspend fun commitPendingPreviewScan(): ScanResultEntity? {
-        val draft = _pendingPreviewScan.value ?: return null
-        val saved = repository.commitDraftScan(draft)
-        _pendingPreviewScan.value = null
-        _statusMessage.value = "Result saved for Roll ${saved.rollNumber.ifBlank { "Sheet" }}"
-        return saved
+        return scanMutex.withLock {
+            val draft = _pendingPreviewScan.value ?: return@withLock null
+            val saved = repository.commitDraftScan(draft)
+            _pendingPreviewScan.value = null
+            _statusMessage.value = "Result saved for Roll ${saved.rollNumber.ifBlank { "Sheet" }}"
+            saved
+        }
     }
 
     fun discardPendingPreviewScan() {
         val draft = _pendingPreviewScan.value ?: return
         _pendingPreviewScan.value = null
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             repository.discardDraftScan(draft)
         }
     }
@@ -246,7 +267,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         logoUri: Uri?,
         context: Context
     ) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             val org = workspaces.value.firstOrNull { it.isOrganisation }
             var savedLogoPath = org?.logoPath ?: ""
             if (logoUri != null) {
@@ -254,10 +275,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     runCatching {
                         val dir = File(context.filesDir, "logos").apply { mkdirs() }
                         val outFile = File(dir, "org_logo_${System.currentTimeMillis()}.png")
-                        context.contentResolver.openInputStream(logoUri)?.use { input ->
-                            FileOutputStream(outFile).use { output -> input.copyTo(output) }
-                        }
-                        outFile.absolutePath
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        context.contentResolver.openInputStream(logoUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
+                        var sample = 1
+                        val rawMax = max(bounds.outWidth, bounds.outHeight)
+                        while (rawMax / (sample * 2) >= 512) sample *= 2
+                        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                        val decoded = context.contentResolver.openInputStream(logoUri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+                        if (decoded != null) {
+                            val curMax = max(decoded.width, decoded.height).coerceAtLeast(1)
+                            val scaled = if (curMax > 512) {
+                                val r = 512f / curMax
+                                Bitmap.createScaledBitmap(decoded, max(64, (decoded.width * r).roundToInt()), max(64, (decoded.height * r).roundToInt()), true)
+                            } else decoded
+                            FileOutputStream(outFile).use { output ->
+                                scaled.compress(Bitmap.CompressFormat.PNG, 92, output)
+                            }
+                            if (scaled != decoded) scaled.recycle()
+                            decoded.recycle()
+                            outFile.absolutePath
+                        } else savedLogoPath
                     }.getOrDefault(savedLogoPath)
                 }
             }
@@ -284,7 +321,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun printOrShareOmrPdf(context: Context, exam: ExamConfig) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             val file = withContext(Dispatchers.IO) {
                 OmrPdfGenerator.generateOmrSheetPdf(context, exam, currentWorkspace.value)
             }
@@ -293,7 +330,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun exportCsvResults(context: Context, exam: ExamConfig, scans: List<ScanResultEntity>) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             val file = withContext(Dispatchers.IO) {
                 ShareAndExportHelper.exportExamCsv(context, exam, scans)
             }
@@ -309,18 +346,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         audience: String, // "STUDENT", "CLASS", "ALL"
         selectedScan: ScanResultEntity?
     ) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             val file = withContext(Dispatchers.IO) {
                 when (audience) {
                     "CLASS" -> {
-                        val analysis = buildClassAnalysis(exam, scans)
+                        val analysis = buildClassAnalysisAsync(exam, scans)
                         ReportPdfGenerator.generateClassSummaryPdf(
                             context, exam, scans, analysis, currentWorkspace.value, options
                         )
                     }
-                    "ALL" -> ReportPdfGenerator.generateStudentReportPdf(
-                        context, exam, scans, currentWorkspace.value, options, singleScan = null
-                    )
+                    "ALL" -> {
+                        if (scans.count { it.attendanceStatus != AttendanceStatus.ABSENT.name } > 250) {
+                            _statusMessage.value = "Exporting top 250 students' PDF report cards (use Class Summary or CSV for all ${scans.size} records)"
+                        }
+                        ReportPdfGenerator.generateStudentReportPdf(
+                            context, exam, scans, currentWorkspace.value, options, singleScan = null
+                        )
+                    }
                     else -> ReportPdfGenerator.generateStudentReportPdf(
                         context, exam, scans, currentWorkspace.value, options, singleScan = selectedScan ?: scans.firstOrNull()
                     )
@@ -331,14 +373,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun exportFullBackup(context: Context) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             val file = BackupRestoreManager.exportBackupJson(context, db)
             ShareAndExportHelper.shareFile(context, file, "application/json", "Save ScanScore Free Backup")
         }
     }
 
     fun restoreFullBackup(context: Context, uri: Uri) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             runCatching {
                 val json = withContext(Dispatchers.IO) {
                     context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
@@ -353,16 +395,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun buildClassAnalysis(exam: ExamConfig, scans: List<ScanResultEntity>): ClassAnalysisSummary {
-        val keys = allAnswerKeys.value.filter { it.examId == exam.id }.associateBy { it.setCode }
-        val present = scans.filter { it.attendanceStatus != AttendanceStatus.ABSENT.name }
-        val pairs = present.map { s ->
-            val keyEntity = keys[s.detectedSetCode] ?: keys["A"]
-            val ansKey = keyEntity?.let { JsonCodec.fromAnswersJson(it.answersJson) } ?: emptyMap()
-            val topics = keyEntity?.let { JsonCodec.fromTopicTagsJson(it.topicTagsJson) } ?: emptyMap()
-            val marked = JsonCodec.fromMarkedOptionsJson(s.markedOptionsJson)
-            GradingEngine.grade(exam, ansKey, marked, topics) to ansKey
+    suspend fun buildClassAnalysisAsync(exam: ExamConfig, scans: List<ScanResultEntity>): ClassAnalysisSummary =
+        withContext(Dispatchers.Default) {
+            val keys = allAnswerKeys.value
+                .filter { it.examId == exam.id }
+                .associate { k ->
+                    k.setCode to (JsonCodec.fromAnswersJson(k.answersJson) to JsonCodec.fromTopicTagsJson(k.topicTagsJson))
+                }
+            val present = scans.asSequence()
+                .filter { it.attendanceStatus != AttendanceStatus.ABSENT.name }
+                .map { s ->
+                    GradingEngine.StreamingScanInput(
+                        detectedSetCode = s.detectedSetCode,
+                        markedAnswers = JsonCodec.fromMarkedOptionsJson(s.markedOptionsJson),
+                        cachedScore = s.totalScore,
+                        cachedPercent = s.percentage,
+                        cachedPassed = s.passed
+                    )
+                }
+                .toList()
+            GradingEngine.computeClassAnalysisStreaming(exam, present, keys)
         }
-        return GradingEngine.computeClassAnalysis(exam, pairs)
-    }
 }

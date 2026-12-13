@@ -31,6 +31,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Surface
@@ -42,8 +43,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -75,8 +79,10 @@ fun ReportStudioScreen(
     onEditOrg: () -> Unit,
     onGeneratePdf: (options: ReportOptions, audience: String, selectedScan: ScanResultEntity?) -> Unit
 ) {
-    val presentScans = remember(scans) {
-        scans.filter { it.attendanceStatus != AttendanceStatus.ABSENT.name }.sortedByDescending { it.totalScore }
+    val presentScans by produceState(initialValue = emptyList<ScanResultEntity>(), key1 = scans) {
+        value = withContext(Dispatchers.Default) {
+            scans.filter { it.attendanceStatus != AttendanceStatus.ABSENT.name }.sortedByDescending { it.totalScore }
+        }
     }
     var step by remember { mutableIntStateOf(1) }
     var audience by remember { mutableStateOf("STUDENT") } // STUDENT, CLASS, ALL
@@ -329,25 +335,42 @@ fun ReportStudioScreen(
     }
 
     if (showStudentPicker) {
+        var studentQuery by remember { mutableStateOf("") }
+        val filteredStudents = remember(presentScans, studentQuery) {
+            val q = studentQuery.trim().lowercase()
+            val list = if (q.isEmpty()) presentScans else presentScans.filter {
+                it.studentNameSnapshot.lowercase().contains(q) || it.rollNumber.lowercase().contains(q)
+            }
+            list.take(200)
+        }
         AlertDialog(
             onDismissRequest = { showStudentPicker = false },
-            title = { Text("Select Student") },
+            title = { Text("Select Student (${presentScans.size})") },
             text = {
-                LazyColumn(modifier = Modifier.height(260.dp)) {
-                    items(presentScans.size) { idx ->
-                        val s = presentScans[idx]
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable {
-                                    selectedScan = s
-                                    showStudentPicker = false
-                                }
-                                .padding(vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text("${s.studentNameSnapshot} (Roll ${s.rollNumber})", fontWeight = FontWeight.SemiBold)
-                            Text("${s.percentage}%", color = ScanColors.EmeraldPrimary, fontWeight = FontWeight.Bold)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = studentQuery,
+                        onValueChange = { studentQuery = it },
+                        placeholder = { Text("Search name or roll...") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    LazyColumn(modifier = Modifier.height(240.dp)) {
+                        items(filteredStudents.size, key = { filteredStudents[it].id }) { idx ->
+                            val s = filteredStudents[idx]
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        selectedScan = s
+                                        showStudentPicker = false
+                                    }
+                                    .padding(vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text("${s.studentNameSnapshot} (Roll ${s.rollNumber})", fontWeight = FontWeight.SemiBold)
+                                Text("${s.percentage}%", color = ScanColors.EmeraldPrimary, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }

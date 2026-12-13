@@ -71,7 +71,7 @@ private data class HomeTileItem(
 fun HomeScreen(
     workspace: WorkspaceEntity?,
     exams: List<ExamEntity>,
-    scans: List<ScanResultEntity>,
+    totalScansCount: Int,
     onAddExam: () -> Unit,
     onOpenExams: () -> Unit,
     onManageOrg: () -> Unit,
@@ -349,7 +349,7 @@ fun HomeScreen(
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "${exams.size} exams • ${scans.size} scanned sheets",
+                            text = "${exams.size} exams • $totalScansCount scanned sheets",
                             fontSize = 12.5.sp,
                             color = ScanColors.EmeraldPrimary,
                             fontWeight = FontWeight.Medium

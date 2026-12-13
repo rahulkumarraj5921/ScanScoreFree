@@ -1,5 +1,6 @@
 package com.freeomr.scanscore.ui.screens
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -47,8 +48,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -99,9 +103,14 @@ fun ScanResultScreen(
         k?.let { JsonCodec.fromAnswersJson(it.answersJson) } ?: emptyMap()
     }
 
-    val warpedBitmap = remember(scanEntity.imagePath) {
-        if (scanEntity.imagePath.isNotBlank() && File(scanEntity.imagePath).exists()) {
-            BitmapFactory.decodeFile(scanEntity.imagePath)
+    val warpedBitmap by produceState<Bitmap?>(initialValue = null, key1 = scanEntity.imagePath) {
+        value = if (scanEntity.imagePath.isNotBlank()) {
+            withContext(Dispatchers.IO) {
+                runCatching {
+                    val f = File(scanEntity.imagePath)
+                    if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+                }.getOrNull()
+            }
         } else null
     }
 
@@ -240,7 +249,8 @@ fun ScanResultScreen(
             }
 
             // Warped Scanned Sheet Visual Review with Green/Red/Amber Rings
-            if (warpedBitmap != null) {
+            val activeWarpedBmp = warpedBitmap
+            if (activeWarpedBmp != null) {
                 item {
                     ScanCard {
                         Column(modifier = Modifier.padding(14.dp)) {
@@ -265,7 +275,7 @@ fun ScanResultScreen(
                                     .border(1.dp, ScanColors.BorderSage, RoundedCornerShape(10.dp))
                             ) {
                                 Image(
-                                    bitmap = warpedBitmap.asImageBitmap(),
+                                    bitmap = activeWarpedBmp.asImageBitmap(),
                                     contentDescription = "Scanned OMR Sheet",
                                     contentScale = ContentScale.FillBounds,
                                     modifier = Modifier.fillMaxSize()
@@ -410,11 +420,14 @@ fun ScanResultScreen(
                         onClick = onSaveDraft,
                         modifier = Modifier.fillMaxWidth().height(46.dp),
                         shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ScanColors.EmeraldPrimary,
+                            contentColor = Color.White
+                        )
                     ) {
-                        Icon(Icons.Rounded.BookmarkAdded, null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.BookmarkAdded, null, tint = Color.White, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Save result", fontWeight = FontWeight.Bold)
+                        Text("Save result", color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
                 Row(
@@ -424,23 +437,25 @@ fun ScanResultScreen(
                     OutlinedButton(
                         onClick = onRescan,
                         modifier = Modifier.weight(1f).height(46.dp),
-                        shape = RoundedCornerShape(14.dp)
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, ScanColors.BorderSage)
                     ) {
-                        Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Refresh, null, tint = ScanColors.InkText, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Rescan sheet", fontWeight = FontWeight.SemiBold)
+                        Text("Rescan sheet", color = ScanColors.InkText, fontWeight = FontWeight.SemiBold)
                     }
                     Button(
                         onClick = onNextStudent,
                         modifier = Modifier.weight(1f).height(46.dp),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (onSaveDraft != null) ScanColors.EmeraldDark else ScanColors.EmeraldPrimary
+                            containerColor = ScanColors.PassGreen,
+                            contentColor = Color.White
                         )
                     ) {
-                        Icon(Icons.Rounded.DocumentScanner, null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.DocumentScanner, null, tint = Color.White, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text(if (onSaveDraft != null) "Save & Next" else "Next student", fontWeight = FontWeight.SemiBold)
+                        Text(if (onSaveDraft != null) "Save & Next" else "Next student", color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
             }

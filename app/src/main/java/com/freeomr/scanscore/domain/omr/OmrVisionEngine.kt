@@ -71,13 +71,19 @@ object OmrVisionEngine {
 
         val integral = buildIntegral(gray, dw, dh)
         val binary = adaptiveThreshold(gray, integral, dw, dh)
-        val blobs = findCornerCandidates(binary, gray, dw, dh)
-
-        val quadDown = selectBestCornerQuad(blobs, dw, dh)
-            ?: return OmrReadResult(
+        var blobs = findCornerCandidates(binary, gray, dw, dh, minFill = 0.52f, minContrast = 35f)
+        var quadDown = selectBestCornerQuad(blobs, dw, dh)
+        if (quadDown == null) {
+            // Secondary relaxed pass for slightly soft-focus or dim-lit camera frames
+            blobs = findCornerCandidates(binary, gray, dw, dh, minFill = 0.42f, minContrast = 24f)
+            quadDown = selectBestCornerQuad(blobs, dw, dh)
+        }
+        if (quadDown == null) {
+            return OmrReadResult(
                 success = false,
                 errorMessage = "Hold camera steady over the full OMR sheet so all 4 black corner markers are visible"
             )
+        }
 
         // Map corners back to original full-resolution pixel coordinates and refine sub-pixel centroid
         val fullGrayWindowRadius = max(6, ((quadDown.firstOrNull()?.width ?: 12) / downScale * 0.75f).roundToInt())
@@ -229,7 +235,14 @@ object OmrVisionEngine {
         return out
     }
 
-    private fun findCornerCandidates(binary: ByteArray, gray: IntArray, w: Int, h: Int): List<CandidateBlob> {
+    private fun findCornerCandidates(
+        binary: ByteArray,
+        gray: IntArray,
+        w: Int,
+        h: Int,
+        minFill: Float,
+        minContrast: Float
+    ): List<CandidateBlob> {
         val visited = BooleanArray(w * h)
         val queue = IntArray(w * h)
         val minDim = min(w, h)
@@ -293,7 +306,7 @@ object OmrVisionEngine {
                 if (aspect > 1.70f) continue
 
                 val fillRatio = area.toFloat() / (bw * bh).toFloat()
-                if (fillRatio < 0.52f) continue
+                if (fillRatio < minFill) continue
 
                 // Check quiet-zone bright ring around the candidate square
                 val pad = max(2, max(bw, bh) / 2)
@@ -316,7 +329,7 @@ object OmrVisionEngine {
                 val outerMean = ringSum.toFloat() / ringCount
                 val innerMean = lumSum.toFloat() / area
                 val contrast = outerMean - innerMean
-                if (contrast < 35f || outerMean < 95f) continue
+                if (contrast < minContrast || outerMean < 85f) continue
 
                 val squareness = 1f - ((aspect - 1f) / 0.7f).coerceIn(0f, 1f)
                 val score = fillRatio * 0.45f + squareness * 0.35f + (contrast / 180f).coerceAtMost(1f) * 0.20f
@@ -515,7 +528,8 @@ object OmrVisionEngine {
     }
 
     /**
-     * Estimates local paper brightness in a quiet ring around a bubble group so shadows don't skew fill ratio.
+     * Multi-feature bubble fill scorer: combines normalized mean darkness inside the inner core
+     * with the fraction of darkened core pixels relative to an 8-point local paper-white estimate.
      */
     private fun sampleBubbleFill(
         pixels: IntArray,
@@ -528,28 +542,56 @@ object OmrVisionEngine {
         val cy = slot.cy * WARPED_HEIGHT
         val rPx = slot.radius * WARPED_WIDTH
 
-        // Inner core (65% of radius) avoids the printed circular outline
-        val innerLum = sampleCircleLuminanceFull(pixels, w, h, canonToSrc, cx, cy, rPx * 0.65f)
-
-        // Local white paper reference sampled at 4 diagonal points outside the circle border
+        // 8-point local paper white reference outside the circular border
         val pt = FloatArray(2)
-        val outerOffset = rPx * 1.28f
-        val refs = FloatArray(4)
+        val outerD = rPx * 1.28f
+        val outerCard = rPx * 1.35f
+        val refs = FloatArray(8)
         val offsets = arrayOf(
-            floatArrayOf(-outerOffset, -outerOffset),
-            floatArrayOf(outerOffset, -outerOffset),
-            floatArrayOf(-outerOffset, outerOffset),
-            floatArrayOf(outerOffset, outerOffset)
+            floatArrayOf(-outerD, -outerD),
+            floatArrayOf(outerD, -outerD),
+            floatArrayOf(-outerD, outerD),
+            floatArrayOf(outerD, outerD),
+            floatArrayOf(0f, -outerCard),
+            floatArrayOf(0f, outerCard),
+            floatArrayOf(-outerCard, 0f),
+            floatArrayOf(outerCard, 0f)
         )
-        for (i in 0 until 4) {
+        for (i in 0 until 8) {
             PerspectiveMath.project(canonToSrc, cx + offsets[i][0], cy + offsets[i][1], pt)
             refs[i] = samplePixelLuminance(pixels, w, h, pt[0], pt[1])
         }
         refs.sort()
-        // Use 2nd brightest of the 4 corners (robust against touching neighbor marks)
-        val paperWhite = refs[2].coerceAtLeast(80f)
+        // 6th sample (~75th percentile) resists neighbor marks while accurately reflecting local lighting
+        val paperWhite = refs[5].coerceAtLeast(80f)
+        val darkCutoff = paperWhite * 0.74f
 
-        return ((paperWhite - innerLum) / paperWhite).coerceIn(0f, 1f)
+        val r = max(2f, rPx * 0.66f)
+        val step = max(0.85f, r / 4.0f)
+        var lumSum = 0f
+        var darkCount = 0
+        var totalCount = 0
+        var dy = -r
+        while (dy <= r) {
+            var dx = -r
+            while (dx <= r) {
+                if (dx * dx + dy * dy <= r * r) {
+                    PerspectiveMath.project(canonToSrc, cx + dx, cy + dy, pt)
+                    val lum = samplePixelLuminance(pixels, w, h, pt[0], pt[1])
+                    lumSum += lum
+                    if (lum < darkCutoff) darkCount++
+                    totalCount++
+                }
+                dx += step
+            }
+            dy += step
+        }
+        if (totalCount == 0) return 0f
+
+        val innerLum = lumSum / totalCount
+        val meanDarkness = ((paperWhite - innerLum) / paperWhite).coerceIn(0f, 1f)
+        val darkCoverage = (darkCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f)
+        return (meanDarkness * 0.55f + darkCoverage * 0.45f).coerceIn(0f, 1f)
     }
 
     private fun readRollNumber(

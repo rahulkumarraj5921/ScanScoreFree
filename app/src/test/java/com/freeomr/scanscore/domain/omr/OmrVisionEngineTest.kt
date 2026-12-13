@@ -109,6 +109,42 @@ class OmrVisionEngineTest {
         }
     }
 
+    @Test
+    fun `detects 150-question compressed layout with light pencil marks and skew`() {
+        val spec = OmrTemplateSpec(questionCount = 150, optionCount = 4, rollDigits = 6, setCount = 4)
+        val answers = (1..150).associateWith { listOf((it + 1) % 4) }
+
+        val (pixels, w, h) = renderSyntheticSheet(
+            spec = spec,
+            rollDigitsStr = "010299",
+            setIndex = 3, // Set D
+            answers = answers,
+            skewX = 18f,
+            skewY = 14f,
+            rotate180 = false,
+            shadowGradient = true,
+            bubbleFillColor = 0xFF4B5563.toInt() // lighter HB pencil shade
+        )
+
+        val result = OmrVisionEngine.analyze(pixels, w, h, spec, produceWarpedImage = false)
+        assertTrue("Expected 150Q scan success: ${result.errorMessage}", result.success)
+        assertEquals("010299", result.rollNumber)
+        assertEquals("D", result.detectedSetCode)
+        for (q in 1..150) {
+            assertEquals("150Q mismatch at Q$q", (q + 1) % 4, result.questionReads[q - 1].selectedOption)
+        }
+    }
+
+    @Test
+    fun `adaptive layout geometry never overlaps across 50, 100, 150, 200 questions`() {
+        listOf(50, 100, 150, 200).forEach { count ->
+            val layout = OmrTemplateGeometry.computeLayout(OmrTemplateSpec(questionCount = count, optionCount = 5))
+            assertEquals(count, layout.questionRows.size)
+            assertTrue(layout.questionRows.first().bubbles.first().cy > layout.candidateSectionBottomY)
+            assertTrue(layout.questionRows.last().bubbles.first().cy < 0.92f)
+        }
+    }
+
     private fun renderSyntheticSheet(
         spec: OmrTemplateSpec,
         rollDigitsStr: String,
@@ -117,7 +153,8 @@ class OmrVisionEngineTest {
         skewX: Float,
         skewY: Float,
         rotate180: Boolean,
-        shadowGradient: Boolean
+        shadowGradient: Boolean,
+        bubbleFillColor: Int = 0xFF1E293B.toInt()
     ): Triple<IntArray, Int, Int> {
         val w = 850
         val h = 1203
@@ -182,7 +219,7 @@ class OmrVisionEngineTest {
             colSlots.forEachIndexed { digit, slot ->
                 drawCircleRing(slot.cx, slot.cy, slot.radius, 0xFF205040.toInt())
                 if (digit == targetDigit) {
-                    drawCircleFilled(slot.cx, slot.cy, slot.radius * 0.85f, 0xFF1E293B.toInt())
+                    drawCircleFilled(slot.cx, slot.cy, slot.radius * 0.85f, bubbleFillColor)
                 }
             }
         }
@@ -191,7 +228,7 @@ class OmrVisionEngineTest {
         layout.setBubbles.forEachIndexed { idx, slot ->
             drawCircleRing(slot.cx, slot.cy, slot.radius, 0xFF205040.toInt())
             if (idx == setIndex) {
-                drawCircleFilled(slot.cx, slot.cy, slot.radius * 0.85f, 0xFF1E293B.toInt())
+                drawCircleFilled(slot.cx, slot.cy, slot.radius * 0.85f, bubbleFillColor)
             }
         }
 
@@ -201,7 +238,7 @@ class OmrVisionEngineTest {
             row.bubbles.forEachIndexed { optIdx, slot ->
                 drawCircleRing(slot.cx, slot.cy, slot.radius, 0xFF205040.toInt())
                 if (optIdx in marked) {
-                    drawCircleFilled(slot.cx, slot.cy, slot.radius * 0.85f, 0xFF1E293B.toInt())
+                    drawCircleFilled(slot.cx, slot.cy, slot.radius * 0.85f, bubbleFillColor)
                 }
             }
         }

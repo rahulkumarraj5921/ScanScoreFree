@@ -4,6 +4,9 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -37,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -54,6 +58,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.freeomr.scanscore.data.local.ExamEntity
 import com.freeomr.scanscore.ui.MainViewModel
+import com.freeomr.scanscore.ui.components.BrandSplashScreen
 import com.freeomr.scanscore.ui.components.WorkspaceSwitcherPill
 import com.freeomr.scanscore.ui.screens.AddExamScreen
 import com.freeomr.scanscore.ui.screens.AnswerKeyScreen
@@ -141,7 +146,10 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
         }
     }
 
+    var showSplash by rememberSaveable { mutableStateOf(true) }
     var examPickerPurpose by remember { mutableStateOf<String?>(null) } // "SCAN", "PRINT", "RESULTS"
+
+    Box(modifier = Modifier.fillMaxSize()) {
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
@@ -488,8 +496,8 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                     ManageOrgScreen(
                         orgWorkspace = orgWorkspace,
                         onBack = { navController.popBackStack() },
-                        onSaveOrg = { name, tagline, logoUri ->
-                            vm.saveWorkspaceBranding(name, tagline, logoUri, context)
+                        onSaveOrg = { name, tagline, accentHex, logoUri ->
+                            vm.saveWorkspaceBranding(name, tagline, accentHex, logoUri, context)
                         }
                     )
                 }
@@ -520,6 +528,18 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
             onDismiss = { examPickerPurpose = null }
         )
     }
+
+    AnimatedVisibility(
+        visible = showSplash,
+        enter = fadeIn(),
+        exit = fadeOut()
+    ) {
+        BrandSplashScreen(
+            workspace = currentWorkspace,
+            onFinished = { showSplash = false }
+        )
+    }
+}
 }
 
 @Composable

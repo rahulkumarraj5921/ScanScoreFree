@@ -264,7 +264,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveWorkspaceBranding(name: String, tagline: String, logoUri: Uri?, context: Context) {
+    fun saveWorkspaceBranding(
+        name: String,
+        tagline: String,
+        accentColorHex: Long,
+        logoUri: Uri?,
+        context: Context
+    ) {
         viewModelScope.launch {
             val org = workspaces.value.firstOrNull { it.isOrganisation }
             var savedLogoPath = org?.logoPath ?: ""
@@ -281,13 +287,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             val updated = if (org != null) {
-                org.copy(name = name, tagline = tagline, logoPath = savedLogoPath)
+                org.copy(
+                    name = name,
+                    tagline = tagline,
+                    accentColorHex = accentColorHex,
+                    logoPath = savedLogoPath
+                )
             } else {
-                WorkspaceEntity(name = name, isOrganisation = true, tagline = tagline, logoPath = savedLogoPath)
+                WorkspaceEntity(
+                    name = name,
+                    isOrganisation = true,
+                    tagline = tagline,
+                    accentColorHex = accentColorHex,
+                    logoPath = savedLogoPath
+                )
             }
             val id = repository.saveWorkspace(updated)
             _selectedWorkspaceId.value = id
-            _statusMessage.value = "Organisation profile saved"
+            _statusMessage.value = "Organisation profile & OMR branding saved"
         }
     }
 

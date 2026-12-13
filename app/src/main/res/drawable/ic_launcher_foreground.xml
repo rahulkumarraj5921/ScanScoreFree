@@ -4,22 +4,44 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
+    <!-- Deep Emerald Base -->
     <path
-        android:fillColor="#154738"
+        android:fillColor="#113C30"
         android:pathData="M0,0h108v108h-108z" />
+    <!-- Subtle Royal Accent Corner Glow -->
+    <path
+        android:fillColor="#1557A0"
+        android:fillAlpha="0.35"
+        android:pathData="M0,0h108v54h-108z" />
+    <!-- White A4 OMR Sheet -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M30,24h48a4,4 0,0 1,4 4v52a4,4 0,0 1,-4 4H30a4,4 0,0 1,-4 -4V28a4,4 0,0 1,4 -4z" />
+        android:pathData="M30,22h48a5,5 0,0 1,5 5v54a5,5 0,0 1,-5 5H30a5,5 0,0 1,-5 -5V27a5,5 0,0 1,5 -5z" />
+    <!-- 4 Corner Registration L-Ticks -->
     <path
-        android:fillColor="#154738"
-        android:pathData="M34,32h12v6H34zM50,32h24v6H50z" />
+        android:fillColor="#0F172A"
+        android:pathData="M29,26h7v2.5h-4.5v4.5H29zM72,26h7v7h-2.5v-4.5H72zM29,75h2.5v4.5H36V82h-7zM76.5,75H79v7h-7v-2.5h4.5z" />
+    <!-- Top Header Strip on Sheet -->
+    <path
+        android:fillColor="#1557A0"
+        android:pathData="M35,31h38v7H35z" />
+    <!-- OMR Bubble Rows: Empty Rings & Filled Bubbles -->
+    <path
+        android:fillColor="#CBD5E1"
+        android:pathData="M41,44a3.5,3.5 0,1 0,0 7a3.5,3.5 0,1 0,0 -7zM54,44a3.5,3.5 0,1 0,0 7a3.5,3.5 0,1 0,0 -7zM41,56a3.5,3.5 0,1 0,0 7a3.5,3.5 0,1 0,0 -7zM67,56a3.5,3.5 0,1 0,0 7a3.5,3.5 0,1 0,0 -7zM54,68a3.5,3.5 0,1 0,0 7a3.5,3.5 0,1 0,0 -7zM67,68a3.5,3.5 0,1 0,0 7a3.5,3.5 0,1 0,0 -7z" />
+    <!-- Filled Correct Bubbles -->
     <path
         android:fillColor="#1A9E5A"
-        android:pathData="M39,46a4,4 0,1 0,0 8,4 4,0 1,0 0,-8zM54,60a4,4 0,1 0,0 8,4 4,0 1,0 0,-8zM69,46a4,4 0,1 0,0 8,4 4,0 1,0 0,-8z" />
+        android:pathData="M67,44a3.8,3.8 0,1 0,0 7.6a3.8,3.8 0,1 0,0 -7.6zM54,56a3.8,3.8 0,1 0,0 7.6a3.8,3.8 0,1 0,0 -7.6zM41,68a3.8,3.8 0,1 0,0 7.6a3.8,3.8 0,1 0,0 -7.6z" />
+    <!-- Active Laser Scan Bar -->
     <path
-        android:fillColor="#D9E5DF"
-        android:pathData="M54,46a4,4 0,1 0,0 8,4 4,0 1,0 0,-8zM69,60a4,4 0,1 0,0 8,4 4,0 1,0 0,-8zM39,60a4,4 0,1 0,0 8,4 4,0 1,0 0,-8z" />
+        android:fillColor="#22C55E"
+        android:pathData="M23,51.5h62v3H23z" />
+    <!-- Verified Badge Circle at Bottom-Right -->
     <path
         android:fillColor="#1A9E5A"
-        android:pathData="M24,52h60v3H24z" />
+        android:pathData="M77,67a11,11 0,1 0,0 22a11,11 0,1 0,0 -22z" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M75.2,82.2l-4.2,-4.2 1.6,-1.6 2.6,2.6 5.6,-5.6 1.6,1.6z" />
 </vector>

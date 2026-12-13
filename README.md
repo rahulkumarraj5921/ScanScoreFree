@@ -1,41 +1,28 @@
 # ScanScore Free — Offline Android OMR Scanner
 
-An open, **100% free & offline** Android Studio (Kotlin + Jetpack Compose + Material 3) OMR answer sheet scanner, printable A4 OMR PDF generator, exam grader, analytics dashboard, and Report Studio — inspired by ScanScore with **all paywalls, subscriptions, and credit limits completely removed**.
+An open, **100% free & offline** Android Studio (Kotlin + Jetpack Compose + Material 3) OMR answer sheet scanner, adaptive A4 OMR PDF generator, exam grader, analytics dashboard, and Report Studio — with **all paywalls, subscriptions, and credit limits completely removed**.
+
+**Developer:** Rahul Kumar Raj (`rahulkumarrajak592@gmail.com`)  
+**Version:** `1.1.0`
 
 ## All Features Unlocked (Zero Subscriptions, Zero Ads)
-- **On-Device Computer Vision OMR Scanner** (`CameraX` + `OmrVisionEngine`):
-  - Automatic 4-corner fiducial square detection & projective perspective straightening
-  - Automatic 180° upside-down sheet detection & correction
+- **Adaptive Space-Compressing A4 OMR Sheet PDF Generator** (`OmrPdfGenerator`):
+  - Automatically adapts header, student info/roll grid, and bubble row density across **50, 100, 150, and 200 objective questions** (`A–D` or `A–E`) on a single A4 page
+  - Royal Blue & black high-contrast registration frame, L-brackets, timing rails, corner anchor squares, orientation finder dot, shaded student/roll write-in boxes, and candidate/invigilator signatures
+  - Supports **Hindi & English coaching names** with circular white-label coaching logo and customizable sheet accent color (`Royal Blue`, `Emerald`, `Crimson`, `Slate`)
+- **High-Accuracy On-Device Computer Vision OMR Scanner** (`CameraX` + `OmrVisionEngine`):
+  - Multi-feature bubble fill scorer (normalized darkness + dark-pixel coverage with 8-point local paper-white estimation)
+  - 2-pass 4-corner fiducial detection + 8-DOF projective perspective straightening + automatic 180° rotation correction
   - Auto-capture continuous batch scanning + Manual shutter + Gallery image import
-  - Reads **Roll Number bubble grid (2–8 digits)** and **Paper Set (A–J)** automatically
-  - Live green/red/amber ring overlays & tap-to-correct bubble verification
-- **Print-Ready A4 OMR Sheet PDF Generator** (`OmrPdfGenerator`):
-  - Generates crisp A4 OMR answer sheets up to **200 questions** (`A–D` or `A–E`)
-  - Includes timing rails, corner registration squares, orientation dot, candidate block, roll grid, and multi-set bubbles
-- **Competitive Grading Engine** (`GradingEngine`):
-  - Fractional negative marking (`1/4`, `1/3`, `1/2`, custom decimals)
-  - Option E = Unattempted rule for 5-option competitive exams
-  - Multi-section scoring (`NEET`, `JEE`, custom subject sections)
-  - Defective question cancellation (`Give marks to all` or `Redistribute across active`)
-- **Analytics, Class Management & Report Studio**:
-  - Student Rank List, Class Average, Median, Highest, Lowest, Pass Rate
-  - Attendance tracking (`Graded`, `Awaiting`, `Absent`)
-  - **Topic Mastery & Item Analysis Diagnostics** (unlocked free!)
-  - **White-Label Organisation Branding** (custom school/coaching name & logo on OMR sheets and PDF Report Cards — unlocked free!)
-  - **Report Studio**: Student, Class & Batch PDFs (`Report Card`, `Progress Card`, `Marksheet`)
-  - **CSV Export** & **WhatsApp Scorecard Sharing**
-- **100% Offline MCQ Paper Studio & JSON Backup**:
-  - Offline MCQ Question Bank + Multi-Set (`A–D`) Shuffled Question Paper PDF + Master Key PDF
-  - Full JSON Backup & Restore
+  - Automatic Roll Number (`2–8` digits) and Paper Set (`A–J`) detection + tap-to-correct bubble verification
+- **Competitive Grading, Analytics & Report Studio**:
+  - Fractional negative marking (`1/4`, `1/3`, `1/2`), Option E = Unattempted rule, multi-section (`NEET`/`JEE`) marking, and defective question cancellation
+  - Student Rank List, Class Avg/Median/Highest/Lowest, Attendance, Topic Mastery & Item Diagnostics
+  - Student/Class/Batch Report Studio PDFs, CSV Export, WhatsApp Scorecard Sharing, Offline MCQ Multi-Set (`A–D`) Paper Generator & JSON Backup/Restore
 
-## Opening & Building in Android Studio
-1. Open the `ScanScoreFree` folder in **Android Studio** (Ladybug / Meerkat or newer, JDK 17).
-2. Let Gradle sync (`compileSdk 35`, `minSdk 24`).
-3. Run unit tests:
-   ```bash
-   ./gradlew testDebugUnitTest
-   ```
-4. Build debug APK:
-   ```bash
-   ./gradlew assembleDebug
-   ```
+## Download APK or Build in Android Studio
+- Pre-built APK releases are published on the [GitHub Releases](https://github.com/rahulkumarraj5921/ScanScoreFree/releases) page.
+- Or open `ScanScoreFree` in **Android Studio** (JDK 17, `compileSdk 35`, `minSdk 24`) and run:
+  ```bash
+  ./gradlew testDebugUnitTest assembleDebug
+  ```

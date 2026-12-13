@@ -1,10 +1,15 @@
 package com.freeomr.scanscore.ui.screens
 
+import android.graphics.BitmapFactory
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -16,9 +21,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Verified
@@ -31,30 +38,55 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.freeomr.scanscore.data.local.WorkspaceEntity
+import com.freeomr.scanscore.ui.components.CoachingAvatar
 import com.freeomr.scanscore.ui.components.ScanCard
 import com.freeomr.scanscore.ui.components.StatusPill
 import com.freeomr.scanscore.ui.theme.ScanColors
+
+private val OMR_ACCENT_PRESETS = listOf(
+    0xFF1557A0L to "Royal Blue",
+    0xFF154738L to "Emerald",
+    0xFF991B1BL to "Crimson",
+    0xFF1E293BL to "Slate"
+)
 
 @Composable
 fun ManageOrgScreen(
     orgWorkspace: WorkspaceEntity?,
     onBack: () -> Unit,
-    onSaveOrg: (name: String, tagline: String, logoUri: Uri?) -> Unit
+    onSaveOrg: (name: String, tagline: String, accentColorHex: Long, logoUri: Uri?) -> Unit
 ) {
     val context = LocalContext.current
     var orgName by remember(orgWorkspace) { mutableStateOf(orgWorkspace?.name ?: "My Coaching / School") }
     var tagline by remember(orgWorkspace) { mutableStateOf(orgWorkspace?.tagline ?: "Excellence Through Assessment") }
+    var selectedAccentHex by remember(orgWorkspace) {
+        val current = orgWorkspace?.accentColorHex ?: 0xFF1557A0L
+        mutableLongStateOf(if (current == 0xFF154738L) 0xFF1557A0L else current)
+    }
     var pickedLogoUri by remember { mutableStateOf<Uri?>(null) }
+
+    val pickedPreviewBmp = remember(pickedLogoUri) {
+        pickedLogoUri?.let { uri ->
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it) }
+            }.getOrNull()
+        }
+    }
 
     val logoPicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) pickedLogoUri = uri
@@ -74,7 +106,7 @@ fun ManageOrgScreen(
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
             }
-            Text("Organisation & Branding", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("Coaching & OMR Branding", fontSize = 20.sp, fontWeight = FontWeight.Bold)
         }
 
         LazyColumn(
@@ -89,7 +121,7 @@ fun ManageOrgScreen(
                         Column {
                             Text("White-Label Branding Unlocked Free", fontWeight = FontWeight.Bold, color = ScanColors.EmeraldDark)
                             Text(
-                                "Your school/coaching name and logo print directly on OMR sheets and PDF report cards — zero seat fees or subscriptions.",
+                                "Your coaching name, circular logo, and color theme auto-adjust cleanly on 50, 100, 150 & 200-question OMR PDFs.",
                                 fontSize = 12.5.sp,
                                 color = ScanColors.EmeraldPrimary
                             )
@@ -104,14 +136,30 @@ fun ManageOrgScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Icon(Icons.Rounded.School, null, tint = ScanColors.EmeraldPrimary)
-                            Text("Institute Profile", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                            if (pickedPreviewBmp != null) {
+                                Image(
+                                    bitmap = pickedPreviewBmp.asImageBitmap(),
+                                    contentDescription = "Selected Logo",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .size(56.dp)
+                                        .clip(CircleShape)
+                                        .border(2.dp, Color(selectedAccentHex), CircleShape)
+                                )
+                            } else {
+                                CoachingAvatar(workspace = orgWorkspace, size = 56.dp)
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(orgName.ifBlank { "My Coaching / School" }, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                Text(tagline.ifBlank { "OMR Answer Sheet" }, fontSize = 12.5.sp, color = ScanColors.MutedText)
+                            }
                         }
+
                         OutlinedTextField(
                             value = orgName,
                             onValueChange = { orgName = it },
-                            label = { Text("School / Coaching Name") },
+                            label = { Text("School / Coaching Name (Hindi or English)") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -123,6 +171,36 @@ fun ManageOrgScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
 
+                        Text("OMR Sheet Theme Color", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OMR_ACCENT_PRESETS.forEach { (hex, label) ->
+                                val isSel = selectedAccentHex == hex
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    modifier = Modifier.clickable { selectedAccentHex = hex }
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(CircleShape)
+                                            .background(Color(hex))
+                                            .border(
+                                                width = if (isSel) 3.dp else 1.dp,
+                                                color = if (isSel) Color.Black else Color.LightGray,
+                                                shape = CircleShape
+                                            ),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        if (isSel) {
+                                            Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                        }
+                                    }
+                                    Spacer(Modifier.height(3.dp))
+                                    Text(label, fontSize = 11.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal)
+                                }
+                            }
+                        }
+
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(
                                 onClick = { logoPicker.launch("image/*") },
@@ -130,7 +208,7 @@ fun ManageOrgScreen(
                             ) {
                                 Icon(Icons.Rounded.Image, null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Choose School Logo")
+                                Text("Choose Coaching Logo")
                             }
                             if (pickedLogoUri != null || !orgWorkspace?.logoPath.isNullOrBlank()) {
                                 StatusPill("Logo ready", ScanColors.PassGreenSoft, ScanColors.PassGreen)
@@ -139,7 +217,12 @@ fun ManageOrgScreen(
 
                         Button(
                             onClick = {
-                                onSaveOrg(orgName.trim().ifBlank { "My Institute" }, tagline.trim(), pickedLogoUri)
+                                onSaveOrg(
+                                    orgName.trim().ifBlank { "My Coaching / School" },
+                                    tagline.trim(),
+                                    selectedAccentHex,
+                                    pickedLogoUri
+                                )
                                 onBack()
                             },
                             modifier = Modifier.fillMaxWidth().height(50.dp),

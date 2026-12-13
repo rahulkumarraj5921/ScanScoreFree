@@ -58,6 +58,8 @@ import androidx.compose.ui.unit.sp
 import com.freeomr.scanscore.data.local.ExamEntity
 import com.freeomr.scanscore.data.local.ScanResultEntity
 import com.freeomr.scanscore.data.local.WorkspaceEntity
+import com.freeomr.scanscore.ui.components.CoachingAvatar
+import com.freeomr.scanscore.ui.components.DeveloperCreditCard
 import com.freeomr.scanscore.ui.theme.ScanColors
 
 private data class HomeTileItem(
@@ -175,29 +177,24 @@ fun HomeScreen(
 
                     Spacer(Modifier.height(6.dp))
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.Center
                     ) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = Color.White.copy(alpha = 0.16f),
-                            modifier = Modifier.size(38.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Rounded.DocumentScanner,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(22.dp)
-                                )
-                            }
-                        }
+                        CoachingAvatar(workspace = workspace, size = 44.dp)
+                        Spacer(Modifier.width(12.dp))
                         Text(
-                            text = if (workspace?.isOrganisation == true) workspace.name else "ScanScore Free",
+                            text = if (workspace?.isOrganisation == true && workspace.name.isNotBlank()) {
+                                workspace.name
+                            } else {
+                                "ScanScore Free"
+                            },
                             color = Color.White,
-                            fontSize = 23.sp,
+                            fontSize = 21.sp,
                             fontWeight = FontWeight.Bold,
-                            maxLines = 1,
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -424,6 +421,14 @@ fun HomeScreen(
                     fontWeight = FontWeight.Bold
                 )
             }
+        }
+
+        // Developer Credit Banner on Home Screen
+        item {
+            Spacer(Modifier.height(14.dp))
+            DeveloperCreditCard(
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
         }
     }
 }

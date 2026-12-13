@@ -10,8 +10,8 @@ import kotlin.math.min
 
 /**
  * Single source of truth for normalized [0..1] A4 OMR sheet coordinates.
- * Shared across PDF generation, Computer Vision bubble reading, and UI tap-to-correct overlays.
- * Note: Radii are expressed as fractions of page width (to maintain circular geometry in A4 595x842 aspect).
+ * Automatically compresses header, candidate/roll section, and question grid spacing
+ * across 50, 100, 150, and 200 objective question layouts.
  */
 object OmrTemplateGeometry {
 
@@ -28,21 +28,53 @@ object OmrTemplateGeometry {
     const val ORIENTATION_DOT_RADIUS = 0.010f
 
     fun computeLayout(spec: OmrTemplateSpec): OmrTemplateLayout {
-        val compact = spec.questionCount > 150
-        val headerBottomY = if (compact) 0.118f else 0.132f
-        val candidateSectionBottomY = if (compact) 0.295f else 0.335f
+        // 4 adaptive density tiers so 50, 100, 150, and 200 questions compress cleanly onto 1 A4 sheet
+        val headerBottomY: Float
+        val candidateSectionBottomY: Float
+        val gridBottom: Float
+        val columnCount: Int
 
-        // Roll number grid on right half: x in [0.515, 0.940]
-        val rollBoxLeft = 0.525f
-        val rollBoxRight = 0.935f
-        val rollHeaderBottom = headerBottomY + 0.052f
-        val rollGridTop = rollHeaderBottom + 0.010f
-        val rollGridBottom = candidateSectionBottomY - 0.010f
+        when {
+            spec.questionCount <= 50 -> {
+                headerBottomY = 0.145f
+                candidateSectionBottomY = 0.365f
+                gridBottom = 0.896f
+                columnCount = 2
+            }
+            spec.questionCount <= 100 -> {
+                headerBottomY = 0.136f
+                candidateSectionBottomY = 0.348f
+                gridBottom = 0.898f
+                columnCount = 4
+            }
+            spec.questionCount <= 150 -> {
+                headerBottomY = 0.124f
+                candidateSectionBottomY = 0.310f
+                gridBottom = 0.906f
+                columnCount = 4
+            }
+            else -> {
+                headerBottomY = 0.114f
+                candidateSectionBottomY = 0.278f
+                gridBottom = 0.914f
+                columnCount = 4
+            }
+        }
+
+        val candTop = headerBottomY + 0.008f
+        val candHeight = candidateSectionBottomY - candTop
+
+        // Roll number grid on right half: x in [0.522, 0.938]
+        val rollBoxLeft = 0.522f
+        val rollBoxRight = 0.938f
+        val rollHeaderSpan = (candHeight * 0.23f).coerceIn(0.034f, 0.050f)
+        val rollGridTop = candTop + rollHeaderSpan
+        val rollGridBottom = candidateSectionBottomY - 0.008f
 
         val colStep = (rollBoxRight - rollBoxLeft) / spec.rollDigits
         val rowStep = (rollGridBottom - rollGridTop) / 10f
         val rollRadius = min(
-            colStep * 0.34f,
+            colStep * 0.33f,
             rowStep * 0.36f * A4_ASPECT_RATIO
         ).coerceAtMost(0.0105f)
 
@@ -54,17 +86,18 @@ object OmrTemplateGeometry {
             }
         }
 
-        // Paper Set bubbles inside bottom of left half: x in [0.065, 0.485]
+        // Paper Set bubbles inside bottom of left half: x in [0.065, 0.488]
         val setBoxLeft = 0.068f
-        val setBoxRight = 0.485f
-        val setBoxTop = candidateSectionBottomY - 0.064f
-        val setBoxBottom = candidateSectionBottomY - 0.010f
+        val setBoxRight = 0.488f
+        val setHeight = if (spec.questionCount > 150) 0.042f else 0.056f
+        val setBoxTop = candidateSectionBottomY - setHeight
+        val setBoxBottom = candidateSectionBottomY - 0.006f
         val setBubbles = if (spec.setCount <= 1) {
             emptyList()
         } else if (spec.setCount <= 5) {
             val step = (setBoxRight - setBoxLeft) / spec.setCount
-            val r = min(step * 0.28f, (setBoxBottom - setBoxTop) * 0.28f * A4_ASPECT_RATIO).coerceAtMost(0.0115f)
-            val cy = (setBoxTop + setBoxBottom) * 0.55f
+            val r = min(step * 0.26f, (setBoxBottom - setBoxTop) * 0.26f * A4_ASPECT_RATIO).coerceAtMost(0.0105f)
+            val cy = (setBoxTop + setBoxBottom) * 0.56f
             (0 until spec.setCount).map { idx ->
                 BubbleSlot(
                     cx = setBoxLeft + step * (idx + 0.5f),
@@ -76,48 +109,42 @@ object OmrTemplateGeometry {
             val cols = 5
             val stepX = (setBoxRight - setBoxLeft) / cols
             val stepY = (setBoxBottom - setBoxTop) / 2f
-            val r = min(stepX * 0.26f, stepY * 0.32f * A4_ASPECT_RATIO).coerceAtMost(0.0095f)
+            val r = min(stepX * 0.25f, stepY * 0.30f * A4_ASPECT_RATIO).coerceAtMost(0.0090f)
             (0 until spec.setCount).map { idx ->
                 val row = idx / cols
                 val col = idx % cols
                 BubbleSlot(
                     cx = setBoxLeft + stepX * (col + 0.5f),
-                    cy = setBoxTop + stepY * (row + 0.52f),
+                    cy = setBoxTop + stepY * (row + 0.54f),
                     radius = r
                 )
             }
         }
 
         // Question Grid Zone
-        val gridTop = candidateSectionBottomY + 0.022f
-        val gridBottom = 0.928f
+        val gridTop = candidateSectionBottomY + if (spec.questionCount > 150) 0.014f else 0.020f
         val gridLeft = 0.055f
         val gridRight = 0.945f
 
-        val columnCount = when {
-            spec.questionCount <= 25 -> 2
-            spec.questionCount <= 75 -> 3
-            else -> 4
-        }
         val rowsPerColumn = ceil(spec.questionCount.toFloat() / columnCount).toInt().coerceAtLeast(1)
-
         val gridColWidth = (gridRight - gridLeft) / columnCount
         val qRowStep = (gridBottom - gridTop) / rowsPerColumn
 
-        // Within a question column: [0..0.24] is question number, [0.25..0.95] are option bubbles
-        val optionAreaFraction = 0.70f
+        // When 2 columns (<=50 Q), keep question numbers tighter to left so bubbles stay large & crisp
+        val numberFrac = if (columnCount == 2) 0.16f else 0.24f
+        val optionAreaFraction = if (columnCount == 2) 0.78f else 0.71f
         val bubbleStepX = (gridColWidth * optionAreaFraction) / spec.optionCount
         val qBubbleRadius = min(
-            bubbleStepX * 0.36f,
+            bubbleStepX * 0.35f,
             qRowStep * 0.36f * A4_ASPECT_RATIO
-        ).coerceAtMost(0.0135f)
+        ).coerceAtMost(if (columnCount == 2) 0.0155f else 0.0135f)
 
         val questionRows = (1..spec.questionCount).map { qNum ->
             val zeroIdx = qNum - 1
             val colIdx = zeroIdx / rowsPerColumn
             val rowIdx = zeroIdx % rowsPerColumn
             val colStart = gridLeft + colIdx * gridColWidth
-            val optionsStart = colStart + gridColWidth * 0.25f
+            val optionsStart = colStart + gridColWidth * numberFrac
             val cy = gridTop + qRowStep * (rowIdx + 0.5f)
             val slots = (0 until spec.optionCount).map { opt ->
                 val cx = optionsStart + bubbleStepX * (opt + 0.5f)

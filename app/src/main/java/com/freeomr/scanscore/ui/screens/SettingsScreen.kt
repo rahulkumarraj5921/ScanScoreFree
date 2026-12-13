@@ -38,6 +38,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.freeomr.scanscore.ui.components.DeveloperCreditCard
 import com.freeomr.scanscore.ui.components.ScanCard
 import com.freeomr.scanscore.ui.theme.ScanColors
 
@@ -151,6 +152,10 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+
+            item {
+                DeveloperCreditCard()
             }
         }
     }

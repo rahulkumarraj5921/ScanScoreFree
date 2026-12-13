@@ -564,23 +564,36 @@ object OmrVisionEngine {
         refs.sort()
         // 6th sample (~75th percentile) resists neighbor marks while accurately reflecting local lighting
         val paperWhite = refs[5].coerceAtLeast(80f)
-        val darkCutoff = paperWhite * 0.75f
+        val darkCutoff = paperWhite * 0.72f
 
-        val r = max(2f, rPx * 0.67f)
-        val step = max(0.70f, r / 5.0f)
+        val rOuter = max(2f, rPx * 0.68f)
+        val rOuterSq = rOuter * rOuter
+        val rInnerVoidSq = (rPx * 0.42f) * (rPx * 0.42f)
+        val step = max(0.45f, rOuter / 6.0f)
+
         var lumSum = 0f
         var darkCount = 0
         var totalCount = 0
-        var dy = -r
-        while (dy <= r) {
-            var dx = -r
-            while (dx <= r) {
-                if (dx * dx + dy * dy <= r * r) {
+        var ringLumSum = 0f
+        var ringDarkCount = 0
+        var ringTotalCount = 0
+
+        var dy = -rOuter
+        while (dy <= rOuter) {
+            var dx = -rOuter
+            while (dx <= rOuter) {
+                val d2 = dx * dx + dy * dy
+                if (d2 <= rOuterSq) {
                     PerspectiveMath.project(canonToSrc, cx + dx, cy + dy, pt)
                     val lum = samplePixelLuminance(pixels, w, h, pt[0], pt[1])
                     lumSum += lum
                     if (lum < darkCutoff) darkCount++
                     totalCount++
+                    if (d2 >= rInnerVoidSq) {
+                        ringLumSum += lum
+                        if (lum < darkCutoff) ringDarkCount++
+                        ringTotalCount++
+                    }
                 }
                 dx += step
             }
@@ -588,10 +601,16 @@ object OmrVisionEngine {
         }
         if (totalCount == 0) return 0f
 
-        val innerLum = lumSum / totalCount
-        val meanDarkness = ((paperWhite - innerLum) / paperWhite).coerceIn(0f, 1f)
-        val darkCoverage = (darkCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f)
-        return (meanDarkness * 0.55f + darkCoverage * 0.45f).coerceIn(0f, 1f)
+        val fullMeanDarkness = ((paperWhite - (lumSum / totalCount)) / paperWhite).coerceIn(0f, 1f)
+        val fullDarkCoverage = (darkCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f)
+        val fullScore = (fullMeanDarkness * 0.60f + fullDarkCoverage * 0.40f).coerceIn(0f, 1f)
+        if (ringTotalCount == 0) return fullScore
+
+        val ringMeanDarkness = ((paperWhite - (ringLumSum / ringTotalCount)) / paperWhite).coerceIn(0f, 1f)
+        val ringDarkCoverage = (ringDarkCount.toFloat() / ringTotalCount.toFloat()).coerceIn(0f, 1f)
+        val ringScore = (ringMeanDarkness * 0.55f + ringDarkCoverage * 0.45f).coerceIn(0f, 1f)
+        // Outer annulus moat (0.42..0.68r) avoids centered printed letters (A-E / 0-9) while capturing real ink/pencil marks
+        return (ringScore * 0.85f + fullScore * 0.15f).coerceIn(0f, 1f)
     }
 
     private fun readRollNumber(
@@ -659,7 +678,7 @@ object OmrVisionEngine {
         // Sheet-wide empty-bubble baseline (30th percentile of row minimums) resists rows where all bubbles are filled
         val rowMins = allRowFills.mapNotNull { it.minOrNull() }.sorted()
         val sheetBlankRef = if (rowMins.isNotEmpty()) {
-            rowMins[(rowMins.size * 0.30f).toInt().coerceIn(0, rowMins.lastIndex)].coerceAtMost(0.14f)
+            rowMins[(rowMins.size * 0.30f).toInt().coerceIn(0, rowMins.lastIndex)].coerceAtMost(0.16f)
         } else 0.06f
 
         return layout.questionRows.mapIndexed { rowIdx, row ->
@@ -672,12 +691,12 @@ object OmrVisionEngine {
 
             // Primary filled bubbles clearly above both absolute darkness and empty baseline
             val primaryMarked = fills.mapIndexedNotNull { idx, v ->
-                if (v >= 0.19f && (v - effectiveBlank) >= 0.115f) idx else null
+                if (v >= 0.21f && (v - effectiveBlank) >= 0.125f) idx else null
             }
 
             // Secondary multi-mark pass: catch partial fills, lighter pen/pencil marks, ticks, or crosses on extra bubbles
             val secondaryMarked = fills.mapIndexedNotNull { idx, v ->
-                if (v >= 0.175f && (v - effectiveBlank) >= 0.095f) idx else null
+                if (v >= 0.195f && (v - effectiveBlank) >= 0.105f) idx else null
             }
 
             var marked = when {
@@ -688,7 +707,7 @@ object OmrVisionEngine {
             }
 
             // Anti-tie guard: if top two bubbles are nearly tied and noticeably darker than blank, treat as MULTI
-            if (marked.size == 1 && (bestVal - secondVal) < 0.07f && secondVal >= (effectiveBlank + 0.055f) && sorted.size > 1) {
+            if (marked.size == 1 && (bestVal - secondVal) < 0.07f && secondVal >= (effectiveBlank + 0.075f) && sorted.size > 1) {
                 marked = listOf(marked[0], sorted[1].first).distinct().sorted()
             }
 
@@ -716,7 +735,7 @@ object OmrVisionEngine {
                 }
                 else -> {
                     // Check if there is a single borderline faint pencil mark worth flagging as DOUBTFUL
-                    if (bestVal >= 0.14f && (bestVal - effectiveBlank) >= 0.085f && (bestVal - secondVal) >= 0.06f) {
+                    if (bestVal >= 0.17f && (bestVal - effectiveBlank) >= 0.095f && (bestVal - secondVal) >= 0.065f) {
                         state = BubbleState.DOUBTFUL
                         selected = sorted[0].first
                         confidence = 0.35f

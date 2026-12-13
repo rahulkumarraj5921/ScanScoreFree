@@ -96,9 +96,9 @@ object OmrPdfGenerator {
             strokeWidth = if (ultraCompact200) 0.85f else 1.05f
         }
         val bubbleLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(17, 24, 39)
+            color = Color.rgb(122, 136, 154)
             textAlign = Paint.Align.CENTER
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            typeface = Typeface.DEFAULT
         }
 
         // Pure White Paper
@@ -330,7 +330,7 @@ object OmrPdfGenerator {
                 val by = slot.cy * PAGE_H
                 val r = slot.radius * PAGE_W
                 canvas.drawCircle(bx, by, r, bubbleStroke)
-                bubbleLabelPaint.textSize = (r * 1.15f).coerceIn(5.2f, 9.0f)
+                bubbleLabelPaint.textSize = (r * 0.96f).coerceIn(4.6f, 7.6f)
                 canvas.drawText(('A' + idx).toString(), bx, by + bubbleLabelPaint.textSize * 0.36f, bubbleLabelPaint)
             }
         }
@@ -352,7 +352,7 @@ object OmrPdfGenerator {
                     val by = slot.cy * PAGE_H
                     val r = slot.radius * PAGE_W
                     canvas.drawCircle(bx, by, r, bubbleStroke)
-                    bubbleLabelPaint.textSize = (r * 1.15f).coerceIn(4.8f, 8.2f)
+                    bubbleLabelPaint.textSize = (r * 0.96f).coerceIn(4.4f, 7.2f)
                     canvas.drawText(digit.toString(), bx, by + bubbleLabelPaint.textSize * 0.36f, bubbleLabelPaint)
                 }
             }
@@ -394,7 +394,7 @@ object OmrPdfGenerator {
 
             canvas.drawText("${row.questionNumber}.", numX, cy + qTextSize * 0.35f, qNumPaint)
 
-            bubbleLabelPaint.textSize = (r * 1.15f).coerceIn(4.8f, 8.8f)
+            bubbleLabelPaint.textSize = (r * 0.96f).coerceIn(4.4f, 7.6f)
             row.bubbles.forEachIndexed { optIdx, slot ->
                 val bx = slot.cx * PAGE_W
                 val by = slot.cy * PAGE_H

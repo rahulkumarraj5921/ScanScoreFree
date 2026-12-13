@@ -217,6 +217,47 @@ class OmrVisionEngineTest {
         assertEquals(47.5, graded.totalScore, 0.001)
     }
 
+    @Test
+    fun `completely blank 100Q sheet with bold printed A B C D glyphs returns 100 percent EMPTY and 0 wrong`() {
+        val spec = OmrTemplateSpec(questionCount = 100, optionCount = 4, rollDigits = 4, setCount = 1)
+        val (pixels, w, h) = renderSyntheticSheet(
+            spec = spec,
+            rollDigitsStr = "",
+            setIndex = -1,
+            answers = emptyMap(),
+            skewX = 6f,
+            skewY = 6f,
+            rotate180 = false,
+            shadowGradient = true,
+            simulatedPrintedLetters = true
+        )
+
+        val read = OmrVisionEngine.analyze(pixels, w, h, spec, produceWarpedImage = false)
+        assertTrue("Expected blank scan success: ${read.errorMessage}", read.success)
+        assertEquals("Blank roll columns should default to 0000", "0000", read.rollNumber)
+
+        val nonEmpty = read.questionReads.filter { it.state != BubbleState.EMPTY }.map { r ->
+            "Q${r.questionNumber}:${r.state}:marked=${r.markedOptions}:scores=${r.optionScores.map { "%.3f".format(it) }}"
+        }
+        assertTrue("Expected all 100 blank questions EMPTY, got non-empty: $nonEmpty", nonEmpty.isEmpty())
+
+        val exam = ExamConfig(
+            title = "Blank Sheet Test",
+            subject = "Maths",
+            questionCount = 100,
+            optionCount = 4,
+            rollDigits = 4,
+            markingScheme = MarkingScheme(positiveMarks = 1.0, negativeMarks = 0.25)
+        )
+        val key = (1..100).associateWith { 0 }
+        val graded = GradingEngine.grade(exam, key, read.questionReads.associate { it.questionNumber to it.markedOptions })
+        assertEquals(0, graded.correctCount)
+        assertEquals(0, graded.wrongCount)
+        assertEquals(0, graded.multiMarkedCount)
+        assertEquals(100, graded.skippedCount)
+        assertEquals(0.0, graded.totalScore, 0.001)
+    }
+
     private fun renderSyntheticSheet(
         spec: OmrTemplateSpec,
         rollDigitsStr: String,
@@ -289,7 +330,7 @@ class OmrVisionEngineTest {
 
         // Roll number bubbles
         layout.rollColumns.forEachIndexed { colIdx, colSlots ->
-            val targetDigit = rollDigitsStr.getOrNull(colIdx)?.digitToIntOrNull() ?: 0
+            val targetDigit = rollDigitsStr.getOrNull(colIdx)?.digitToIntOrNull() ?: -1
             colSlots.forEachIndexed { digit, slot ->
                 drawCircleRing(slot.cx, slot.cy, slot.radius, 0xFF205040.toInt())
                 if (digit == targetDigit) {
@@ -313,8 +354,14 @@ class OmrVisionEngineTest {
             row.bubbles.forEachIndexed { optIdx, slot ->
                 drawCircleRing(slot.cx, slot.cy, slot.radius, 0xFF205040.toInt())
                 if (simulatedPrintedLetters && optIdx !in marked) {
-                    // Simulate small printed A/B/C/D letter glyph inside empty bubbles (~0.28r core)
-                    drawCircleFilled(slot.cx, slot.cy, slot.radius * 0.22f, 0xFF334155.toInt())
+                    // Simulate asymmetric bold black printed letters (B and D noticeably denser than C, just like real PDFs)
+                    val glyphFrac = when (optIdx) {
+                        1 -> 0.36f // B
+                        3 -> 0.34f // D
+                        0 -> 0.26f // A
+                        else -> 0.20f // C/E
+                    }
+                    drawCircleFilled(slot.cx, slot.cy, slot.radius * glyphFrac, 0xFF111827.toInt())
                 }
                 if (optIdx in marked) {
                     drawCircleFilled(slot.cx, slot.cy, slot.radius * 0.85f, bubbleFillColor)

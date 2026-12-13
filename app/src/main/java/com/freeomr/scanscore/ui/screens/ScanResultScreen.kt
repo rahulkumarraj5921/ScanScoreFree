@@ -316,12 +316,13 @@ fun ScanResultScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         val isMulti = marked.size > 1
-                        Column(modifier = Modifier.width(64.dp)) {
+                        Column(modifier = Modifier.width(66.dp)) {
                             Text("Q$qNum", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            if (correct != null) {
+                                Text("Key: ${'A' + correct}", fontSize = 11.sp, color = ScanColors.MutedText)
+                            }
                             if (isMulti) {
                                 Text("MULTI • Wrong", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = ScanColors.WrongRed)
-                            } else if (correct != null) {
-                                Text("Key: ${'A' + correct}", fontSize = 11.sp, color = ScanColors.MutedText)
                             }
                         }
                         Row(

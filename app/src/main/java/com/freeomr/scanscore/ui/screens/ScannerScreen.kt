@@ -9,11 +9,13 @@ import android.graphics.Matrix
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.Uri
+import android.view.MotionEvent
 import android.view.ViewGroup
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.Camera
 import androidx.camera.core.CameraSelector
+import androidx.camera.core.FocusMeteringAction
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
@@ -21,6 +23,7 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import java.util.concurrent.TimeUnit
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -381,6 +384,17 @@ fun ScannerScreen(
                             ViewGroup.LayoutParams.MATCH_PARENT
                         )
                         scaleType = PreviewView.ScaleType.FILL_CENTER
+                        setOnTouchListener { view, event ->
+                            if (event.action == MotionEvent.ACTION_UP) {
+                                val pt = meteringPointFactory.createPoint(event.x, event.y)
+                                val action = FocusMeteringAction.Builder(pt, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
+                                    .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                                    .build()
+                                runCatching { cameraRef?.cameraControl?.startFocusAndMetering(action) }
+                                view.performClick()
+                            }
+                            true
+                        }
                     }
                     val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                     cameraProviderFuture.addListener({
@@ -461,6 +475,16 @@ fun ScannerScreen(
                                 analysis
                             )
                             cameraRef = cam
+                            // Initial center continuous AF trigger for fast paper lock
+                            runCatching {
+                                val centerPt = previewView.meteringPointFactory.createPoint(
+                                    previewView.width * 0.5f,
+                                    previewView.height * 0.5f
+                                )
+                                cam.cameraControl.startFocusAndMetering(
+                                    FocusMeteringAction.Builder(centerPt, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE).build()
+                                )
+                            }
                         }
                     }, ContextCompat.getMainExecutor(ctx))
                     previewView

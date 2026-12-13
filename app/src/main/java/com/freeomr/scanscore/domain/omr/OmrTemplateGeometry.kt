@@ -47,26 +47,108 @@ object OmrTemplateGeometry {
     }
 
     /**
+     * Backward-compatible v1.6.0 Half-A4 geometry for previously printed/captured 50Q sheets.
+     */
+    internal fun computeLegacyV16HalfSheetLayout(spec: OmrTemplateSpec): OmrTemplateLayout = buildHalfSheetLayout(
+        spec = spec,
+        cTL = NormalizedPoint(0.044f, 0.056f),
+        cTR = NormalizedPoint(0.956f, 0.056f),
+        cBR = NormalizedPoint(0.956f, 0.944f),
+        cBL = NormalizedPoint(0.044f, 0.944f),
+        cSize = 0.025f,
+        dotBR = NormalizedPoint(0.905f, 0.944f),
+        dotTL = NormalizedPoint(0.095f, 0.056f),
+        headerBottomY = 0.174f,
+        bodyBottomY = 0.900f,
+        rollBoxLeft = 0.054f,
+        rollBoxRight = 0.334f,
+        rollGridBotWithSet = 0.785f,
+        rollGridBotNoSet = 0.875f,
+        maxRollRadius = 0.0095f,
+        setBoxLeft = 0.092f,
+        setBoxRight = 0.334f,
+        setBoxTop = 0.798f,
+        setBoxBottom = 0.892f,
+        maxSetRadius1Row = 0.0092f,
+        maxSetRadius2Row = 0.0076f,
+        gridLeft = 0.355f,
+        gridRight = 0.950f,
+        gridTop = 0.230f,
+        rowHeightStep = 0.0388f,
+        maxGridBottom = 0.892f
+    )
+
+    /**
      * Half-A4 (595 x 421 pt) side-by-side layout:
      * Content stays inside x in [0.068..0.932], y in [0.054..0.892] so corner fiducials remain completely isolated.
      * Left panel (x: 0.068..0.348) = Student Info + Roll (0..9) + Paper Set.
      * Right panel (x: 0.360..0.932) = 3 crisp columns of Questions (1-17 | 18-34 | 35-50).
      */
-    private fun computeHalfSheetLayout(spec: OmrTemplateSpec): OmrTemplateLayout {
-        val headerBottomY = 0.172f
-        val bodyBottomY = 0.892f
+    private fun computeHalfSheetLayout(spec: OmrTemplateSpec): OmrTemplateLayout = buildHalfSheetLayout(
+        spec = spec,
+        cTL = HALF_CORNER_TL,
+        cTR = HALF_CORNER_TR,
+        cBR = HALF_CORNER_BR,
+        cBL = HALF_CORNER_BL,
+        cSize = HALF_CORNER_SIZE,
+        dotBR = HALF_ORIENTATION_DOT_BR,
+        dotTL = HALF_ORIENTATION_DOT_CHECK_TL,
+        headerBottomY = 0.172f,
+        bodyBottomY = 0.892f,
+        rollBoxLeft = 0.074f,
+        rollBoxRight = 0.342f,
+        rollGridBotWithSet = 0.782f,
+        rollGridBotNoSet = 0.870f,
+        maxRollRadius = 0.0092f,
+        setBoxLeft = 0.112f,
+        setBoxRight = 0.342f,
+        setBoxTop = 0.794f,
+        setBoxBottom = 0.884f,
+        maxSetRadius1Row = 0.0090f,
+        maxSetRadius2Row = 0.0074f,
+        gridLeft = 0.363f,
+        gridRight = 0.930f,
+        gridTop = 0.228f,
+        rowHeightStep = 0.0385f,
+        maxGridBottom = 0.882f
+    )
 
-        // Roll digits inside bottom half of Left Panel
-        val rollBoxLeft = 0.074f
-        val rollBoxRight = 0.342f
+    private fun buildHalfSheetLayout(
+        spec: OmrTemplateSpec,
+        cTL: NormalizedPoint,
+        cTR: NormalizedPoint,
+        cBR: NormalizedPoint,
+        cBL: NormalizedPoint,
+        cSize: Float,
+        dotBR: NormalizedPoint,
+        dotTL: NormalizedPoint,
+        headerBottomY: Float,
+        bodyBottomY: Float,
+        rollBoxLeft: Float,
+        rollBoxRight: Float,
+        rollGridBotWithSet: Float,
+        rollGridBotNoSet: Float,
+        maxRollRadius: Float,
+        setBoxLeft: Float,
+        setBoxRight: Float,
+        setBoxTop: Float,
+        setBoxBottom: Float,
+        maxSetRadius1Row: Float,
+        maxSetRadius2Row: Float,
+        gridLeft: Float,
+        gridRight: Float,
+        gridTop: Float,
+        rowHeightStep: Float,
+        maxGridBottom: Float
+    ): OmrTemplateLayout {
         val rollGridTop = 0.388f
-        val rollGridBottom = if (spec.setCount > 1) 0.782f else 0.870f
+        val rollGridBottom = if (spec.setCount > 1) rollGridBotWithSet else rollGridBotNoSet
         val rollColStep = (rollBoxRight - rollBoxLeft) / spec.rollDigits
         val rollRowStep = (rollGridBottom - rollGridTop) / 10f
         val rollRadius = min(
             rollColStep * 0.33f,
             rollRowStep * 0.36f * HALF_A4_HEIGHT_OVER_WIDTH
-        ).coerceAtMost(0.0092f)
+        ).coerceAtMost(maxRollRadius)
 
         val rollColumns = (0 until spec.rollDigits).map { digitCol ->
             val cx = rollBoxLeft + rollColStep * (digitCol + 0.5f)
@@ -76,11 +158,6 @@ object OmrTemplateGeometry {
             }
         }
 
-        // Paper Set bubbles at very bottom of Left Panel when setCount > 1
-        val setBoxLeft = 0.112f
-        val setBoxRight = 0.342f
-        val setBoxTop = 0.794f
-        val setBoxBottom = 0.884f
         val setBubbles = computeSetBubbles(
             setCount = spec.setCount,
             left = setBoxLeft,
@@ -88,17 +165,13 @@ object OmrTemplateGeometry {
             top = setBoxTop,
             bottom = setBoxBottom,
             hOverW = HALF_A4_HEIGHT_OVER_WIDTH,
-            maxRadiusSingleRow = 0.0090f,
-            maxRadiusTwoRow = 0.0074f
+            maxRadiusSingleRow = maxSetRadius1Row,
+            maxRadiusTwoRow = maxSetRadius2Row
         )
 
-        // Question Grid on Right Panel: 3 balanced columns (up to 17 rows x 3 = 51 slots)
         val columnCount = 3
         val rowsPerColumn = ceil(spec.questionCount.toFloat() / columnCount).toInt().coerceAtLeast(1)
-        val gridLeft = 0.363f
-        val gridRight = 0.930f
-        val gridTop = 0.228f
-        val gridBottom = (gridTop + rowsPerColumn * 0.0385f).coerceIn(0.45f, 0.882f)
+        val gridBottom = (gridTop + rowsPerColumn * rowHeightStep).coerceIn(0.45f, maxGridBottom)
 
         val gridColWidth = (gridRight - gridLeft) / columnCount
         val qRowStep = (gridBottom - gridTop) / rowsPerColumn
@@ -126,13 +199,13 @@ object OmrTemplateGeometry {
 
         return OmrTemplateLayout(
             spec = spec,
-            cornerTL = HALF_CORNER_TL,
-            cornerTR = HALF_CORNER_TR,
-            cornerBR = HALF_CORNER_BR,
-            cornerBL = HALF_CORNER_BL,
-            cornerSize = HALF_CORNER_SIZE,
-            orientationDotBR = HALF_ORIENTATION_DOT_BR,
-            orientationDotCheckTL = HALF_ORIENTATION_DOT_CHECK_TL,
+            cornerTL = cTL,
+            cornerTR = cTR,
+            cornerBR = cBR,
+            cornerBL = cBL,
+            cornerSize = cSize,
+            orientationDotBR = dotBR,
+            orientationDotCheckTL = dotTL,
             orientationDotRadius = ORIENTATION_DOT_RADIUS,
             headerBottomY = headerBottomY,
             candidateSectionBottomY = bodyBottomY,

@@ -259,19 +259,50 @@ object OmrVisionEngine {
         } else null
 
         // Sample & classify directly from bilinear-warped canonical buffer when present (faster + smooths noise)
-        val samplePixels = warpedPixels ?: pixels
-        val sampleW = if (warpedPixels != null) canonW else width
-        val sampleH = if (warpedPixels != null) canonH else height
-        val sampleHMatrix: DoubleArray? = if (warpedPixels != null) null else canonToSrc
+        var activeLayout = layout
+        var finalWarpedPixels = warpedPixels
+        var samplePixels = finalWarpedPixels ?: pixels
+        var sampleW = if (finalWarpedPixels != null) canonW else width
+        var sampleH = if (finalWarpedPixels != null) canonH else height
+        var sampleHMatrix: DoubleArray? = if (finalWarpedPixels != null) null else canonToSrc
+
+        // Compatibility guard for v1.6.0 pre-printed 50Q slips: compare zero-shift printed-ring alignment across all 3 columns
+        if (layout.isHalfSheet) {
+            val currentFit = scoreLayoutRingFit(samplePixels, sampleW, sampleH, sampleHMatrix, layout, canonW, canonH)
+            val legacyLayout = OmrTemplateGeometry.computeLegacyV16HalfSheetLayout(spec)
+            val legacyCanonCorners = listOf(
+                PerspectiveMath.Point2D(legacyLayout.cornerTL.x * canonW, legacyLayout.cornerTL.y * canonH),
+                PerspectiveMath.Point2D(legacyLayout.cornerTR.x * canonW, legacyLayout.cornerTR.y * canonH),
+                PerspectiveMath.Point2D(legacyLayout.cornerBR.x * canonW, legacyLayout.cornerBR.y * canonH),
+                PerspectiveMath.Point2D(legacyLayout.cornerBL.x * canonW, legacyLayout.cornerBL.y * canonH)
+            )
+            val legacyH = PerspectiveMath.solveHomography(legacyCanonCorners, ordered)
+            if (legacyH != null) {
+                val legacyFit = scoreLayoutRingFit(pixels, width, height, legacyH, legacyLayout, canonW, canonH)
+                if (legacyFit > 45f && legacyFit > currentFit + 25f) {
+                    activeLayout = legacyLayout
+                    canonToSrc = legacyH
+                    if (produceWarpedImage) {
+                        finalWarpedPixels = PerspectiveMath.warpPerspectiveArgb(pixels, width, height, legacyH, canonW, canonH)
+                        samplePixels = finalWarpedPixels
+                        sampleW = canonW
+                        sampleH = canonH
+                        sampleHMatrix = null
+                    } else {
+                        sampleHMatrix = legacyH
+                    }
+                }
+            }
+        }
 
         val (rollNumber, rollConfidence) = readRollNumber(
-            samplePixels, sampleW, sampleH, sampleHMatrix, layout, canonW, canonH
+            samplePixels, sampleW, sampleH, sampleHMatrix, activeLayout, canonW, canonH
         )
         val (detectedSet, setConfidence) = readPaperSet(
-            samplePixels, sampleW, sampleH, sampleHMatrix, layout, canonW, canonH
+            samplePixels, sampleW, sampleH, sampleHMatrix, activeLayout, canonW, canonH
         )
         val questionReads = readQuestions(
-            samplePixels, sampleW, sampleH, sampleHMatrix, layout, canonW, canonH
+            samplePixels, sampleW, sampleH, sampleHMatrix, activeLayout, canonW, canonH
         )
         val doubtful = questionReads
             .filter { it.state == BubbleState.DOUBTFUL || it.state == BubbleState.MULTI }
@@ -295,9 +326,9 @@ object OmrVisionEngine {
             imageQualityScore = qualityScore,
             rotated180 = rotated180,
             detectedCornersNormalized = normalizedDetectedCorners,
-            warpedPixels = warpedPixels,
-            warpedWidth = if (warpedPixels != null) canonW else 0,
-            warpedHeight = if (warpedPixels != null) canonH else 0
+            warpedPixels = finalWarpedPixels,
+            warpedWidth = if (finalWarpedPixels != null) canonW else 0,
+            warpedHeight = if (finalWarpedPixels != null) canonH else 0
         )
     }
 
@@ -769,8 +800,9 @@ object OmrVisionEngine {
     }
 
     /**
-     * Multi-feature bubble fill scorer: combines normalized mean darkness inside the inner core
-     * with the fraction of darkened core pixels relative to an 8-point local paper-white estimate.
+     * Multi-feature bubble fill scorer: combines normalized mean darkness inside the inner core [0..0.60r]
+     * and outer annulus moat [0.36r..0.60r] relative to an 8-point local paper-white estimate, cleanly
+     * clear of the printed outer circle stroke (centered by calibrateColumnGrid).
      */
     private fun sampleBubbleFill(
         pixels: IntArray,
@@ -779,16 +811,18 @@ object OmrVisionEngine {
         canonToSrc: DoubleArray?,
         slot: BubbleSlot,
         canonW: Int,
-        canonH: Int
+        canonH: Int,
+        dxPx: Float = 0f,
+        dyPx: Float = 0f
     ): Float {
-        val cx = slot.cx * canonW
-        val cy = slot.cy * canonH
+        val cx = slot.cx * canonW + dxPx
+        val cy = slot.cy * canonH + dyPx
         val rPx = slot.radius * canonW
 
         // 8-point local paper white reference outside the circular border
         val pt = FloatArray(2)
         val outerD = rPx * 1.28f
-        val outerCard = rPx * 1.35f
+        val outerCard = rPx * 1.36f
         val refs = FloatArray(8)
         val offsets = arrayOf(
             floatArrayOf(-outerD, -outerD),
@@ -862,8 +896,164 @@ object OmrVisionEngine {
         val ringMeanDarkness = ((paperWhite - (ringLumSum / ringTotalCount)) / paperWhite).coerceIn(0f, 1f)
         val ringDarkCoverage = (ringDarkCount.toFloat() / ringTotalCount.toFloat()).coerceIn(0f, 1f)
         val ringScore = (ringMeanDarkness * 0.55f + ringDarkCoverage * 0.45f).coerceIn(0f, 1f)
-        // Outer annulus moat (0.42..0.68r) avoids centered printed letters (A-E / 0-9) while capturing real ink/pencil marks
+        // Outer annulus moat (0.42..0.68r) avoids centered printed letters (A-E / 0-9) and circle ring while capturing ink marks
         return (ringScore * 0.85f + fullScore * 0.15f).coerceIn(0f, 1f)
+    }
+
+    private fun readLum(pixels: IntArray, w: Int, h: Int, canonToSrc: DoubleArray?, cx: Float, cy: Float, pt: FloatArray): Float {
+        return if (canonToSrc != null) {
+            PerspectiveMath.project(canonToSrc, cx, cy, pt)
+            samplePixelLuminance(pixels, w, h, pt[0], pt[1])
+        } else {
+            samplePixelLuminance(pixels, w, h, cx, cy)
+        }
+    }
+
+    private fun scoreLayoutRingFit(
+        pixels: IntArray,
+        w: Int,
+        h: Int,
+        canonToSrc: DoubleArray?,
+        layout: OmrTemplateLayout,
+        canonW: Int,
+        canonH: Int
+    ): Float {
+        val sampleSlots = ArrayList<BubbleSlot>(18)
+        for (c in 0 until layout.columnCount) {
+            val base = c * layout.rowsPerColumn
+            val end = min(layout.questionRows.size, (c + 1) * layout.rowsPerColumn)
+            if (base >= end) continue
+            val picks = listOf(base, (base + end) / 2, end - 1).distinct()
+            for (rIdx in picks) {
+                val bs = layout.questionRows[rIdx].bubbles
+                sampleSlots.add(bs.first())
+                sampleSlots.add(bs.last())
+            }
+        }
+        if (sampleSlots.isEmpty()) return 0f
+        val pt = FloatArray(2)
+        val cos8 = floatArrayOf(1f, 0.7071f, 0f, -0.7071f, -1f, -0.7071f, 0f, 0.7071f)
+        val sin8 = floatArrayOf(0f, 0.7071f, 1f, 0.7071f, 0f, -0.7071f, -1f, 0.7071f)
+        val scores = FloatArray(sampleSlots.size)
+        for (i in sampleSlots.indices) {
+            val s = sampleSlots[i]
+            val cx = s.cx * canonW
+            val cy = s.cy * canonH
+            val rPx = s.radius * canonW
+            var ringSum = 0f
+            var inSum = 0f
+            var outSum = 0f
+            for (k in 0 until 8) {
+                ringSum += readLum(pixels, w, h, canonToSrc, cx + cos8[k] * (rPx * 0.95f), cy + sin8[k] * (rPx * 0.95f), pt)
+                inSum += readLum(pixels, w, h, canonToSrc, cx + cos8[k] * (rPx * 0.56f), cy + sin8[k] * (rPx * 0.56f), pt)
+                outSum += readLum(pixels, w, h, canonToSrc, cx + cos8[k] * (rPx * 1.24f), cy + sin8[k] * (rPx * 1.24f), pt)
+            }
+            scores[i] = min(inSum * 0.125f, outSum * 0.125f) - (ringSum * 0.125f)
+        }
+        scores.sort()
+        val takeFrom = (scores.size * 0.55f).toInt().coerceIn(0, scores.lastIndex)
+        var sum = 0f
+        for (i in takeFrom until scores.size) sum += scores[i]
+        return sum / (scores.size - takeFrom)
+    }
+
+    /**
+     * Sub-pixel printed-ring calibrator: only shifts away from (0, 0) when another offset in [-maxShift..+maxShift]
+     * beats the (0, 0) hollow-ring lock by a strong margin (+18f), preventing jitter on well-aligned sheets while
+     * snapping warped/drifted columns dead-center within <= 1px.
+     */
+    private fun calibrateSlotGroupOffset(
+        pixels: IntArray,
+        w: Int,
+        h: Int,
+        canonToSrc: DoubleArray?,
+        slots: List<BubbleSlot>,
+        canonW: Int,
+        canonH: Int,
+        maxShiftX: Int = 6,
+        maxShiftY: Int = 5
+    ): Pair<Float, Float> {
+        if (slots.isEmpty()) return 0f to 0f
+        val pt = FloatArray(2)
+        val cos8 = floatArrayOf(1f, 0.7071f, 0f, -0.7071f, -1f, -0.7071f, 0f, 0.7071f)
+        val sin8 = floatArrayOf(0f, 0.7071f, 1f, 0.7071f, 0f, -0.7071f, -1f, -0.7071f)
+
+        fun evalShift(dx: Float, dy: Float): Float {
+            val slotScores = FloatArray(slots.size)
+            var count = 0
+            for (s in slots) {
+                val cx = s.cx * canonW + dx
+                val cy = s.cy * canonH + dy
+                val rPx = s.radius * canonW
+                val rRing = rPx * 0.95f
+                val rIn = rPx * 0.56f
+                val rOut = rPx * 1.24f
+                var ringSum = 0f
+                var inSum = 0f
+                var outSum = 0f
+                for (k in 0 until 8) {
+                    val ca = cos8[k]
+                    val sa = sin8[k]
+                    ringSum += readLum(pixels, w, h, canonToSrc, cx + ca * rRing, cy + sa * rRing, pt)
+                    inSum += readLum(pixels, w, h, canonToSrc, cx + ca * rIn, cy + sa * rIn, pt)
+                    outSum += readLum(pixels, w, h, canonToSrc, cx + ca * rOut, cy + sa * rOut, pt)
+                }
+                val ringAvg = ringSum * 0.125f
+                val inAvg = inSum * 0.125f
+                val outAvg = outSum * 0.125f
+                slotScores[count++] = min(inAvg, outAvg) - ringAvg
+            }
+            if (count == 0) return -999f
+            slotScores.sort()
+            // Top 40% hollow circles ignore filled bubbles (whose interior is dark) and snap cleanly onto printed rings
+            val takeFrom = ((count * 0.60f).toInt()).coerceIn(0, count - 1)
+            var sum = 0f
+            val n = count - takeFrom
+            for (i in takeFrom until count) sum += slotScores[i]
+            return (sum / n) - 0.30f * (dx * dx + dy * dy)
+        }
+
+        val zeroScore = evalShift(0f, 0f)
+        var bestDx = 0
+        var bestDy = 0
+        var bestScore = zeroScore
+
+        var dx = -maxShiftX
+        while (dx <= maxShiftX) {
+            var dy = -maxShiftY
+            while (dy <= maxShiftY) {
+                val sc = evalShift(dx.toFloat(), dy.toFloat())
+                if (sc > bestScore) {
+                    bestScore = sc
+                    bestDx = dx
+                    bestDy = dy
+                }
+                dy += 2
+            }
+            dx += 2
+        }
+
+        val centerDx = bestDx
+        val centerDy = bestDy
+        for (rx in (centerDx - 1)..(centerDx + 1)) {
+            for (ry in (centerDy - 1)..(centerDy + 1)) {
+                if (rx in -maxShiftX..maxShiftX && ry in -maxShiftY..maxShiftY) {
+                    val sc = evalShift(rx.toFloat(), ry.toFloat())
+                    if (sc > bestScore) {
+                        bestScore = sc
+                        bestDx = rx
+                        bestDy = ry
+                    }
+                }
+            }
+        }
+
+        // Hysteresis: keep (0, 0) unless shifted lock improves substantially AND genuinely sees hollow ring borders
+        return if ((bestDx != 0 || bestDy != 0) && bestScore > max(28f, zeroScore + 18f)) {
+            bestDx.toFloat() to bestDy.toFloat()
+        } else {
+            0f to 0f
+        }
     }
 
     private fun readRollNumber(
@@ -879,8 +1069,11 @@ object OmrVisionEngine {
         var totalConf = 0f
         var filledDigits = 0
 
+        val rollSampleSlots = layout.rollColumns.flatMap { listOf(it[0], it[5], it[9]) }
+        val (rDx, rDy) = calibrateSlotGroupOffset(pixels, w, h, canonToSrc, rollSampleSlots, canonW, canonH, maxShiftX = 6, maxShiftY = 6)
+
         for (colSlots in layout.rollColumns) {
-            val fills = colSlots.map { sampleBubbleFill(pixels, w, h, canonToSrc, it, canonW, canonH) }
+            val fills = colSlots.map { sampleBubbleFill(pixels, w, h, canonToSrc, it, canonW, canonH, rDx, rDy) }
             val minFill = fills.minOrNull() ?: 0f
             val indexed = fills.mapIndexed { idx, v -> idx to v }.sortedByDescending { it.second }
             val best = indexed[0]
@@ -888,7 +1081,7 @@ object OmrVisionEngine {
             val deltaFromBase = best.second - minFill
             val margin = best.second - second
 
-            if (best.second >= 0.21f && deltaFromBase >= 0.13f && margin >= 0.06f) {
+            if (best.second >= 0.22f && deltaFromBase >= 0.14f && margin >= 0.065f) {
                 sb.append(best.first)
                 totalConf += (margin / 0.35f).coerceIn(0.4f, 1f)
                 filledDigits++
@@ -910,12 +1103,13 @@ object OmrVisionEngine {
         canonH: Int
     ): Pair<String, Float> {
         if (layout.setBubbles.isEmpty()) return "A" to 1f
-        val fills = layout.setBubbles.map { sampleBubbleFill(pixels, w, h, canonToSrc, it, canonW, canonH) }
+        val (sDx, sDy) = calibrateSlotGroupOffset(pixels, w, h, canonToSrc, layout.setBubbles, canonW, canonH, maxShiftX = 6, maxShiftY = 6)
+        val fills = layout.setBubbles.map { sampleBubbleFill(pixels, w, h, canonToSrc, it, canonW, canonH, sDx, sDy) }
         val minFill = fills.minOrNull() ?: 0f
         val indexed = fills.mapIndexed { idx, v -> idx to v }.sortedByDescending { it.second }
         val best = indexed[0]
         val second = indexed.getOrNull(1)?.second ?: 0f
-        return if (best.second >= 0.20f && (best.second - minFill) >= 0.12f) {
+        return if (best.second >= 0.21f && (best.second - minFill) >= 0.13f) {
             ('A' + best.first).toString() to ((best.second - second) / 0.3f).coerceIn(0.4f, 1f)
         } else {
             "A" to 0.3f
@@ -931,42 +1125,94 @@ object OmrVisionEngine {
         canonW: Int,
         canonH: Int
     ): List<QuestionBubbleRead> {
-        val allRowFills = layout.questionRows.map { row ->
-            row.bubbles.map { sampleBubbleFill(pixels, w, h, canonToSrc, it, canonW, canonH) }
+        // Per-column (top half + bottom half) printed-ring alignment compensates lens bow & minor template shift
+        val rowOffsets = Array(layout.questionRows.size) { 0f to 0f }
+        for (colIdx in 0 until layout.columnCount) {
+            val startIdx = colIdx * layout.rowsPerColumn
+            val endIdx = min(layout.questionRows.size, (colIdx + 1) * layout.rowsPerColumn)
+            if (startIdx >= endIdx) continue
+            val colLen = endIdx - startIdx
+            if (colLen <= 6) {
+                val sampleSlots = (startIdx until endIdx).flatMap { r ->
+                    val bs = layout.questionRows[r].bubbles
+                    listOf(bs.first(), bs.last())
+                }
+                val shift = calibrateSlotGroupOffset(pixels, w, h, canonToSrc, sampleSlots, canonW, canonH)
+                for (r in startIdx until endIdx) rowOffsets[r] = shift
+            } else {
+                val midIdx = startIdx + colLen / 2
+                val topStep = max(1, (midIdx - startIdx) / 4)
+                val topSampleSlots = ArrayList<BubbleSlot>(10)
+                var r = startIdx
+                while (r < midIdx) {
+                    val bs = layout.questionRows[r].bubbles
+                    topSampleSlots.add(bs.first())
+                    topSampleSlots.add(bs[bs.size / 2])
+                    r += topStep
+                }
+                val botStep = max(1, (endIdx - midIdx) / 4)
+                val botSampleSlots = ArrayList<BubbleSlot>(10)
+                r = midIdx
+                while (r < endIdx) {
+                    val bs = layout.questionRows[r].bubbles
+                    botSampleSlots.add(bs[bs.size / 2])
+                    botSampleSlots.add(bs.last())
+                    r += botStep
+                }
+                val (topDx, topDy) = calibrateSlotGroupOffset(pixels, w, h, canonToSrc, topSampleSlots, canonW, canonH)
+                val (botDx, botDy) = calibrateSlotGroupOffset(pixels, w, h, canonToSrc, botSampleSlots, canonW, canonH)
+
+                val topAnchor = (startIdx + midIdx - 1) * 0.5f
+                val botAnchor = (midIdx + endIdx - 1) * 0.5f
+                val span = (botAnchor - topAnchor).coerceAtLeast(1f)
+                for (rowIdx in startIdx until endIdx) {
+                    val t = ((rowIdx - topAnchor) / span).coerceIn(0f, 1f)
+                    rowOffsets[rowIdx] = (topDx + (botDx - topDx) * t) to (topDy + (botDy - topDy) * t)
+                }
+            }
+        }
+
+        val allRowFills = layout.questionRows.mapIndexed { rowIdx, row ->
+            val (dx, dy) = rowOffsets[rowIdx]
+            row.bubbles.map { sampleBubbleFill(pixels, w, h, canonToSrc, it, canonW, canonH, dx, dy) }
         }
         // Sheet-wide empty-bubble baseline (30th percentile of row minimums) resists rows where all bubbles are filled
         val rowMins = allRowFills.mapNotNull { it.minOrNull() }.sorted()
         val sheetBlankRef = if (rowMins.isNotEmpty()) {
-            rowMins[(rowMins.size * 0.30f).toInt().coerceIn(0, rowMins.lastIndex)].coerceAtMost(0.16f)
+            rowMins[(rowMins.size * 0.30f).toInt().coerceIn(0, rowMins.lastIndex)].coerceAtMost(0.15f)
         } else 0.06f
 
         return layout.questionRows.mapIndexed { rowIdx, row ->
             val fills = allRowFills[rowIdx]
             val rowMin = fills.minOrNull() ?: 0f
-            val effectiveBlank = min(rowMin, sheetBlankRef + 0.035f)
+            val effectiveBlank = min(rowMin, sheetBlankRef + 0.03f)
             val sorted = fills.mapIndexed { idx, v -> idx to v }.sortedByDescending { it.second }
             val bestVal = sorted[0].second
             val secondVal = sorted.getOrNull(1)?.second ?: 0f
 
-            // Primary filled bubbles clearly above both absolute darkness and empty baseline
+            // Primary filled bubbles clearly darker than both empty baseline and noise floor
             val primaryMarked = fills.mapIndexedNotNull { idx, v ->
-                if (v >= 0.21f && (v - effectiveBlank) >= 0.125f) idx else null
+                if (v >= 0.22f && (v - effectiveBlank) >= 0.135f) idx else null
             }
 
-            // Secondary multi-mark pass: catch partial fills, lighter pen/pencil marks, ticks, or crosses on extra bubbles
-            val secondaryMarked = fills.mapIndexedNotNull { idx, v ->
-                if (v >= 0.195f && (v - effectiveBlank) >= 0.105f) idx else null
+            // Secondary multi-mark pass: ONLY activated when a primary filled bubble already exists in this row,
+            // preventing blank/shadowed rows from falsely triggering MULTI.
+            val secondaryMarked = if (primaryMarked.isNotEmpty()) {
+                fills.mapIndexedNotNull { idx, v ->
+                    if (v >= 0.195f && (v - effectiveBlank) >= 0.105f) idx else null
+                }
+            } else {
+                emptyList()
             }
 
             var marked = when {
                 primaryMarked.isNotEmpty() && secondaryMarked.size > primaryMarked.size -> secondaryMarked
                 primaryMarked.isNotEmpty() -> primaryMarked
-                secondaryMarked.size > 1 -> secondaryMarked
                 else -> emptyList()
             }
 
-            // Anti-tie guard: if top two bubbles are nearly tied and noticeably darker than blank, treat as MULTI
-            if (marked.size == 1 && (bestVal - secondVal) < 0.07f && secondVal >= (effectiveBlank + 0.075f) && sorted.size > 1) {
+            // Anti-tie guard: if top two bubbles are strongly filled (>0.22) and nearly tied, treat as MULTI
+            if (marked.size == 1 && (bestVal - secondVal) < 0.07f && secondVal >= (effectiveBlank + 0.085f) && sorted.size > 1) {
                 marked = listOf(marked[0], sorted[1].first).distinct().sorted()
             }
 

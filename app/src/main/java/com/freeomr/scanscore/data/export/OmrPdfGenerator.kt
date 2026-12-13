@@ -44,12 +44,12 @@ object OmrPdfGenerator {
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = accentColor
             style = Paint.Style.STROKE
-            strokeWidth = 1.1f
+            strokeWidth = 1.35f
         }
         val thinGrayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(203, 213, 225)
+            color = Color.rgb(148, 163, 184)
             style = Paint.Style.STROKE
-            strokeWidth = 0.7f
+            strokeWidth = 0.85f
         }
         val fillBlack = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
@@ -79,12 +79,12 @@ object OmrPdfGenerator {
             textSize = if (ultraCompact200) 7.2f else 8.0f
         }
         val bubbleStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(17, 24, 39)
+            color = Color.rgb(10, 14, 24)
             style = Paint.Style.STROKE
-            strokeWidth = if (ultraCompact200) 0.85f else 1.05f
+            strokeWidth = if (ultraCompact200) 0.95f else 1.22f
         }
         val bubbleLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(122, 136, 154)
+            color = Color.rgb(186, 196, 210)
             textAlign = Paint.Align.CENTER
             typeface = Typeface.DEFAULT
         }
@@ -141,19 +141,19 @@ object OmrPdfGenerator {
 
     private fun drawCenterCutLine(canvas: Canvas, pageW: Float, midY: Float) {
         val dashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(100, 116, 139)
+            color = Color.rgb(30, 41, 59)
             style = Paint.Style.STROKE
-            strokeWidth = 0.9f
-            pathEffect = DashPathEffect(floatArrayOf(5f, 4f), 0f)
+            strokeWidth = 1.15f
+            pathEffect = DashPathEffect(floatArrayOf(6f, 4f), 0f)
         }
         canvas.drawLine(8f, midY, pageW - 8f, midY, dashPaint)
 
         val label = "✂  CUT ALONG DOTTED LINE — COPY 1 (TOP) / COPY 2 (BOTTOM)  ✂"
         val pillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
         val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(71, 85, 105)
+            color = Color.rgb(15, 23, 42)
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = 5.8f
+            textSize = 6.2f
             textAlign = Paint.Align.CENTER
         }
         val tw = textP.measureText(label)
@@ -785,7 +785,7 @@ object OmrPdfGenerator {
         val fR = (if (halfSheet) 0.992f else 0.988f) * sheetW
         val fB = fBotFrac * sheetH
         val arm = 0.068f * sheetW
-        val thick = if (halfSheet) 2.5f else 3.0f
+        val thick = if (halfSheet) 2.8f else 3.3f
 
         canvas.drawRect(fL, fT, fL + arm, fT + thick, blackPaint)
         canvas.drawRect(fL, fT, fL + thick, fT + arm, blackPaint)
@@ -796,8 +796,8 @@ object OmrPdfGenerator {
         canvas.drawRect(fL, fB - thick, fL + arm, fB, blackPaint)
         canvas.drawRect(fL, fB - arm, fL + thick, fB, blackPaint)
 
-        val tickW = if (halfSheet) 6.5f else 7.5f
-        val tickH = if (halfSheet) 3.4f else 4.0f
+        val tickW = if (halfSheet) 7.0f else 8.0f
+        val tickH = if (halfSheet) 3.8f else 4.4f
         var fx = 0.135f
         while (fx <= 0.845f) {
             val x = fx * sheetW

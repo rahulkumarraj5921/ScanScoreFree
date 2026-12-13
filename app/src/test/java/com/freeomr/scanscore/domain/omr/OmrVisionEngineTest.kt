@@ -370,6 +370,38 @@ class OmrVisionEngineTest {
         assertTrue(!mismatchRes.errorMessage.isNullOrBlank())
     }
 
+    @Test
+    fun `calibrates shifted question grid automatically without false empty-row marks`() {
+        val spec50 = OmrTemplateSpec(questionCount = 50, optionCount = 4, rollDigits = 6, setCount = 2)
+        val expected = (1..50).associateWith { q ->
+            if (q <= 25) listOf((q * 2) % 4) else emptyList()
+        }
+        val (px, w, h) = renderSyntheticSheet(
+            spec = spec50,
+            rollDigitsStr = "304912",
+            setIndex = 1,
+            answers = expected,
+            skewX = 6f,
+            skewY = 4f,
+            rotate180 = false,
+            shadowGradient = true,
+            simulatedPrintedLetters = true,
+            shiftGridXNorm = -0.0065f, // ~5.8px shift simulating legacy print margin or lens bow
+            shiftGridYNorm = 0.0050f
+        )
+
+        val read = OmrVisionEngine.analyze(px, w, h, spec50, produceWarpedImage = false)
+        assertTrue("Calibrated 50Q scan failed: ${read.errorMessage}", read.success)
+        for (q in 1..50) {
+            val r = read.questionReads[q - 1]
+            if (q <= 25) {
+                assertEquals("Calibrated answer mismatch Q$q", expected[q]!!.first(), r.selectedOption)
+            } else {
+                assertEquals("Blank Q$q must stay EMPTY even with 6px grid shift", BubbleState.EMPTY, r.state)
+            }
+        }
+    }
+
     private fun renderSyntheticSheet(
         spec: OmrTemplateSpec,
         rollDigitsStr: String,
@@ -382,7 +414,9 @@ class OmrVisionEngineTest {
         bubbleFillColor: Int = 0xFF1E293B.toInt(),
         simulatedPrintedLetters: Boolean = false,
         partialExtraMarks: Map<Int, Int> = emptyMap(),
-        rotateDegrees: Int = if (rotate180) 180 else 0
+        rotateDegrees: Int = if (rotate180) 180 else 0,
+        shiftGridXNorm: Float = 0f,
+        shiftGridYNorm: Float = 0f
     ): Triple<IntArray, Int, Int> {
         val layout = OmrTemplateGeometry.computeLayout(spec)
         val w = if (layout.isHalfSheet) 900 else 850
@@ -464,7 +498,8 @@ class OmrVisionEngineTest {
         layout.questionRows.forEach { row ->
             val marked = answers[row.questionNumber].orEmpty()
             val extraPartial = partialExtraMarks[row.questionNumber]
-            row.bubbles.forEachIndexed { optIdx, slot ->
+            row.bubbles.forEachIndexed { optIdx, rawSlot ->
+                val slot = rawSlot.copy(cx = rawSlot.cx + shiftGridXNorm, cy = rawSlot.cy + shiftGridYNorm)
                 drawCircleRing(slot.cx, slot.cy, slot.radius, 0xFF205040.toInt())
                 if (simulatedPrintedLetters && optIdx !in marked) {
                     // Simulate asymmetric bold black printed letters (B and D noticeably denser than C, just like real PDFs)

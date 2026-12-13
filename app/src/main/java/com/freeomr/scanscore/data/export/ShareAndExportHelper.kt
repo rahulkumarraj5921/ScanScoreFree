@@ -33,13 +33,15 @@ object ShareAndExportHelper {
     }
 
     fun shareFile(context: Context, file: File, mimeType: String, title: String) {
-        val uri = uriForFile(context, file)
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = mimeType
-            putExtra(Intent.EXTRA_STREAM, uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        runCatching {
+            val uri = uriForFile(context, file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = mimeType
+                putExtra(Intent.EXTRA_STREAM, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, title))
         }
-        context.startActivity(Intent.createChooser(intent, title))
     }
 
     fun openOrPrintPdf(context: Context, file: File) {
@@ -71,11 +73,13 @@ object ShareAndExportHelper {
             append(rankLine)
             append("\n✓ Correct: ${scan.correctCount}  |  ✕ Wrong: ${scan.wrongCount}  |  — Skipped: ${scan.skippedCount}")
         }
-        val intent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(Intent.EXTRA_TEXT, message)
+        runCatching {
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "text/plain"
+                putExtra(Intent.EXTRA_TEXT, message)
+            }
+            context.startActivity(Intent.createChooser(intent, "Share Scorecard via WhatsApp / Message"))
         }
-        context.startActivity(Intent.createChooser(intent, "Share Scorecard via WhatsApp / Message"))
     }
 
     fun exportExamCsv(

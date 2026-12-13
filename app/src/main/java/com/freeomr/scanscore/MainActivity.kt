@@ -354,7 +354,12 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                     val examEntity by vm.observeExam(examId).collectAsStateWithLifecycle(initialValue = null)
                     val dbScanEntity by vm.observeScanResult(activeSavedId).collectAsStateWithLifecycle(initialValue = null)
                     val keys by vm.observeAnswerKeys(examId).collectAsStateWithLifecycle(initialValue = emptyList())
-                    val shownScan = if (activeSavedId > 0L) dbScanEntity else pendingPreviewScan
+                    val liveScan = if (activeSavedId > 0L) dbScanEntity else pendingPreviewScan
+                    var cachedScan by remember { mutableStateOf(liveScan) }
+                    LaunchedEffect(liveScan) {
+                        if (liveScan != null) cachedScan = liveScan
+                    }
+                    val shownScan = liveScan ?: cachedScan
                     if (examEntity != null && shownScan != null) {
                         ScanResultScreen(
                             examEntity = examEntity!!,

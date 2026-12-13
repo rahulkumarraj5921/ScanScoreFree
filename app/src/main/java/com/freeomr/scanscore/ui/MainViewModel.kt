@@ -71,6 +71,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _scannedKeyHolder = MutableStateFlow<Map<Int, Int>?>(null)
     val scannedKeyHolder: StateFlow<Map<Int, Int>?> = _scannedKeyHolder.asStateFlow()
 
+    // Unsaved draft scan held for preview before the user taps Save / Next
+    private val _pendingPreviewScan = MutableStateFlow<ScanResultEntity?>(null)
+    val pendingPreviewScan: StateFlow<ScanResultEntity?> = _pendingPreviewScan.asStateFlow()
+
     init {
         viewModelScope.launch {
             repository.ensureSeeded()
@@ -163,8 +167,49 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    suspend fun prepareScanPreview(examId: Long, readResult: OmrReadResult): ScanResultEntity? {
+        _pendingPreviewScan.value?.let { previous ->
+            if (previous.id == 0L) repository.discardDraftScan(previous)
+        }
+        val draft = repository.prepareDraftScanFromOmr(examId, readResult)
+        _pendingPreviewScan.value = draft
+        return draft
+    }
+
     suspend fun saveOmrScan(examId: Long, readResult: OmrReadResult): ScanResultEntity? {
         return repository.saveScanFromOmr(examId, readResult)
+    }
+
+    suspend fun commitPendingPreviewScan(): ScanResultEntity? {
+        val draft = _pendingPreviewScan.value ?: return null
+        val saved = repository.commitDraftScan(draft)
+        _pendingPreviewScan.value = null
+        _statusMessage.value = "Result saved for Roll ${saved.rollNumber.ifBlank { "Sheet" }}"
+        return saved
+    }
+
+    fun discardPendingPreviewScan() {
+        val draft = _pendingPreviewScan.value ?: return
+        _pendingPreviewScan.value = null
+        viewModelScope.launch {
+            repository.discardDraftScan(draft)
+        }
+    }
+
+    fun updatePendingPreviewCorrection(
+        rollNumber: String? = null,
+        setCode: String? = null,
+        markedOptions: Map<Int, List<Int>>? = null,
+        studentName: String? = null
+    ) {
+        val draft = _pendingPreviewScan.value ?: return
+        viewModelScope.launch {
+            val updated = repository.updateDraftScanCorrection(draft, rollNumber, setCode, markedOptions, studentName)
+            if (updated != null) {
+                _pendingPreviewScan.value = updated
+                _statusMessage.value = "Preview updated"
+            }
+        }
     }
 
     fun updateScanCorrection(

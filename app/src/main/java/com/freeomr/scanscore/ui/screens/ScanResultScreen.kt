@@ -17,18 +17,22 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BookmarkAdded
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -75,6 +79,7 @@ fun ScanResultScreen(
     scanEntity: ScanResultEntity,
     answerKeys: List<AnswerKeyEntity>,
     onClose: () -> Unit,
+    onSaveDraft: (() -> Unit)? = null,
     onRescan: () -> Unit,
     onNextStudent: () -> Unit,
     onUpdateScan: (rollNumber: String?, setCode: String?, marked: Map<Int, List<Int>>?, studentName: String?) -> Unit
@@ -111,6 +116,7 @@ fun ScanResultScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
+                .statusBarsPadding()
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -204,7 +210,11 @@ fun ScanResultScreen(
                             }
                             StatusPill("Set ${scanEntity.detectedSetCode}", ScanColors.SetPurpleSoft, ScanColors.SetPurple)
                             StatusPill("${GradingEngine.formatScore(scanEntity.percentage)}% • ${scanEntity.letterGrade}", ScanColors.PassGreenSoft, ScanColors.PassGreen)
-                            StatusPill("Saved", ScanColors.EmeraldSoft, ScanColors.EmeraldPrimary, icon = Icons.Rounded.CheckCircle)
+                            if (onSaveDraft != null) {
+                                StatusPill("Not saved", ScanColors.AmberWarnSoft, ScanColors.AmberWarn, icon = Icons.Rounded.Schedule)
+                            } else {
+                                StatusPill("Saved", ScanColors.EmeraldSoft, ScanColors.EmeraldPrimary, icon = Icons.Rounded.CheckCircle)
+                            }
                         }
                     }
                 }
@@ -272,13 +282,20 @@ fun ScanResultScreen(
                                             val r = slot.radius * size.width * 1.15f
                                             when {
                                                 marked.size > 1 && optIdx in marked -> {
-                                                    drawCircle(ScanColors.AmberWarn, radius = r, center = Offset(cx, cy), style = Stroke(4f))
+                                                    drawCircle(ScanColors.AmberWarn.copy(alpha = 0.42f), radius = r, center = Offset(cx, cy))
+                                                    drawCircle(ScanColors.AmberWarn, radius = r, center = Offset(cx, cy), style = Stroke(3.5f))
                                                 }
                                                 optIdx in marked && correct != null && optIdx == correct -> {
-                                                    drawCircle(ScanColors.PassGreen, radius = r, center = Offset(cx, cy), style = Stroke(4.5f))
+                                                    drawCircle(ScanColors.PassGreen.copy(alpha = 0.44f), radius = r, center = Offset(cx, cy))
+                                                    drawCircle(ScanColors.PassGreen, radius = r, center = Offset(cx, cy), style = Stroke(3.5f))
                                                 }
                                                 optIdx in marked && correct != null && optIdx != correct -> {
-                                                    drawCircle(ScanColors.WrongRed, radius = r, center = Offset(cx, cy), style = Stroke(4.5f))
+                                                    drawCircle(ScanColors.WrongRed.copy(alpha = 0.44f), radius = r, center = Offset(cx, cy))
+                                                    drawCircle(ScanColors.WrongRed, radius = r, center = Offset(cx, cy), style = Stroke(3.5f))
+                                                }
+                                                optIdx in marked && correct == null -> {
+                                                    drawCircle(ScanColors.EmeraldPrimary.copy(alpha = 0.40f), radius = r, center = Offset(cx, cy))
+                                                    drawCircle(ScanColors.EmeraldPrimary, radius = r, center = Offset(cx, cy), style = Stroke(3.5f))
                                                 }
                                                 optIdx == correct && optIdx !in marked -> {
                                                     drawCircle(ScanColors.PassGreen.copy(alpha = 0.7f), radius = r, center = Offset(cx, cy), style = Stroke(2.5f))
@@ -376,35 +393,55 @@ fun ScanResultScreen(
             }
         }
 
-        // Bottom Buttons Bar
+        // Bottom Buttons Bar cleanly padded above system nav bar
         Surface(
             color = Color.White,
             border = BorderStroke(1.dp, ScanColors.BorderSage)
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                OutlinedButton(
-                    onClick = onRescan,
-                    modifier = Modifier.weight(1f).height(48.dp),
-                    shape = RoundedCornerShape(14.dp)
-                ) {
-                    Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Rescan sheet", fontWeight = FontWeight.SemiBold)
+                if (onSaveDraft != null) {
+                    Button(
+                        onClick = onSaveDraft,
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
+                    ) {
+                        Icon(Icons.Rounded.BookmarkAdded, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Save result", fontWeight = FontWeight.Bold)
+                    }
                 }
-                Button(
-                    onClick = onNextStudent,
-                    modifier = Modifier.weight(1f).height(48.dp),
-                    shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(Icons.Rounded.DocumentScanner, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Next student", fontWeight = FontWeight.SemiBold)
+                    OutlinedButton(
+                        onClick = onRescan,
+                        modifier = Modifier.weight(1f).height(46.dp),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Icon(Icons.Rounded.Refresh, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Rescan sheet", fontWeight = FontWeight.SemiBold)
+                    }
+                    Button(
+                        onClick = onNextStudent,
+                        modifier = Modifier.weight(1f).height(46.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (onSaveDraft != null) ScanColors.EmeraldDark else ScanColors.EmeraldPrimary
+                        )
+                    ) {
+                        Icon(Icons.Rounded.DocumentScanner, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if (onSaveDraft != null) "Save & Next" else "Next student", fontWeight = FontWeight.SemiBold)
+                    }
                 }
             }
         }

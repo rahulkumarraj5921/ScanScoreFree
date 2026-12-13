@@ -144,8 +144,12 @@ class OmrVisionEngineTest {
         listOf(50, 100, 150, 200).forEach { count ->
             val layout = OmrTemplateGeometry.computeLayout(OmrTemplateSpec(questionCount = count, optionCount = 5))
             assertEquals(count, layout.questionRows.size)
-            assertTrue(layout.questionRows.first().bubbles.first().cy > layout.candidateSectionBottomY)
+            assertEquals(4, layout.columnCount)
+            assertTrue(layout.questionRows.first().bubbles.first().cy > layout.candidateSectionBottomY + 0.01f)
             assertTrue(layout.questionRows.last().bubbles.first().cy < 0.92f)
+            if (count <= 50) {
+                assertTrue("50Q compact 4-col grid should fit neatly in upper ~68%", layout.questionRows.last().bubbles.first().cy < 0.70f)
+            }
         }
     }
 
@@ -172,7 +176,10 @@ class OmrVisionEngineTest {
             partialExtraMarks = mapOf(10 to 1) // Half-fill + X mark on Q10 option B while A is fully filled
         )
 
-        val read = OmrVisionEngine.analyze(pixels, w, h, spec, produceWarpedImage = false)
+        val corners = OmrVisionEngine.detectCornersOnly(pixels, w, h)
+        assertEquals("Fast detectCornersOnly must find 4 corners", 4, corners.size)
+
+        val read = OmrVisionEngine.analyze(pixels, w, h, spec, produceWarpedImage = true)
         assertTrue("Expected scan success: ${read.errorMessage}", read.success)
 
         val q5 = read.questionReads[4]
@@ -232,7 +239,10 @@ class OmrVisionEngineTest {
             simulatedPrintedLetters = true
         )
 
-        val read = OmrVisionEngine.analyze(pixels, w, h, spec, produceWarpedImage = false)
+        val corners = OmrVisionEngine.detectCornersOnly(pixels, w, h)
+        assertEquals("Fast detectCornersOnly must find 4 corners", 4, corners.size)
+
+        val read = OmrVisionEngine.analyze(pixels, w, h, spec, produceWarpedImage = true)
         assertTrue("Expected blank scan success: ${read.errorMessage}", read.success)
         assertEquals("Blank roll columns should default to 0000", "0000", read.rollNumber)
 

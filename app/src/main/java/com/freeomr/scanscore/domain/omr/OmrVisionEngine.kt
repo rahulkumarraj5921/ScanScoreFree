@@ -34,21 +34,31 @@ object OmrVisionEngine {
         val score: Float
     )
 
-    fun analyze(
+    private data class QuadDetection(
+        val quad: List<CandidateBlob>,
+        val downScale: Float
+    )
+
+    /**
+     * Ultra-fast corner-only detector for CameraX live preview locking (no warp or bubble reads).
+     */
+    fun detectCornersOnly(pixels: IntArray, width: Int, height: Int): List<NormalizedPoint> {
+        if (width < 120 || height < 120 || pixels.size < width * height) return emptyList()
+        val found = findCornerQuad(pixels, width, height, targetShort = 340f) ?: return emptyList()
+        return found.quad.map { blob ->
+            NormalizedPoint(
+                x = ((blob.cx / found.downScale) / width.toFloat()).coerceIn(0f, 1f),
+                y = ((blob.cy / found.downScale) / height.toFloat()).coerceIn(0f, 1f)
+            )
+        }
+    }
+
+    private fun findCornerQuad(
         pixels: IntArray,
         width: Int,
         height: Int,
-        spec: OmrTemplateSpec,
-        produceWarpedImage: Boolean = true
-    ): OmrReadResult {
-        if (width < 120 || height < 120 || pixels.size < width * height) {
-            return OmrReadResult(success = false, errorMessage = "Image resolution too small for OMR detection")
-        }
-
-        val layout = OmrTemplateGeometry.computeLayout(spec)
-
-        // 1. Downscale for fast adaptive thresholding & connected-component corner discovery
-        val targetShort = 460f
+        targetShort: Float
+    ): QuadDetection? {
         val shortDim = min(width, height).toFloat()
         val downScale = if (shortDim > targetShort) targetShort / shortDim else 1f
         val dw = max(120, (width * downScale).roundToInt())
@@ -70,20 +80,41 @@ object OmrVisionEngine {
         }
 
         val integral = buildIntegral(gray, dw, dh)
-        val binary = adaptiveThreshold(gray, integral, dw, dh)
+        val binary = adaptiveThreshold(gray, integral, dw, dh, thresholdMul = 0.77f, minDelta = 16f, maxLum = 185)
         var blobs = findCornerCandidates(binary, gray, dw, dh, minFill = 0.52f, minContrast = 35f)
         var quadDown = selectBestCornerQuad(blobs, dw, dh)
         if (quadDown == null) {
-            // Secondary relaxed pass for slightly soft-focus or dim-lit camera frames
             blobs = findCornerCandidates(binary, gray, dw, dh, minFill = 0.42f, minContrast = 24f)
             quadDown = selectBestCornerQuad(blobs, dw, dh)
         }
         if (quadDown == null) {
-            return OmrReadResult(
+            // 3rd pass for dim / low-contrast indoor lighting
+            val softBinary = adaptiveThreshold(gray, integral, dw, dh, thresholdMul = 0.85f, minDelta = 10f, maxLum = 210)
+            blobs = findCornerCandidates(softBinary, gray, dw, dh, minFill = 0.36f, minContrast = 17f)
+            quadDown = selectBestCornerQuad(blobs, dw, dh)
+        }
+        return quadDown?.let { QuadDetection(it, downScale) }
+    }
+
+    fun analyze(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        spec: OmrTemplateSpec,
+        produceWarpedImage: Boolean = true
+    ): OmrReadResult {
+        if (width < 120 || height < 120 || pixels.size < width * height) {
+            return OmrReadResult(success = false, errorMessage = "Image resolution too small for OMR detection")
+        }
+
+        val layout = OmrTemplateGeometry.computeLayout(spec)
+        val detected = findCornerQuad(pixels, width, height, targetShort = 460f)
+            ?: return OmrReadResult(
                 success = false,
                 errorMessage = "Hold camera steady over the full OMR sheet so all 4 black corner markers are visible"
             )
-        }
+        val quadDown = detected.quad
+        val downScale = detected.downScale
 
         // Map corners back to original full-resolution pixel coordinates and refine sub-pixel centroid
         val fullGrayWindowRadius = max(6, ((quadDown.firstOrNull()?.width ?: 12) / downScale * 0.75f).roundToInt())
@@ -148,15 +179,20 @@ object OmrVisionEngine {
             )
         } else null
 
-        // Sample & classify Roll Number, Paper Set, and Questions
+        // Sample & classify directly from bilinear-warped canonical buffer when present (faster + smooths noise)
+        val samplePixels = warpedPixels ?: pixels
+        val sampleW = if (warpedPixels != null) WARPED_WIDTH else width
+        val sampleH = if (warpedPixels != null) WARPED_HEIGHT else height
+        val sampleHMatrix: DoubleArray? = if (warpedPixels != null) null else canonToSrc
+
         val (rollNumber, rollConfidence) = readRollNumber(
-            pixels, width, height, canonToSrc, layout
+            samplePixels, sampleW, sampleH, sampleHMatrix, layout
         )
         val (detectedSet, setConfidence) = readPaperSet(
-            pixels, width, height, canonToSrc, layout
+            samplePixels, sampleW, sampleH, sampleHMatrix, layout
         )
         val questionReads = readQuestions(
-            pixels, width, height, canonToSrc, layout
+            samplePixels, sampleW, sampleH, sampleHMatrix, layout
         )
         val doubtful = questionReads
             .filter { it.state == BubbleState.DOUBTFUL || it.state == BubbleState.MULTI }
@@ -216,7 +252,15 @@ object OmrVisionEngine {
         return sum.toFloat() / area
     }
 
-    private fun adaptiveThreshold(gray: IntArray, integral: LongArray, w: Int, h: Int): ByteArray {
+    private fun adaptiveThreshold(
+        gray: IntArray,
+        integral: LongArray,
+        w: Int,
+        h: Int,
+        thresholdMul: Float = 0.77f,
+        minDelta: Float = 16f,
+        maxLum: Int = 185
+    ): ByteArray {
         val out = ByteArray(w * h)
         val rad = max(10, min(w, h) / 22)
         for (y in 0 until h) {
@@ -225,9 +269,9 @@ object OmrVisionEngine {
             val row = y * w
             for (x in 0 until w) {
                 val lum = gray[row + x]
-                if (lum > 185) continue
+                if (lum > maxLum) continue
                 val mean = regionMean(integral, w, h, x - rad, y0, x + rad, y1)
-                if (lum < mean * 0.77f && lum < mean - 16f) {
+                if (lum < mean * thresholdMul && lum < mean - minDelta) {
                     out[row + x] = 1
                 }
             }
@@ -535,7 +579,7 @@ object OmrVisionEngine {
         pixels: IntArray,
         w: Int,
         h: Int,
-        canonToSrc: DoubleArray,
+        canonToSrc: DoubleArray?,
         slot: BubbleSlot
     ): Float {
         val cx = slot.cx * WARPED_WIDTH
@@ -558,8 +602,14 @@ object OmrVisionEngine {
             floatArrayOf(outerCard, 0f)
         )
         for (i in 0 until 8) {
-            PerspectiveMath.project(canonToSrc, cx + offsets[i][0], cy + offsets[i][1], pt)
-            refs[i] = samplePixelLuminance(pixels, w, h, pt[0], pt[1])
+            val rx = cx + offsets[i][0]
+            val ry = cy + offsets[i][1]
+            if (canonToSrc != null) {
+                PerspectiveMath.project(canonToSrc, rx, ry, pt)
+                refs[i] = samplePixelLuminance(pixels, w, h, pt[0], pt[1])
+            } else {
+                refs[i] = samplePixelLuminance(pixels, w, h, rx, ry)
+            }
         }
         refs.sort()
         // 6th sample (~75th percentile) resists neighbor marks while accurately reflecting local lighting
@@ -584,8 +634,12 @@ object OmrVisionEngine {
             while (dx <= rOuter) {
                 val d2 = dx * dx + dy * dy
                 if (d2 <= rOuterSq) {
-                    PerspectiveMath.project(canonToSrc, cx + dx, cy + dy, pt)
-                    val lum = samplePixelLuminance(pixels, w, h, pt[0], pt[1])
+                    val lum = if (canonToSrc != null) {
+                        PerspectiveMath.project(canonToSrc, cx + dx, cy + dy, pt)
+                        samplePixelLuminance(pixels, w, h, pt[0], pt[1])
+                    } else {
+                        samplePixelLuminance(pixels, w, h, cx + dx, cy + dy)
+                    }
                     lumSum += lum
                     if (lum < darkCutoff) darkCount++
                     totalCount++
@@ -617,7 +671,7 @@ object OmrVisionEngine {
         pixels: IntArray,
         w: Int,
         h: Int,
-        canonToSrc: DoubleArray,
+        canonToSrc: DoubleArray?,
         layout: OmrTemplateLayout
     ): Pair<String, Float> {
         val sb = StringBuilder()
@@ -649,7 +703,7 @@ object OmrVisionEngine {
         pixels: IntArray,
         w: Int,
         h: Int,
-        canonToSrc: DoubleArray,
+        canonToSrc: DoubleArray?,
         layout: OmrTemplateLayout
     ): Pair<String, Float> {
         if (layout.setBubbles.isEmpty()) return "A" to 1f
@@ -669,7 +723,7 @@ object OmrVisionEngine {
         pixels: IntArray,
         w: Int,
         h: Int,
-        canonToSrc: DoubleArray,
+        canonToSrc: DoubleArray?,
         layout: OmrTemplateLayout
     ): List<QuestionBubbleRead> {
         val allRowFills = layout.questionRows.map { row ->

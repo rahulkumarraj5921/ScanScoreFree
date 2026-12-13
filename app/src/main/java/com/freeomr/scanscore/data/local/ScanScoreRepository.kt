@@ -121,11 +121,67 @@ class ScanScoreRepository(
         regradeAllScansForExam(examId)
     }
 
+    /**
+     * Grades an OMR scan result and saves the warped preview image without inserting into Room yet,
+     * allowing the user to preview, edit, discard, or confirm-save before committing.
+     */
+    suspend fun prepareDraftScanFromOmr(
+        examId: Long,
+        omrResult: OmrReadResult
+    ): ScanResultEntity? = withContext(Dispatchers.IO) {
+        buildScanEntityFromOmr(examId, omrResult)
+    }
+
     suspend fun saveScanFromOmr(
         examId: Long,
         omrResult: OmrReadResult
     ): ScanResultEntity? = withContext(Dispatchers.IO) {
-        val examEntity = db.examDao().getById(examId) ?: return@withContext null
+        val entity = buildScanEntityFromOmr(examId, omrResult) ?: return@withContext null
+        val insertedId = db.scanResultDao().insert(entity)
+        entity.copy(id = insertedId)
+    }
+
+    suspend fun commitDraftScan(draft: ScanResultEntity): ScanResultEntity = withContext(Dispatchers.IO) {
+        if (draft.id > 0L) return@withContext draft
+        val insertedId = db.scanResultDao().insert(draft.copy(scannedAt = System.currentTimeMillis()))
+        draft.copy(id = insertedId)
+    }
+
+    suspend fun discardDraftScan(draft: ScanResultEntity) = withContext(Dispatchers.IO) {
+        if (draft.id == 0L && draft.imagePath.isNotBlank()) {
+            runCatching { File(draft.imagePath).delete() }
+        }
+    }
+
+    suspend fun updateDraftScanCorrection(
+        current: ScanResultEntity,
+        newRollNumber: String? = null,
+        newSetCode: String? = null,
+        updatedMarkedOptions: Map<Int, List<Int>>? = null,
+        newStudentName: String? = null
+    ): ScanResultEntity? = withContext(Dispatchers.IO) {
+        applyScanCorrectionToEntity(current, newRollNumber, newSetCode, updatedMarkedOptions, newStudentName)
+    }
+
+    suspend fun updateScanCorrection(
+        scanId: Long,
+        newRollNumber: String? = null,
+        newSetCode: String? = null,
+        updatedMarkedOptions: Map<Int, List<Int>>? = null,
+        newStudentName: String? = null
+    ): ScanResultEntity? = withContext(Dispatchers.IO) {
+        val current = db.scanResultDao().getById(scanId) ?: return@withContext null
+        val updatedEntity = applyScanCorrectionToEntity(current, newRollNumber, newSetCode, updatedMarkedOptions, newStudentName)
+            ?: return@withContext null
+        db.scanResultDao().update(updatedEntity)
+        updatedEntity
+    }
+
+    private suspend fun buildScanEntityFromOmr(
+        examId: Long,
+        omrResult: OmrReadResult
+    ): ScanResultEntity? {
+        val examEntity = db.examDao().getById(examId) ?: return null
         val exam = examEntity.toDomain()
         val setCode = omrResult.detectedSetCode.ifBlank { "A" }
         val keyEntity = db.answerKeyDao().getByExamAndSet(examId, setCode)
@@ -145,13 +201,10 @@ class ScanScoreRepository(
             topicTags = topicTags
         )
 
-        // Match student by roll number (also handle trimmed leading zeros)
         val matchedStudent = findStudentMatchingRoll(omrResult.rollNumber)
-
-        // Save warped bitmap image to app private files/scans/
         val imagePath = saveWarpedScanImage(omrResult)
 
-        val entity = ScanResultEntity(
+        return ScanResultEntity(
             examId = examId,
             studentId = matchedStudent?.id,
             studentNameSnapshot = matchedStudent?.name ?: "Student ${omrResult.rollNumber.ifBlank { "Sheet" }}",
@@ -175,20 +228,16 @@ class ScanScoreRepository(
             sectionScoresJson = JsonCodec.toSectionScoresJson(graded.sectionScores),
             topicScoresJson = JsonCodec.toTopicScoresJson(graded.topicScores)
         )
-        val insertedId = db.scanResultDao().insert(entity)
-        entity.copy(id = insertedId)
     }
 
-    suspend fun updateScanCorrection(
-        scanId: Long,
-        newRollNumber: String? = null,
-        newSetCode: String? = null,
-        updatedMarkedOptions: Map<Int, List<Int>>? = null,
-        newStudentName: String? = null
-    ): ScanResultEntity? = withContext(Dispatchers.IO) {
-        val current = db.scanResultDao().getById(scanId) ?: return@withContext null
-        val exam = db.examDao().getById(current.examId)?.toDomain() ?: return@withContext null
-
+    private suspend fun applyScanCorrectionToEntity(
+        current: ScanResultEntity,
+        newRollNumber: String?,
+        newSetCode: String?,
+        updatedMarkedOptions: Map<Int, List<Int>>?,
+        newStudentName: String?
+    ): ScanResultEntity? {
+        val exam = db.examDao().getById(current.examId)?.toDomain() ?: return null
         val roll = newRollNumber ?: current.rollNumber
         val setCode = newSetCode ?: current.detectedSetCode
         val marked = updatedMarkedOptions ?: JsonCodec.fromMarkedOptionsJson(current.markedOptionsJson)
@@ -207,7 +256,7 @@ class ScanScoreRepository(
             topicTags = topicTags
         )
 
-        val updatedEntity = current.copy(
+        return current.copy(
             studentId = matched?.id ?: current.studentId,
             studentNameSnapshot = name,
             rollNumber = roll,
@@ -226,8 +275,6 @@ class ScanScoreRepository(
             sectionScoresJson = JsonCodec.toSectionScoresJson(graded.sectionScores),
             topicScoresJson = JsonCodec.toTopicScoresJson(graded.topicScores)
         )
-        db.scanResultDao().update(updatedEntity)
-        updatedEntity
     }
 
     suspend fun deleteScanResult(scan: ScanResultEntity) = withContext(Dispatchers.IO) {

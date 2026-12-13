@@ -36,10 +36,12 @@ object OmrTemplateGeometry {
 
         when {
             spec.questionCount <= 50 -> {
-                headerBottomY = 0.145f
-                candidateSectionBottomY = 0.365f
-                gridBottom = 0.896f
-                columnCount = 2
+                headerBottomY = 0.136f
+                candidateSectionBottomY = 0.348f
+                val rows50 = ceil(spec.questionCount / 4.0).toInt().coerceAtLeast(1)
+                gridBottom = (candidateSectionBottomY + 0.020f + rows50 * 0.0225f)
+                    .coerceIn(candidateSectionBottomY + 0.140f, 0.675f)
+                columnCount = 4
             }
             spec.questionCount <= 100 -> {
                 headerBottomY = 0.136f
@@ -121,7 +123,7 @@ object OmrTemplateGeometry {
             }
         }
 
-        // Question Grid Zone
+        // Question Grid Zone (keeps exact 100/150/200Q coordinates backward-compatible with printed sheets)
         val gridTop = candidateSectionBottomY + if (spec.questionCount > 150) 0.014f else 0.020f
         val gridLeft = 0.055f
         val gridRight = 0.945f
@@ -130,14 +132,13 @@ object OmrTemplateGeometry {
         val gridColWidth = (gridRight - gridLeft) / columnCount
         val qRowStep = (gridBottom - gridTop) / rowsPerColumn
 
-        // When 2 columns (<=50 Q), keep question numbers tighter to left so bubbles stay large & crisp
-        val numberFrac = if (columnCount == 2) 0.16f else 0.24f
-        val optionAreaFraction = if (columnCount == 2) 0.78f else 0.71f
+        val numberFrac = 0.24f
+        val optionAreaFraction = 0.71f
         val bubbleStepX = (gridColWidth * optionAreaFraction) / spec.optionCount
         val qBubbleRadius = min(
             bubbleStepX * 0.35f,
             qRowStep * 0.36f * A4_ASPECT_RATIO
-        ).coerceAtMost(if (columnCount == 2) 0.0155f else 0.0135f)
+        ).coerceAtMost(0.0135f)
 
         val questionRows = (1..spec.questionCount).map { qNum ->
             val zeroIdx = qNum - 1

@@ -36,10 +36,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -125,7 +128,9 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
     val allAnswerKeys by vm.allAnswerKeys.collectAsStateWithLifecycle()
     val allScanResults by vm.allScanResults.collectAsStateWithLifecycle()
     val scannedKeyHolder by vm.scannedKeyHolder.collectAsStateWithLifecycle()
+    val pendingPreviewScan by vm.pendingPreviewScan.collectAsStateWithLifecycle()
     val statusMsg by vm.statusMessage.collectAsStateWithLifecycle()
+    val rootScope = rememberCoroutineScope()
 
     LaunchedEffect(statusMsg) {
         statusMsg?.let {
@@ -313,12 +318,20 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                     val examId = entry.arguments?.getLong("examId") ?: 0L
                     val keyMode = entry.arguments?.getBoolean("keyMode") ?: false
                     val examEntity by vm.observeExam(examId).collectAsStateWithLifecycle(initialValue = null)
+                    val savedExamCount = remember(allScanResults, examId) {
+                        allScanResults.count { it.examId == examId }
+                    }
                     examEntity?.let { exam ->
                         ScannerScreen(
                             examEntity = exam,
                             isKeyScanMode = keyMode,
+                            pendingDraft = pendingPreviewScan?.takeIf { it.examId == examId },
+                            savedExamCount = savedExamCount,
                             onBack = { navController.popBackStack() },
-                            onSaveScan = { read -> vm.saveOmrScan(examId, read) },
+                            onPreparePreviewScan = { read -> vm.prepareScanPreview(examId, read) },
+                            onSaveBatchScan = { read -> vm.saveOmrScan(examId, read) },
+                            onCommitPendingScan = { vm.commitPendingPreviewScan() },
+                            onDiscardPendingScan = { vm.discardPendingPreviewScan() },
                             onKeyScanned = { parsed -> vm.setScannedKeyAnswers(parsed) },
                             onOpenScanResult = { scanId ->
                                 navController.navigate(Routes.scanResult(examId, scanId))
@@ -335,24 +348,50 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                     )
                 ) { entry ->
                     val examId = entry.arguments?.getLong("examId") ?: 0L
-                    val scanId = entry.arguments?.getLong("scanId") ?: 0L
+                    val argScanId = entry.arguments?.getLong("scanId") ?: 0L
+                    var activeSavedId by rememberSaveable { mutableLongStateOf(argScanId) }
                     val examEntity by vm.observeExam(examId).collectAsStateWithLifecycle(initialValue = null)
-                    val scanEntity by vm.observeScanResult(scanId).collectAsStateWithLifecycle(initialValue = null)
+                    val dbScanEntity by vm.observeScanResult(activeSavedId).collectAsStateWithLifecycle(initialValue = null)
                     val keys by vm.observeAnswerKeys(examId).collectAsStateWithLifecycle(initialValue = emptyList())
-                    if (examEntity != null && scanEntity != null) {
+                    val shownScan = if (activeSavedId > 0L) dbScanEntity else pendingPreviewScan
+                    if (examEntity != null && shownScan != null) {
                         ScanResultScreen(
                             examEntity = examEntity!!,
-                            scanEntity = scanEntity!!,
+                            scanEntity = shownScan,
                             answerKeys = keys,
                             onClose = { navController.popBackStack() },
+                            onSaveDraft = if (activeSavedId == 0L) {
+                                {
+                                    rootScope.launch {
+                                        val saved = vm.commitPendingPreviewScan()
+                                        if (saved != null) {
+                                            activeSavedId = saved.id
+                                        }
+                                    }
+                                }
+                            } else null,
                             onRescan = {
+                                if (activeSavedId == 0L) {
+                                    vm.discardPendingPreviewScan()
+                                }
                                 navController.popBackStack()
                             },
                             onNextStudent = {
-                                navController.popBackStack()
+                                if (activeSavedId == 0L) {
+                                    rootScope.launch {
+                                        vm.commitPendingPreviewScan()
+                                        navController.popBackStack()
+                                    }
+                                } else {
+                                    navController.popBackStack()
+                                }
                             },
                             onUpdateScan = { roll, setCode, marked, name ->
-                                vm.updateScanCorrection(scanId, roll, setCode, marked, name)
+                                if (activeSavedId > 0L) {
+                                    vm.updateScanCorrection(activeSavedId, roll, setCode, marked, name)
+                                } else {
+                                    vm.updatePendingPreviewCorrection(roll, setCode, marked, name)
+                                }
                             }
                         )
                     }

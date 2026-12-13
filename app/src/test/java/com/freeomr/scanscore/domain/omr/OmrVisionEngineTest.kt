@@ -402,6 +402,111 @@ class OmrVisionEngineTest {
         }
     }
 
+    @Test
+    fun `scans dark high-contrast OMR PDFs with bold black glyphs, L-brackets, and blue ballpoint pen at 100 percent accuracy`() {
+        val configs = listOf(
+            OmrTemplateSpec(questionCount = 50, optionCount = 4, rollDigits = 6, setCount = 2),
+            OmrTemplateSpec(questionCount = 100, optionCount = 4, rollDigits = 4, setCount = 4),
+            OmrTemplateSpec(questionCount = 200, optionCount = 5, rollDigits = 6, setCount = 4)
+        )
+
+        for (spec in configs) {
+            // 1. Blank dark-printed sheet with pure #000000 bold A-E/0-9 letters + thick brackets + dark header bars
+            val (blankPx, bw, bh) = renderSyntheticSheet(
+                spec = spec,
+                rollDigitsStr = "",
+                setIndex = -1,
+                answers = emptyMap(),
+                skewX = 12f,
+                skewY = 8f,
+                rotate180 = false,
+                shadowGradient = true,
+                darkPrintMode = true,
+                inkBleedBlur = true
+            )
+            val blankRead = OmrVisionEngine.analyze(blankPx, bw, bh, spec, produceWarpedImage = true)
+            assertTrue("Dark blank ${spec.questionCount}Q scan failed: ${blankRead.errorMessage}", blankRead.success)
+            val falseMarks = blankRead.questionReads.filter { it.state != BubbleState.EMPTY }
+            assertTrue(
+                "Dark blank ${spec.questionCount}Q must have 0 false marks, got ${falseMarks.take(5).map { "Q${it.questionNumber}:${it.state}" }}",
+                falseMarks.isEmpty()
+            )
+
+            // 2. Filled dark-printed sheet using lighter blue ballpoint ink + multi-mark + blanks
+            val expectedRoll = "074291".take(spec.rollDigits)
+            val expectedSet = spec.setCount - 1
+            val answers = (1..spec.questionCount).associateWith { q ->
+                when (q) {
+                    7 -> listOf(0, 1) // Multi-mark A & B
+                    spec.questionCount - 2 -> emptyList() // Intentionally skipped
+                    else -> listOf((q * 3 + 2) % spec.optionCount)
+                }
+            }
+            val (filledPx, fw, fh) = renderSyntheticSheet(
+                spec = spec,
+                rollDigitsStr = expectedRoll,
+                setIndex = expectedSet,
+                answers = answers,
+                skewX = 14f,
+                skewY = 10f,
+                rotate180 = false,
+                shadowGradient = true,
+                bubbleFillColor = 0xFF1D4ED8.toInt(), // Blue ballpoint pen under indoor shadow
+                darkPrintMode = true,
+                inkBleedBlur = true
+            )
+            val filledRead = OmrVisionEngine.analyze(filledPx, fw, fh, spec, produceWarpedImage = true)
+            assertTrue("Dark filled ${spec.questionCount}Q scan failed: ${filledRead.errorMessage}", filledRead.success)
+            assertEquals("Roll mismatch on dark ${spec.questionCount}Q", expectedRoll, filledRead.rollNumber)
+            assertEquals("Set mismatch on dark ${spec.questionCount}Q", ('A' + expectedSet).toString(), filledRead.detectedSetCode)
+
+            for (q in 1..spec.questionCount) {
+                val r = filledRead.questionReads[q - 1]
+                when (q) {
+                    7 -> assertEquals("Q7 multi mismatch on ${spec.questionCount}Q", BubbleState.MULTI, r.state)
+                    spec.questionCount - 2 -> assertEquals("Skipped Q mismatch on ${spec.questionCount}Q", BubbleState.EMPTY, r.state)
+                    else -> {
+                        assertEquals("Answer mismatch Q$q on ${spec.questionCount}Q", answers[q]!!.first(), r.selectedOption)
+                        assertEquals("State mismatch Q$q on ${spec.questionCount}Q", BubbleState.FILLED, r.state)
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `compensates non-linear middle-of-column paper curl on 100Q dark sheet without Q89 false multi-mark`() {
+        val spec = OmrTemplateSpec(questionCount = 100, optionCount = 4, rollDigits = 4, setCount = 4)
+        val answers = (1..100).associateWith { q ->
+            if (q <= 35) listOf(q % 4) else emptyList()
+        }
+        val (px, w, h) = renderSyntheticSheet(
+            spec = spec,
+            rollDigitsStr = "1234",
+            setIndex = 0,
+            answers = answers,
+            skewX = 10f,
+            skewY = 8f,
+            rotate180 = false,
+            shadowGradient = true,
+            darkPrintMode = true,
+            inkBleedBlur = true,
+            middlePaperBowXNorm = 0.0085f // ~7.6px horizontal curl bowing outward near middle/Q89!
+        )
+
+        val read = OmrVisionEngine.analyze(px, w, h, spec, produceWarpedImage = true)
+        assertTrue("Curved-paper 100Q scan failed: ${read.errorMessage}", read.success)
+        for (q in 1..100) {
+            val r = read.questionReads[q - 1]
+            if (q <= 35) {
+                assertEquals("Curved Q$q answer mismatch", q % 4, r.selectedOption)
+                assertEquals("Curved Q$q state mismatch", BubbleState.FILLED, r.state)
+            } else {
+                assertEquals("Curved blank Q$q must stay EMPTY (was ${r.state}, marked=${r.markedOptions})", BubbleState.EMPTY, r.state)
+            }
+        }
+    }
+
     private fun renderSyntheticSheet(
         spec: OmrTemplateSpec,
         rollDigitsStr: String,
@@ -416,11 +521,22 @@ class OmrVisionEngineTest {
         partialExtraMarks: Map<Int, Int> = emptyMap(),
         rotateDegrees: Int = if (rotate180) 180 else 0,
         shiftGridXNorm: Float = 0f,
-        shiftGridYNorm: Float = 0f
+        shiftGridYNorm: Float = 0f,
+        darkPrintMode: Boolean = false,
+        inkBleedBlur: Boolean = false,
+        middlePaperBowXNorm: Float = 0f
     ): Triple<IntArray, Int, Int> {
         val layout = OmrTemplateGeometry.computeLayout(spec)
-        val w = if (layout.isHalfSheet) 900 else 850
-        val h = if (layout.isHalfSheet) 637 else 1203
+        val w = when {
+            layout.isHalfSheet -> 900
+            darkPrintMode && spec.questionCount > 150 -> 1132 // Realistic 1600px phone photo for dense 200Q sheet
+            else -> 850
+        }
+        val h = when {
+            layout.isHalfSheet -> 637
+            darkPrintMode && spec.questionCount > 150 -> 1600
+            else -> 1203
+        }
         val sheet = IntArray(w * h) { 0xFFFDFDFD.toInt() }
 
         fun drawRect(cxNorm: Float, cyNorm: Float, sideNorm: Float, color: Int) {
@@ -456,13 +572,60 @@ class OmrVisionEngineTest {
             val cx = cxNorm * w
             val cy = cyNorm * h
             val r = rNorm * w
+            val stroke = (r * 0.16f).coerceIn(0.85f, 1.30f)
             val rInt = r.roundToInt() + 2
             for (y in ((cy - rInt).toInt())..((cy + rInt).toInt())) {
                 if (y !in 0 until h) continue
                 for (x in ((cx - rInt).toInt())..((cx + rInt).toInt())) {
                     if (x !in 0 until w) continue
                     val d = hypot(x - cx, y - cy)
-                    if (d >= r - 1.3f && d <= r + 0.5f) {
+                    if (d >= r - stroke && d <= r + 0.5f) {
+                        sheet[y * w + x] = color
+                    }
+                }
+            }
+        }
+
+        fun fillBox(x0: Int, y0: Int, x1: Int, y1: Int, color: Int) {
+            for (y in y0..y1) {
+                if (y !in 0 until h) continue
+                for (x in x0..x1) {
+                    if (x !in 0 until w) continue
+                    sheet[y * w + x] = color
+                }
+            }
+        }
+
+        // Draw crisp 5x7 bold bitmap glyph centered at (cxNorm, cyNorm) inside [0..0.41r]
+        fun drawBitmapGlyph(cxNorm: Float, cyNorm: Float, rNorm: Float, ch: Char, color: Int) {
+            val rows = when (ch) {
+                'A' -> arrayOf("01110", "11011", "11011", "11111", "11011", "11011", "11011")
+                'B' -> arrayOf("11110", "11011", "11011", "11110", "11011", "11011", "11110")
+                'C' -> arrayOf("01111", "11000", "11000", "11000", "11000", "11000", "01111")
+                'D' -> arrayOf("11110", "11011", "11011", "11011", "11011", "11011", "11110")
+                'E' -> arrayOf("11111", "11000", "11000", "11110", "11000", "11000", "11111")
+                '0' -> arrayOf("01110", "11011", "11011", "11011", "11011", "11011", "01110")
+                '8' -> arrayOf("01110", "11011", "11011", "01110", "11011", "11011", "01110")
+                else -> arrayOf("01110", "11011", "11011", "01110", "11011", "11011", "01110")
+            }
+            val cx = cxNorm * w
+            val cy = cyNorm * h
+            val rPx = rNorm * w
+            val gh = rPx * 0.64f
+            val gw = rPx * 0.50f
+            val gx0 = cx - gw * 0.5f
+            val gy0 = cy - gh * 0.5f
+            val xStart = (gx0 - 1).toInt().coerceIn(0, w - 1)
+            val xEnd = (gx0 + gw + 1).toInt().coerceIn(0, w - 1)
+            val yStart = (gy0 - 1).toInt().coerceIn(0, h - 1)
+            val yEnd = (gy0 + gh + 1).toInt().coerceIn(0, h - 1)
+            for (y in yStart..yEnd) {
+                val ry = kotlin.math.floor(((y - gy0) / gh * 7f).toDouble()).toInt()
+                if (ry !in 0 until 7) continue
+                val rowStr = rows[ry]
+                for (x in xStart..xEnd) {
+                    val rx = kotlin.math.floor(((x - gx0) / gw * 5f).toDouble()).toInt()
+                    if (rx in 0 until 5 && rowStr[rx] == '1') {
                         sheet[y * w + x] = color
                     }
                 }
@@ -475,11 +638,41 @@ class OmrVisionEngineTest {
         }
         drawCircleFilled(layout.orientationDotBR.x, layout.orientationDotBR.y, layout.orientationDotRadius, 0xFF111111.toInt())
 
+        if (darkPrintMode) {
+            // Thick black outer L-brackets, dark MARKS / header bars near corners, and grid borders
+            val fL = ((if (layout.isHalfSheet) 0.008f else 0.012f) * w).roundToInt()
+            val fT = ((if (layout.isHalfSheet) 0.014f else 0.010f) * h).roundToInt()
+            val fR = ((if (layout.isHalfSheet) 0.992f else 0.988f) * w).roundToInt()
+            val fB = ((if (layout.isHalfSheet) 0.986f else 0.990f) * h).roundToInt()
+            val arm = (0.068f * w).roundToInt()
+            val thick = ((if (layout.isHalfSheet) 3.4f else 4.0f) * (w / 595f)).roundToInt()
+            fillBox(fL, fT, fL + arm, fT + thick, 0xFF000000.toInt())
+            fillBox(fL, fT, fL + thick, fT + arm, 0xFF000000.toInt())
+            fillBox(fR - arm, fT, fR, fT + thick, 0xFF000000.toInt())
+            fillBox(fR - thick, fT, fR, fT + arm, 0xFF000000.toInt())
+            fillBox(fR - arm, fB - thick, fR, fB, 0xFF000000.toInt())
+            fillBox(fR - thick, fB - arm, fR, fB, 0xFF000000.toInt())
+            fillBox(fL, fB - thick, fL + arm, fB, 0xFF000000.toInt())
+            fillBox(fL, fB - arm, fL + thick, fB, 0xFF000000.toInt())
+
+            // Dark MARKS box right next to TR corner fiducial (tests quiet-zone safety on Half-A4!)
+            val hdrTop = ((if (layout.isHalfSheet) 0.054f else 0.062f) * h).roundToInt()
+            val hdrRight = ((if (layout.isHalfSheet) 0.932f else 0.945f) * w).roundToInt()
+            val marksBarH = ((if (layout.isHalfSheet) 10.5f else 13f) * (h / (if (layout.isHalfSheet) 421f else 842f))).roundToInt()
+            val marksW = ((if (layout.isHalfSheet) 48f else 56f) * (w / 595f)).roundToInt()
+            fillBox(hdrRight - marksW, hdrTop, hdrRight, hdrTop + marksBarH, 0xFF0B3D78.toInt())
+        }
+
+        val ringColor = if (darkPrintMode) 0xFF000000.toInt() else 0xFF205040.toInt()
+
         // Roll number bubbles
         layout.rollColumns.forEachIndexed { colIdx, colSlots ->
             val targetDigit = rollDigitsStr.getOrNull(colIdx)?.digitToIntOrNull() ?: -1
             colSlots.forEachIndexed { digit, slot ->
-                drawCircleRing(slot.cx, slot.cy, slot.radius, 0xFF205040.toInt())
+                drawCircleRing(slot.cx, slot.cy, slot.radius, ringColor)
+                if (darkPrintMode && digit != targetDigit) {
+                    drawBitmapGlyph(slot.cx, slot.cy, slot.radius, if (digit == 0) '0' else '8', 0xFF000000.toInt())
+                }
                 if (digit == targetDigit) {
                     drawCircleFilled(slot.cx, slot.cy, slot.radius * 0.85f, bubbleFillColor)
                 }
@@ -488,7 +681,10 @@ class OmrVisionEngineTest {
 
         // Set bubbles
         layout.setBubbles.forEachIndexed { idx, slot ->
-            drawCircleRing(slot.cx, slot.cy, slot.radius, 0xFF205040.toInt())
+            drawCircleRing(slot.cx, slot.cy, slot.radius, ringColor)
+            if (darkPrintMode && idx != setIndex) {
+                drawBitmapGlyph(slot.cx, slot.cy, slot.radius, ('A' + (idx % 5)), 0xFF000000.toInt())
+            }
             if (idx == setIndex) {
                 drawCircleFilled(slot.cx, slot.cy, slot.radius * 0.85f, bubbleFillColor)
             }
@@ -498,10 +694,17 @@ class OmrVisionEngineTest {
         layout.questionRows.forEach { row ->
             val marked = answers[row.questionNumber].orEmpty()
             val extraPartial = partialExtraMarks[row.questionNumber]
+            val rowInCol = (row.questionNumber - 1) % layout.rowsPerColumn
+            val colFrac = rowInCol.toFloat() / (layout.rowsPerColumn - 1).coerceAtLeast(1)
+            val bowX = if (middlePaperBowXNorm != 0f) {
+                middlePaperBowXNorm * kotlin.math.sin(colFrac * kotlin.math.PI).toFloat()
+            } else 0f
             row.bubbles.forEachIndexed { optIdx, rawSlot ->
-                val slot = rawSlot.copy(cx = rawSlot.cx + shiftGridXNorm, cy = rawSlot.cy + shiftGridYNorm)
-                drawCircleRing(slot.cx, slot.cy, slot.radius, 0xFF205040.toInt())
-                if (simulatedPrintedLetters && optIdx !in marked) {
+                val slot = rawSlot.copy(cx = rawSlot.cx + shiftGridXNorm + bowX, cy = rawSlot.cy + shiftGridYNorm)
+                drawCircleRing(slot.cx, slot.cy, slot.radius, ringColor)
+                if (darkPrintMode && optIdx !in marked) {
+                    drawBitmapGlyph(slot.cx, slot.cy, slot.radius, ('A' + optIdx), 0xFF000000.toInt())
+                } else if (simulatedPrintedLetters && optIdx !in marked) {
                     // Simulate asymmetric bold black printed letters (B and D noticeably denser than C, just like real PDFs)
                     val glyphFrac = when (optIdx) {
                         1 -> 0.36f // B
@@ -530,6 +733,29 @@ class OmrVisionEngineTest {
                     }
                 }
             }
+        }
+
+        // Simulate real printer ink bleed + optical softness (3x3 box blur weighted)
+        if (inkBleedBlur) {
+            val blurred = sheet.copyOf()
+            for (y in 1 until (h - 1)) {
+                val rOff = y * w
+                for (x in 1 until (w - 1)) {
+                    var sr = 0; var sg = 0; var sb = 0
+                    for (dy in -1..1) {
+                        val rowB = (y + dy) * w
+                        for (dx in -1..1) {
+                            val wt = if (dx == 0 && dy == 0) 4 else 1
+                            val c = sheet[rowB + x + dx]
+                            sr += ((c ushr 16) and 0xFF) * wt
+                            sg += ((c ushr 8) and 0xFF) * wt
+                            sb += (c and 0xFF) * wt
+                        }
+                    }
+                    blurred[rOff + x] = (0xFF shl 24) or ((sr / 12) shl 16) or ((sg / 12) shl 8) or (sb / 12)
+                }
+            }
+            System.arraycopy(blurred, 0, sheet, 0, sheet.size)
         }
 
         // Optional shadow gradient to test adaptive paper baseline invariance

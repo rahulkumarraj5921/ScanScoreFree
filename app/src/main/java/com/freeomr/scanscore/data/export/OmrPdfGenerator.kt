@@ -34,7 +34,7 @@ object OmrPdfGenerator {
 
     private const val PAGE_W = 595
     private const val PAGE_H = 842
-    private const val DEFAULT_OMR_ROYAL_BLUE = 0xFF1557A0.toInt()
+    private const val DEFAULT_OMR_ROYAL_BLUE = 0xFF0B3D78.toInt()
 
     private class SheetPaints(
         val accentColor: Int,
@@ -44,12 +44,12 @@ object OmrPdfGenerator {
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = accentColor
             style = Paint.Style.STROKE
-            strokeWidth = 1.35f
+            strokeWidth = if (ultraCompact200) 1.35f else 1.65f
         }
         val thinGrayPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(148, 163, 184)
+            color = Color.rgb(15, 23, 42)
             style = Paint.Style.STROKE
-            strokeWidth = 0.85f
+            strokeWidth = if (ultraCompact200) 0.90f else 1.08f
         }
         val fillBlack = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
@@ -66,27 +66,27 @@ object OmrPdfGenerator {
         val subHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = if (ultraCompact200) 7.4f else 8.2f
+            textSize = if (ultraCompact200) 7.5f else 8.4f
         }
         val metaLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = accentColor
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = if (ultraCompact200) 6.8f else 7.5f
+            textSize = if (ultraCompact200) 7.0f else 7.8f
         }
         val metaValPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = if (ultraCompact200) 7.2f else 8.0f
+            textSize = if (ultraCompact200) 7.4f else 8.2f
         }
         val bubbleStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(10, 14, 24)
+            color = Color.BLACK
             style = Paint.Style.STROKE
-            strokeWidth = if (ultraCompact200) 0.95f else 1.22f
+            strokeWidth = if (ultraCompact200) 1.00f else 1.40f
         }
         val bubbleLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(186, 196, 210)
+            color = Color.BLACK
             textAlign = Paint.Align.CENTER
-            typeface = Typeface.DEFAULT
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
     }
 
@@ -103,7 +103,7 @@ object OmrPdfGenerator {
         val canvas = page.canvas
 
         val accentColor = resolveAccentColor(workspace)
-        val softTintColor = tintColor(accentColor, 0.90f)
+        val softTintColor = tintColor(accentColor, 0.92f)
         val paints = SheetPaints(accentColor, softTintColor, ultraCompact200 = spec.questionCount > 150)
 
         canvas.drawColor(Color.WHITE)
@@ -141,9 +141,9 @@ object OmrPdfGenerator {
 
     private fun drawCenterCutLine(canvas: Canvas, pageW: Float, midY: Float) {
         val dashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(30, 41, 59)
+            color = Color.BLACK
             style = Paint.Style.STROKE
-            strokeWidth = 1.15f
+            strokeWidth = 1.35f
             pathEffect = DashPathEffect(floatArrayOf(6f, 4f), 0f)
         }
         canvas.drawLine(8f, midY, pageW - 8f, midY, dashPaint)
@@ -151,9 +151,9 @@ object OmrPdfGenerator {
         val label = "✂  CUT ALONG DOTTED LINE — COPY 1 (TOP) / COPY 2 (BOTTOM)  ✂"
         val pillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
         val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(15, 23, 42)
+            color = Color.BLACK
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = 6.2f
+            textSize = 6.4f
             textAlign = Paint.Align.CENTER
         }
         val tw = textP.measureText(label)
@@ -204,7 +204,7 @@ object OmrPdfGenerator {
         val fieldLabelP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = paints.accentColor
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = 6.2f
+            textSize = 6.5f
         }
         val row1Y = 0.232f * sheetH
         val fieldH = 12.5f
@@ -227,12 +227,7 @@ object OmrPdfGenerator {
                 canvas.drawRect(wRect, paints.fillSoftTint)
                 canvas.drawRect(wRect, paints.borderPaint)
                 col.forEachIndexed { digit, slot ->
-                    val bx = slot.cx * sheetW
-                    val by = slot.cy * sheetH
-                    val r = slot.radius * sheetW
-                    canvas.drawCircle(bx, by, r, paints.bubbleStroke)
-                    paints.bubbleLabelPaint.textSize = (r * 0.96f).coerceIn(4.2f, 6.8f)
-                    canvas.drawText(digit.toString(), bx, by + paints.bubbleLabelPaint.textSize * 0.36f, paints.bubbleLabelPaint)
+                    drawLabeledBubble(canvas, slot.cx * sheetW, slot.cy * sheetH, slot.radius * sheetW, digit.toString(), paints, maxLabelSp = 6.6f)
                 }
             }
         }
@@ -243,12 +238,7 @@ object OmrPdfGenerator {
             canvas.drawLine(leftL, setTop, leftR, setTop, paints.borderPaint)
             canvas.drawText("SET:", leftL + 6f, setTop + 14f, fieldLabelP)
             layout.setBubbles.forEachIndexed { idx, slot ->
-                val bx = slot.cx * sheetW
-                val by = slot.cy * sheetH
-                val r = slot.radius * sheetW
-                canvas.drawCircle(bx, by, r, paints.bubbleStroke)
-                paints.bubbleLabelPaint.textSize = (r * 0.96f).coerceIn(4.2f, 6.8f)
-                canvas.drawText(('A' + idx).toString(), bx, by + paints.bubbleLabelPaint.textSize * 0.36f, paints.bubbleLabelPaint)
+                drawLabeledBubble(canvas, slot.cx * sheetW, slot.cy * sheetH, slot.radius * sheetW, ('A' + idx).toString(), paints, maxLabelSp = 6.6f)
             }
         }
 
@@ -287,14 +277,14 @@ object OmrPdfGenerator {
         val sigLineY = 0.936f * sheetH
         val sigTextY = sigLineY + 7.2f
         val sigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = paints.accentColor
+            color = Color.BLACK
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = 5.8f
+            textSize = 6.0f
             textAlign = Paint.Align.CENTER
         }
         val sigBorderP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(180, 195, 215)
-            strokeWidth = 0.7f
+            color = Color.BLACK
+            strokeWidth = 1.0f
         }
         canvas.drawLine(0.16f * sheetW, sigLineY, 0.35f * sheetW, sigLineY, sigBorderP)
         canvas.drawText("SIGNATURE OF STUDENT", 0.255f * sheetW, sigTextY, sigPaint)
@@ -302,9 +292,9 @@ object OmrPdfGenerator {
         canvas.drawText("INVIGILATOR SIGN", 0.475f * sheetW, sigTextY, sigPaint)
 
         val footBrandP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.GRAY
+            color = Color.BLACK
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = 5.8f
+            textSize = 6.0f
             textAlign = Paint.Align.CENTER
         }
         canvas.drawText("SCANSCORE FREE · SLIP $copyIndex/2", 0.71f * sheetW, sigLineY + 2f, footBrandP)
@@ -385,21 +375,22 @@ object OmrPdfGenerator {
         val howTop = curY + (if (ultraCompact200) 1f else 3f)
         if (infoBottom - howTop > 18f) {
             val howRect = RectF(candLeft + 8f, howTop, midSplitX - 10f, infoBottom)
-            val creamFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(255, 251, 235) }
+            val creamFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(254, 249, 231) }
             val amberBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.rgb(217, 119, 6); style = Paint.Style.STROKE; strokeWidth = 0.75f
+                color = Color.rgb(146, 64, 14); style = Paint.Style.STROKE; strokeWidth = 1.05f
             }
             canvas.drawRoundRect(howRect, 3f, 3f, creamFill)
             canvas.drawRoundRect(howRect, 3f, 3f, amberBorder)
 
             val howTitleP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.rgb(180, 83, 9)
+                color = Color.rgb(120, 53, 15)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                textSize = if (ultraCompact200) 6.0f else 6.8f
+                textSize = if (ultraCompact200) 6.3f else 7.1f
             }
             val howBodyP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.rgb(71, 85, 105)
-                textSize = if (ultraCompact200) 5.5f else 6.4f
+                color = Color.BLACK
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textSize = if (ultraCompact200) 5.5f else 6.3f
             }
             canvas.drawText("HOW TO MARK", howRect.left + 6f, howRect.top + 9f, howTitleP)
             val instructions = if (ultraCompact200) {
@@ -424,12 +415,7 @@ object OmrPdfGenerator {
             canvas.drawLine(candLeft, setTop, midSplitX, setTop, paints.borderPaint)
             canvas.drawText("SET:", candLeft + 8f, setTop + 10f, fieldLabelPaint)
             layout.setBubbles.forEachIndexed { idx, slot ->
-                val bx = slot.cx * pageW
-                val by = slot.cy * pageH
-                val r = slot.radius * pageW
-                canvas.drawCircle(bx, by, r, paints.bubbleStroke)
-                paints.bubbleLabelPaint.textSize = (r * 0.96f).coerceIn(4.6f, 7.6f)
-                canvas.drawText(('A' + idx).toString(), bx, by + paints.bubbleLabelPaint.textSize * 0.36f, paints.bubbleLabelPaint)
+                drawLabeledBubble(canvas, slot.cx * pageW, slot.cy * pageH, slot.radius * pageW, ('A' + idx).toString(), paints, maxLabelSp = 7.0f)
             }
         }
 
@@ -445,12 +431,7 @@ object OmrPdfGenerator {
                 canvas.drawRect(wRect, paints.fillSoftTint)
                 canvas.drawRect(wRect, paints.borderPaint)
                 col.forEachIndexed { digit, slot ->
-                    val bx = slot.cx * pageW
-                    val by = slot.cy * pageH
-                    val r = slot.radius * pageW
-                    canvas.drawCircle(bx, by, r, paints.bubbleStroke)
-                    paints.bubbleLabelPaint.textSize = (r * 0.96f).coerceIn(4.4f, 7.2f)
-                    canvas.drawText(digit.toString(), bx, by + paints.bubbleLabelPaint.textSize * 0.36f, paints.bubbleLabelPaint)
+                    drawLabeledBubble(canvas, slot.cx * pageW, slot.cy * pageH, slot.radius * pageW, digit.toString(), paints, maxLabelSp = 6.8f)
                 }
             }
         }
@@ -500,28 +481,27 @@ object OmrPdfGenerator {
         val sigLineY = (gridBot + 16f).coerceAtMost(0.942f * pageH)
         val sigTextY = sigLineY + 7.5f
         val sigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = paints.accentColor
+            color = Color.BLACK
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = 6.2f
+            textSize = 6.4f
             textAlign = Paint.Align.CENTER
         }
         val sigBorderP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(180, 195, 215)
-            strokeWidth = 0.7f
+            color = Color.BLACK
+            strokeWidth = 1.0f
         }
         canvas.drawLine(0.24f * pageW, sigLineY, 0.43f * pageW, sigLineY, sigBorderP)
         canvas.drawText("SIGNATURE OF CANDIDATE", 0.335f * pageW, sigTextY, sigPaint)
         canvas.drawLine(0.46f * pageW, sigLineY, 0.65f * pageW, sigLineY, sigBorderP)
         canvas.drawText("SIGNATURE OF INVIGILATOR", 0.555f * pageW, sigTextY, sigPaint)
         val brandFootP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.GRAY
+            color = Color.BLACK
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = 6.5f
+            textSize = 6.6f
             textAlign = Paint.Align.CENTER
         }
         canvas.drawText("SCANSCORE FREE", 0.75f * pageW, sigLineY - 2f, brandFootP)
-        brandFootP.typeface = Typeface.DEFAULT
-        brandFootP.textSize = 5.8f
+        brandFootP.textSize = 5.9f
         canvas.drawText("Offline A4 OMR", 0.75f * pageW, sigTextY, brandFootP)
     }
 
@@ -618,8 +598,9 @@ object OmrPdfGenerator {
         if (!compact) {
             val docLineY = (subtitleY + 9.5f).coerceAtMost(brandRect.bottom - 3f)
             val docHintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.GRAY
-                textSize = 6.5f
+                color = Color.BLACK
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                textSize = 6.6f
             }
             canvas.drawLine(textAreaLeft, subtitleY + 2f, brandRect.right - 6f, subtitleY + 2f, paints.thinGrayPaint)
             canvas.drawText("OFFICIAL DOCUMENT · SCANSCORE FREE", textAreaLeft, docLineY, docHintPaint)
@@ -665,9 +646,9 @@ object OmrPdfGenerator {
         paints: SheetPaints
     ) {
         val colDivLight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(226, 232, 240)
+            color = Color.rgb(71, 85, 105)
             style = Paint.Style.STROKE
-            strokeWidth = 0.55f
+            strokeWidth = 0.80f
         }
         val qNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
@@ -689,17 +670,8 @@ object OmrPdfGenerator {
 
             canvas.drawText("${row.questionNumber}.", numX, cy + qTextSize * 0.35f, qNumPaint)
 
-            paints.bubbleLabelPaint.textSize = (r * 0.96f).coerceIn(4.2f, 7.6f)
             row.bubbles.forEachIndexed { optIdx, slot ->
-                val bx = slot.cx * sheetW
-                val by = slot.cy * sheetH
-                canvas.drawCircle(bx, by, r, paints.bubbleStroke)
-                canvas.drawText(
-                    ('A' + optIdx).toString(),
-                    bx,
-                    by + paints.bubbleLabelPaint.textSize * 0.35f,
-                    paints.bubbleLabelPaint
-                )
+                drawLabeledBubble(canvas, slot.cx * sheetW, slot.cy * sheetH, r, ('A' + optIdx).toString(), paints, maxLabelSp = 7.0f)
             }
 
             if (rowInCol % 5 == 4 && rowInCol + 1 < layout.rowsPerColumn && row.questionNumber < layout.spec.questionCount) {
@@ -712,10 +684,32 @@ object OmrPdfGenerator {
         }
     }
 
+    private fun drawLabeledBubble(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        radius: Float,
+        label: String,
+        paints: SheetPaints,
+        maxLabelSp: Float
+    ) {
+        canvas.drawCircle(cx, cy, radius, paints.bubbleStroke)
+        paints.bubbleLabelPaint.textSize = (radius * 0.82f).coerceIn(3.1f, maxLabelSp)
+        canvas.drawText(label, cx, cy + paints.bubbleLabelPaint.textSize * 0.35f, paints.bubbleLabelPaint)
+    }
+
     private fun resolveAccentColor(workspace: WorkspaceEntity?): Int {
         if (workspace == null || !workspace.isOrganisation) return DEFAULT_OMR_ROYAL_BLUE
         val hex = workspace.accentColorHex.toInt()
-        return if (hex == 0xFF154738.toInt()) DEFAULT_OMR_ROYAL_BLUE else hex
+        val chosen = if (hex == 0xFF154738.toInt()) DEFAULT_OMR_ROYAL_BLUE else hex
+        return darkenForPrint(chosen, 0.86f)
+    }
+
+    private fun darkenForPrint(color: Int, factor: Float): Int {
+        val r = (Color.red(color) * factor).toInt().coerceIn(0, 255)
+        val g = (Color.green(color) * factor).toInt().coerceIn(0, 255)
+        val b = (Color.blue(color) * factor).toInt().coerceIn(0, 255)
+        return Color.rgb(r, g, b)
     }
 
     private fun tintColor(base: Int, whiteMix: Float): Int {
@@ -745,7 +739,7 @@ object OmrPdfGenerator {
                     canvas.restoreToCount(saveCount)
 
                     val ringP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                        color = accentColor; style = Paint.Style.STROKE; strokeWidth = 1.1f
+                        color = accentColor; style = Paint.Style.STROKE; strokeWidth = 1.35f
                     }
                     canvas.drawOval(dst, ringP)
                     return
@@ -755,7 +749,7 @@ object OmrPdfGenerator {
 
         val fillCircle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = tintColor(accentColor, 0.88f) }
         val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accentColor; style = Paint.Style.STROKE; strokeWidth = 1.2f
+            color = accentColor; style = Paint.Style.STROKE; strokeWidth = 1.4f
         }
         val dotFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColor }
         canvas.drawOval(dst, fillCircle)
@@ -785,7 +779,7 @@ object OmrPdfGenerator {
         val fR = (if (halfSheet) 0.992f else 0.988f) * sheetW
         val fB = fBotFrac * sheetH
         val arm = 0.068f * sheetW
-        val thick = if (halfSheet) 2.8f else 3.3f
+        val thick = if (halfSheet) 3.4f else 4.0f
 
         canvas.drawRect(fL, fT, fL + arm, fT + thick, blackPaint)
         canvas.drawRect(fL, fT, fL + thick, fT + arm, blackPaint)
@@ -796,8 +790,8 @@ object OmrPdfGenerator {
         canvas.drawRect(fL, fB - thick, fL + arm, fB, blackPaint)
         canvas.drawRect(fL, fB - arm, fL + thick, fB, blackPaint)
 
-        val tickW = if (halfSheet) 7.0f else 8.0f
-        val tickH = if (halfSheet) 3.8f else 4.4f
+        val tickW = if (halfSheet) 7.4f else 8.4f
+        val tickH = if (halfSheet) 4.1f else 4.7f
         var fx = 0.135f
         while (fx <= 0.845f) {
             val x = fx * sheetW

@@ -22,6 +22,8 @@ object OmrVisionEngine {
 
     const val WARPED_WIDTH = 740
     const val WARPED_HEIGHT = 1047 // 740 * 842 / 595
+    const val HALF_WARPED_WIDTH = 850
+    const val HALF_WARPED_HEIGHT = 601 // 850 * 421 / 595
 
     private data class CandidateBlob(
         val cx: Float,
@@ -129,12 +131,27 @@ object OmrVisionEngine {
             )
         }
 
+        val canonW = if (layout.isHalfSheet) HALF_WARPED_WIDTH else WARPED_WIDTH
+        val canonH = if (layout.isHalfSheet) HALF_WARPED_HEIGHT else WARPED_HEIGHT
+
         var ordered = cornersFull // [TL, TR, BR, BL]
+        val topLen = hypot(ordered[1].x - ordered[0].x, ordered[1].y - ordered[0].y)
+        val botLen = hypot(ordered[2].x - ordered[3].x, ordered[2].y - ordered[3].y)
+        val leftLen = hypot(ordered[3].x - ordered[0].x, ordered[3].y - ordered[0].y)
+        val rightLen = hypot(ordered[2].x - ordered[1].x, ordered[2].y - ordered[1].y)
+        val avgW = (topLen + botLen) * 0.5f
+        val avgH = (leftLen + rightLen) * 0.5f
+
+        // Auto-rotate 90°/270° if a landscape half-sheet was placed vertically (or vice versa)
+        if ((layout.isHalfSheet && avgH > avgW * 1.12f) || (!layout.isHalfSheet && avgW > avgH * 1.12f)) {
+            ordered = listOf(ordered[1], ordered[2], ordered[3], ordered[0])
+        }
+
         val canonicalCorners = listOf(
-            PerspectiveMath.Point2D(layout.cornerTL.x * WARPED_WIDTH, layout.cornerTL.y * WARPED_HEIGHT),
-            PerspectiveMath.Point2D(layout.cornerTR.x * WARPED_WIDTH, layout.cornerTR.y * WARPED_HEIGHT),
-            PerspectiveMath.Point2D(layout.cornerBR.x * WARPED_WIDTH, layout.cornerBR.y * WARPED_HEIGHT),
-            PerspectiveMath.Point2D(layout.cornerBL.x * WARPED_WIDTH, layout.cornerBL.y * WARPED_HEIGHT)
+            PerspectiveMath.Point2D(layout.cornerTL.x * canonW, layout.cornerTL.y * canonH),
+            PerspectiveMath.Point2D(layout.cornerTR.x * canonW, layout.cornerTR.y * canonH),
+            PerspectiveMath.Point2D(layout.cornerBR.x * canonW, layout.cornerBR.y * canonH),
+            PerspectiveMath.Point2D(layout.cornerBL.x * canonW, layout.cornerBL.y * canonH)
         )
 
         // Solve canonical-pixel -> full-source-pixel homography
@@ -144,15 +161,15 @@ object OmrVisionEngine {
         // Check orientation marker (BR vs TL) to detect 180-degree rotated sheet
         val brLum = sampleCircleLuminanceFull(
             pixels, width, height, canonToSrc,
-            layout.orientationDotBR.x * WARPED_WIDTH,
-            layout.orientationDotBR.y * WARPED_HEIGHT,
-            layout.orientationDotRadius * WARPED_WIDTH * 0.75f
+            layout.orientationDotBR.x * canonW,
+            layout.orientationDotBR.y * canonH,
+            layout.orientationDotRadius * canonW * 0.75f
         )
         val tlLum = sampleCircleLuminanceFull(
             pixels, width, height, canonToSrc,
-            layout.orientationDotCheckTL.x * WARPED_WIDTH,
-            layout.orientationDotCheckTL.y * WARPED_HEIGHT,
-            layout.orientationDotRadius * WARPED_WIDTH * 0.75f
+            layout.orientationDotCheckTL.x * canonW,
+            layout.orientationDotCheckTL.y * canonH,
+            layout.orientationDotRadius * canonW * 0.75f
         )
 
         var rotated180 = false
@@ -167,32 +184,31 @@ object OmrVisionEngine {
         val avgContrast = quadDown.map { it.contrast }.average().toFloat()
         val qualityScore = (avgContrast / 150f).coerceIn(0.15f, 1.0f)
 
-        // Read directly from full-res via homography (fast!) OR from warped canonical buffer
         val warpedPixels = if (produceWarpedImage) {
             PerspectiveMath.warpPerspectiveArgb(
                 srcPixels = pixels,
                 srcW = width,
                 srcH = height,
                 dstToSrcH = canonToSrc,
-                dstW = WARPED_WIDTH,
-                dstH = WARPED_HEIGHT
+                dstW = canonW,
+                dstH = canonH
             )
         } else null
 
         // Sample & classify directly from bilinear-warped canonical buffer when present (faster + smooths noise)
         val samplePixels = warpedPixels ?: pixels
-        val sampleW = if (warpedPixels != null) WARPED_WIDTH else width
-        val sampleH = if (warpedPixels != null) WARPED_HEIGHT else height
+        val sampleW = if (warpedPixels != null) canonW else width
+        val sampleH = if (warpedPixels != null) canonH else height
         val sampleHMatrix: DoubleArray? = if (warpedPixels != null) null else canonToSrc
 
         val (rollNumber, rollConfidence) = readRollNumber(
-            samplePixels, sampleW, sampleH, sampleHMatrix, layout
+            samplePixels, sampleW, sampleH, sampleHMatrix, layout, canonW, canonH
         )
         val (detectedSet, setConfidence) = readPaperSet(
-            samplePixels, sampleW, sampleH, sampleHMatrix, layout
+            samplePixels, sampleW, sampleH, sampleHMatrix, layout, canonW, canonH
         )
         val questionReads = readQuestions(
-            samplePixels, sampleW, sampleH, sampleHMatrix, layout
+            samplePixels, sampleW, sampleH, sampleHMatrix, layout, canonW, canonH
         )
         val doubtful = questionReads
             .filter { it.state == BubbleState.DOUBTFUL || it.state == BubbleState.MULTI }
@@ -217,8 +233,8 @@ object OmrVisionEngine {
             rotated180 = rotated180,
             detectedCornersNormalized = normalizedDetectedCorners,
             warpedPixels = warpedPixels,
-            warpedWidth = if (warpedPixels != null) WARPED_WIDTH else 0,
-            warpedHeight = if (warpedPixels != null) WARPED_HEIGHT else 0
+            warpedWidth = if (warpedPixels != null) canonW else 0,
+            warpedHeight = if (warpedPixels != null) canonH else 0
         )
     }
 
@@ -580,11 +596,13 @@ object OmrVisionEngine {
         w: Int,
         h: Int,
         canonToSrc: DoubleArray?,
-        slot: BubbleSlot
+        slot: BubbleSlot,
+        canonW: Int,
+        canonH: Int
     ): Float {
-        val cx = slot.cx * WARPED_WIDTH
-        val cy = slot.cy * WARPED_HEIGHT
-        val rPx = slot.radius * WARPED_WIDTH
+        val cx = slot.cx * canonW
+        val cy = slot.cy * canonH
+        val rPx = slot.radius * canonW
 
         // 8-point local paper white reference outside the circular border
         val pt = FloatArray(2)
@@ -672,14 +690,16 @@ object OmrVisionEngine {
         w: Int,
         h: Int,
         canonToSrc: DoubleArray?,
-        layout: OmrTemplateLayout
+        layout: OmrTemplateLayout,
+        canonW: Int,
+        canonH: Int
     ): Pair<String, Float> {
         val sb = StringBuilder()
         var totalConf = 0f
         var filledDigits = 0
 
         for (colSlots in layout.rollColumns) {
-            val fills = colSlots.map { sampleBubbleFill(pixels, w, h, canonToSrc, it) }
+            val fills = colSlots.map { sampleBubbleFill(pixels, w, h, canonToSrc, it, canonW, canonH) }
             val minFill = fills.minOrNull() ?: 0f
             val indexed = fills.mapIndexed { idx, v -> idx to v }.sortedByDescending { it.second }
             val best = indexed[0]
@@ -704,10 +724,12 @@ object OmrVisionEngine {
         w: Int,
         h: Int,
         canonToSrc: DoubleArray?,
-        layout: OmrTemplateLayout
+        layout: OmrTemplateLayout,
+        canonW: Int,
+        canonH: Int
     ): Pair<String, Float> {
         if (layout.setBubbles.isEmpty()) return "A" to 1f
-        val fills = layout.setBubbles.map { sampleBubbleFill(pixels, w, h, canonToSrc, it) }
+        val fills = layout.setBubbles.map { sampleBubbleFill(pixels, w, h, canonToSrc, it, canonW, canonH) }
         val minFill = fills.minOrNull() ?: 0f
         val indexed = fills.mapIndexed { idx, v -> idx to v }.sortedByDescending { it.second }
         val best = indexed[0]
@@ -724,10 +746,12 @@ object OmrVisionEngine {
         w: Int,
         h: Int,
         canonToSrc: DoubleArray?,
-        layout: OmrTemplateLayout
+        layout: OmrTemplateLayout,
+        canonW: Int,
+        canonH: Int
     ): List<QuestionBubbleRead> {
         val allRowFills = layout.questionRows.map { row ->
-            row.bubbles.map { sampleBubbleFill(pixels, w, h, canonToSrc, it) }
+            row.bubbles.map { sampleBubbleFill(pixels, w, h, canonToSrc, it, canonW, canonH) }
         }
         // Sheet-wide empty-bubble baseline (30th percentile of row minimums) resists rows where all bubbles are filled
         val rowMins = allRowFills.mapNotNull { it.minOrNull() }.sorted()

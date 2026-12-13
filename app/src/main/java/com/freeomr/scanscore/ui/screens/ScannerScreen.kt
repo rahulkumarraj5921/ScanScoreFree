@@ -172,8 +172,12 @@ fun ScannerScreen(
     var batchModeEnabled by remember { mutableStateOf(false) }
     var soundEnabled by remember { mutableStateOf(true) }
     var isProcessingCapture by remember { mutableStateOf(false) }
+    val isHalfSheet = spec.questionCount <= 50
     var statusTip by remember {
-        mutableStateOf("Align sheet — show all 4 corner marks")
+        mutableStateOf(
+            if (isHalfSheet) "Align cut 50Q half-sheet — show all 4 corner marks"
+            else "Align sheet — show all 4 corner marks"
+        )
     }
     var detectedCorners by remember { mutableStateOf<List<NormalizedPoint>>(emptyList()) }
     var batchBannerScan by remember { mutableStateOf<ScanResultEntity?>(null) }
@@ -461,10 +465,10 @@ fun ScannerScreen(
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(horizontal = 28.dp)
+                    .padding(horizontal = if (isHalfSheet) 18.dp else 28.dp)
                     .padding(bottom = 52.dp)
-                    .fillMaxWidth(0.84f)
-                    .aspectRatio(595f / 842f)
+                    .fillMaxWidth(if (isHalfSheet) 0.92f else 0.84f)
+                    .aspectRatio(if (isHalfSheet) 595f / 421f else 595f / 842f)
             ) {
                 val locked = detectedCorners.size == 4
                 val guideColor = if (locked) Color(0xFF22C55E) else Color.White.copy(alpha = 0.85f)

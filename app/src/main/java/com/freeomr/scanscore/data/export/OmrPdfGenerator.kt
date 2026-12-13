@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
+import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RectF
@@ -15,6 +16,7 @@ import android.text.StaticLayout
 import android.text.TextPaint
 import com.freeomr.scanscore.data.local.WorkspaceEntity
 import com.freeomr.scanscore.domain.model.ExamConfig
+import com.freeomr.scanscore.domain.model.OmrTemplateLayout
 import com.freeomr.scanscore.domain.omr.OmrTemplateGeometry
 import java.io.File
 import java.io.FileOutputStream
@@ -23,38 +25,24 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Renders print-ready A4 (595 x 842 pt) OMR answer sheets modeled on DOC-20261211-WA0025.pdf
- * with dynamic space compression for 50, 100, 150, and 200 objective questions.
+ * Renders print-ready A4 (595 x 842 pt) OMR answer sheets modeled on DOC-20261211-WA0025.pdf.
+ * - <= 50 questions: renders 2 independent Half-A4 student OMR slips per A4 page (top + bottom)
+ *   separated by a center cut line so teachers can distribute and scan half-by-half.
+ * - > 50 questions: renders 1 full A4 OMR sheet compressed dynamically for 100 / 150 / 200 questions.
  */
 object OmrPdfGenerator {
 
     private const val PAGE_W = 595
     private const val PAGE_H = 842
-
-    // Royal Blue default matching DOC-20261211-WA0025.pdf
     private const val DEFAULT_OMR_ROYAL_BLUE = 0xFF1557A0.toInt()
 
-    fun generateOmrSheetPdf(
-        context: Context,
-        exam: ExamConfig,
-        workspace: WorkspaceEntity?
-    ): File {
-        val spec = exam.toTemplateSpec()
-        val layout = OmrTemplateGeometry.computeLayout(spec)
-        val doc = PdfDocument()
-        val pageInfo = PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, 1).create()
-        val page = doc.startPage(pageInfo)
-        val canvas = page.canvas
-
-        val accentColor = resolveAccentColor(workspace)
-        val softTintColor = tintColor(accentColor, 0.90f)
-        val borderColor = accentColor
-
-        val compact150 = spec.questionCount > 100
-        val ultraCompact200 = spec.questionCount > 150
-
+    private class SheetPaints(
+        val accentColor: Int,
+        val softTintColor: Int,
+        ultraCompact200: Boolean
+    ) {
         val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = borderColor
+            color = accentColor
             style = Paint.Style.STROKE
             strokeWidth = 1.1f
         }
@@ -78,17 +66,17 @@ object OmrPdfGenerator {
         val subHeaderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = if (ultraCompact200) 7.4f else 8.4f
+            textSize = if (ultraCompact200) 7.4f else 8.2f
         }
         val metaLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = accentColor
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = if (ultraCompact200) 6.8f else 7.8f
+            textSize = if (ultraCompact200) 6.8f else 7.5f
         }
         val metaValPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = if (ultraCompact200) 7.2f else 8.2f
+            textSize = if (ultraCompact200) 7.2f else 8.0f
         }
         val bubbleStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(17, 24, 39)
@@ -100,160 +88,277 @@ object OmrPdfGenerator {
             textAlign = Paint.Align.CENTER
             typeface = Typeface.DEFAULT
         }
+    }
 
-        // Pure White Paper
+    fun generateOmrSheetPdf(
+        context: Context,
+        exam: ExamConfig,
+        workspace: WorkspaceEntity?
+    ): File {
+        val spec = exam.toTemplateSpec()
+        val layout = OmrTemplateGeometry.computeLayout(spec)
+        val doc = PdfDocument()
+        val pageInfo = PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, 1).create()
+        val page = doc.startPage(pageInfo)
+        val canvas = page.canvas
+
+        val accentColor = resolveAccentColor(workspace)
+        val softTintColor = tintColor(accentColor, 0.90f)
+        val paints = SheetPaints(accentColor, softTintColor, ultraCompact200 = spec.questionCount > 150)
+
         canvas.drawColor(Color.WHITE)
 
-        // Outer Registration L-Brackets + Timing Rails (preserving corner quiet zones!)
-        drawRegistrationFrame(canvas, fillBlack)
+        if (layout.isHalfSheet) {
+            val halfH = PAGE_H * 0.5f
 
-        // 4 Solid Black Corner Fiducial Squares (must have clean white quiet zone!)
-        val cHalf = (layout.cornerSize * PAGE_W) * 0.5f
-        val corners = listOf(layout.cornerTL, layout.cornerTR, layout.cornerBR, layout.cornerBL)
-        for (c in corners) {
-            val cx = c.x * PAGE_W
-            val cy = c.y * PAGE_H
-            canvas.drawRect(cx - cHalf, cy - cHalf, cx + cHalf, cy + cHalf, fillBlack)
+            // Top Half OMR Slip (Student Copy 1)
+            canvas.save()
+            drawHalfOmrSheet(canvas, PAGE_W.toFloat(), halfH, 1, exam, workspace, layout, paints)
+            canvas.restore()
+
+            // Dashed Center Scissor Cut Line at y = 421 pt
+            drawCenterCutLine(canvas, PAGE_W.toFloat(), halfH)
+
+            // Bottom Half OMR Slip (Student Copy 2)
+            canvas.save()
+            canvas.translate(0f, halfH)
+            drawHalfOmrSheet(canvas, PAGE_W.toFloat(), halfH, 2, exam, workspace, layout, paints)
+            canvas.restore()
+        } else {
+            drawFullOmrSheet(canvas, exam, workspace, layout, paints)
         }
 
-        // Bottom-right Asymmetric Orientation Dot
-        canvas.drawCircle(
-            layout.orientationDotBR.x * PAGE_W,
-            layout.orientationDotBR.y * PAGE_H,
-            layout.orientationDotRadius * PAGE_W,
-            fillBlack
+        doc.finishPage(page)
+
+        val dir = File(context.filesDir, "exports").apply { mkdirs() }
+        val safeName = exam.title.replace(Regex("[^A-Za-z0-9_-]"), "_").take(32).ifBlank { "omr" }
+        val suffix = if (layout.isHalfSheet) "${exam.questionCount}Q_2perA4" else "${exam.questionCount}Q"
+        val outFile = File(dir, "OMR_${safeName}_$suffix.pdf")
+        FileOutputStream(outFile).use { doc.writeTo(it) }
+        doc.close()
+        return outFile
+    }
+
+    private fun drawCenterCutLine(canvas: Canvas, pageW: Float, midY: Float) {
+        val dashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(100, 116, 139)
+            style = Paint.Style.STROKE
+            strokeWidth = 0.9f
+            pathEffect = DashPathEffect(floatArrayOf(5f, 4f), 0f)
+        }
+        canvas.drawLine(8f, midY, pageW - 8f, midY, dashPaint)
+
+        val label = "✂  CUT ALONG DOTTED LINE — COPY 1 (TOP) / COPY 2 (BOTTOM)  ✂"
+        val pillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+        val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(71, 85, 105)
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 5.8f
+            textAlign = Paint.Align.CENTER
+        }
+        val tw = textP.measureText(label)
+        canvas.drawRect(pageW * 0.5f - tw * 0.53f, midY - 4.5f, pageW * 0.5f + tw * 0.53f, midY + 4.5f, pillBg)
+        canvas.drawText(label, pageW * 0.5f, midY + 2.0f, textP)
+    }
+
+    private fun drawHalfOmrSheet(
+        canvas: Canvas,
+        sheetW: Float,
+        sheetH: Float,
+        copyIndex: Int,
+        exam: ExamConfig,
+        workspace: WorkspaceEntity?,
+        layout: OmrTemplateLayout,
+        paints: SheetPaints
+    ) {
+        val spec = layout.spec
+        drawRegistrationFrame(canvas, sheetW, sheetH, fTopFrac = 0.018f, fBotFrac = 0.982f, railTopFrac = 0.020f, railBotFrac = 0.980f, blackPaint = paints.fillBlack)
+        drawFiducialMarkers(canvas, sheetW, sheetH, layout, paints.fillBlack)
+
+        // Header Bar (0.064 .. 0.174 * sheetH)
+        drawHeaderCard(
+            canvas = canvas,
+            hdrTop = 0.064f * sheetH,
+            hdrBot = layout.headerBottomY * sheetH,
+            hdrLeft = 0.048f * sheetW,
+            hdrRight = 0.952f * sheetW,
+            exam = exam,
+            workspace = workspace,
+            paints = paints,
+            compact = true,
+            extraTag = "COPY $copyIndex/2"
         )
 
-        // ================= HEADER CARD (0.062 .. headerBottomY) =================
-        val hdrTop = 0.062f * PAGE_H
-        val hdrBot = layout.headerBottomY * PAGE_H
-        val hdrLeft = 0.055f * PAGE_W
-        val hdrRight = 0.945f * PAGE_W
-        val hdrH = hdrBot - hdrTop
+        val bodyTop = 0.192f * sheetH
+        val bodyBot = layout.candidateSectionBottomY * sheetH
+        val barH = 12.0f
 
-        val brandSplitX = hdrLeft + (hdrRight - hdrLeft) * 0.48f
-        val marksW = 56f
-        val marksLeft = hdrRight - marksW
+        // Left Panel: Student Info + Roll Number (0..9) + Paper Set
+        val leftL = 0.048f * sheetW
+        val leftR = 0.340f * sheetW
+        canvas.drawRect(leftL, bodyTop, leftR, bodyBot, paints.borderPaint)
+        canvas.drawRect(leftL, bodyTop, leftR, bodyTop + barH, paints.fillAccent)
+        paints.subHeaderPaint.textAlign = Paint.Align.LEFT
+        canvas.drawText("STUDENT & ROLL (${spec.rollDigits} DIGITS)", leftL + 6f, bodyTop + barH - 2.8f, paints.subHeaderPaint)
 
-        // Left Brand Box (Logo + Coaching Name + OMR ANSWER SHEET)
-        val brandRect = RectF(hdrLeft, hdrTop, brandSplitX - 4f, hdrBot)
-        canvas.drawRect(brandRect, borderPaint)
-
-        val logoPad = 5f
-        val logoSize = (hdrH - logoPad * 2f).coerceIn(24f, 44f)
-        val logoRect = RectF(
-            brandRect.left + logoPad,
-            brandRect.centerY() - logoSize * 0.5f,
-            brandRect.left + logoPad + logoSize,
-            brandRect.centerY() + logoSize * 0.5f
-        )
-        drawCoachingLogo(canvas, workspace, logoRect, accentColor)
-
-        val orgName = workspace?.takeIf { it.isOrganisation && it.name.isNotBlank() }?.name
-            ?: "SCANSCORE FREE OMR"
-
-        val textAreaLeft = logoRect.right + 7f
-        val textAreaWidth = (brandRect.right - textAreaLeft - 4f).toInt().coerceAtLeast(60)
-        val orgFontSize = when {
-            ultraCompact200 -> if (orgName.length > 26) 9.2f else 10.6f
-            orgName.length > 32 -> 10.2f
-            orgName.length > 22 -> 11.6f
-            else -> 13.0f
-        }
-
-        val orgTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accentColor
+        val fieldLabelP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = paints.accentColor
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = orgFontSize
+            textSize = 6.2f
         }
-        val staticLayout = StaticLayout.Builder
-            .obtain(orgName, 0, orgName.length, orgTextPaint, textAreaWidth)
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-            .setMaxLines(2)
-            .setLineSpacing(0f, 0.95f)
-            .build()
-
-        canvas.save()
-        canvas.translate(textAreaLeft, brandRect.top + if (ultraCompact200) 4f else 6f)
-        staticLayout.draw(canvas)
-        val orgTextBottom = staticLayout.height.toFloat()
-        canvas.restore()
-
-        val subtitleY = (brandRect.top + (if (ultraCompact200) 4f else 6f) + orgTextBottom + if (ultraCompact200) 8f else 11f)
-            .coerceAtMost(brandRect.bottom - (if (ultraCompact200) 8f else 12f))
-        val subBannerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accentColor
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = if (ultraCompact200) 7.2f else 8.2f
+        val row1Y = 0.232f * sheetH
+        val fieldH = 12.5f
+        listOf("NAME" to row1Y, "CLASS" to row1Y + 16.5f).forEach { (lbl, fy) ->
+            canvas.drawText(lbl, leftL + 6f, fy + fieldH * 0.72f, fieldLabelP)
+            val box = RectF(leftL + 36f, fy, leftR - 6f, fy + fieldH)
+            canvas.drawRect(box, paints.fillSoftTint)
+            canvas.drawRect(box, paints.thinGrayPaint)
         }
-        canvas.drawText("OMR ANSWER SHEET", textAreaLeft, subtitleY, subBannerPaint)
 
-        if (!ultraCompact200) {
-            val docLineY = (subtitleY + 9.5f).coerceAtMost(brandRect.bottom - 3f)
-            val docHintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = Color.GRAY
-                textSize = 6.5f
+        // Write-in digit boxes right above Roll bubble columns
+        val firstRollCol = layout.rollColumns.firstOrNull()
+        if (firstRollCol != null) {
+            val writeBoxTop = 0.336f * sheetH
+            val writeBoxBot = 0.376f * sheetH
+            for (col in layout.rollColumns) {
+                val cx = col.first().cx * sheetW
+                val halfBox = (col.first().radius * sheetW) * 1.12f
+                val wRect = RectF(cx - halfBox, writeBoxTop, cx + halfBox, writeBoxBot)
+                canvas.drawRect(wRect, paints.fillSoftTint)
+                canvas.drawRect(wRect, paints.borderPaint)
+                col.forEachIndexed { digit, slot ->
+                    val bx = slot.cx * sheetW
+                    val by = slot.cy * sheetH
+                    val r = slot.radius * sheetW
+                    canvas.drawCircle(bx, by, r, paints.bubbleStroke)
+                    paints.bubbleLabelPaint.textSize = (r * 0.96f).coerceIn(4.2f, 6.8f)
+                    canvas.drawText(digit.toString(), bx, by + paints.bubbleLabelPaint.textSize * 0.36f, paints.bubbleLabelPaint)
+                }
             }
-            canvas.drawLine(textAreaLeft, subtitleY + 2f, brandRect.right - 6f, subtitleY + 2f, thinGrayPaint)
-            canvas.drawText("OFFICIAL DOCUMENT · SCANSCORE FREE", textAreaLeft, docLineY, docHintPaint)
         }
 
-        // Middle Metadata Box (EXAM, QUESTIONS, SUBJECT, DATE)
-        val metaRect = RectF(brandSplitX, hdrTop, marksLeft - 4f, hdrBot)
-        canvas.drawRect(metaRect, borderPaint)
+        // Paper Set row at bottom of Left Panel when setCount > 1
+        if (layout.setBubbles.isNotEmpty()) {
+            val setTop = 0.798f * sheetH
+            canvas.drawLine(leftL, setTop, leftR, setTop, paints.borderPaint)
+            canvas.drawText("SET:", leftL + 6f, setTop + 14f, fieldLabelP)
+            layout.setBubbles.forEachIndexed { idx, slot ->
+                val bx = slot.cx * sheetW
+                val by = slot.cy * sheetH
+                val r = slot.radius * sheetW
+                canvas.drawCircle(bx, by, r, paints.bubbleStroke)
+                paints.bubbleLabelPaint.textSize = (r * 0.96f).coerceIn(4.2f, 6.8f)
+                canvas.drawText(('A' + idx).toString(), bx, by + paints.bubbleLabelPaint.textSize * 0.36f, paints.bubbleLabelPaint)
+            }
+        }
 
-        val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date())
-        val metaRows = listOf(
-            "EXAM:" to exam.title.take(26),
-            "QUESTIONS:" to "${exam.questionCount} (${exam.optionCount} Opt)",
-            "SUBJECT:" to exam.subject.take(22),
-            "DATE / CLASS:" to "${dateStr}${if (exam.className.isNotBlank()) " • ${exam.className.take(10)}" else ""}"
+        // Right Panel: 3-Column Question Bubble Grid (up to 50 Q)
+        val rightL = 0.352f * sheetW
+        val rightR = 0.952f * sheetW
+        canvas.drawRect(rightL, bodyTop, rightR, bodyBot, paints.borderPaint)
+        canvas.drawRect(rightL, bodyTop, rightR, bodyTop + barH, paints.fillAccent)
+
+        val gridColW = (0.950f - 0.355f) * sheetW / layout.columnCount
+        val numOffset = 0.185f
+        val colHdrTextP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.WHITE
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 6.8f
+        }
+        for (c in 0 until layout.columnCount) {
+            val colStartX = (0.355f * sheetW) + c * gridColW
+            if (c > 0) {
+                canvas.drawLine(colStartX, bodyTop, colStartX, bodyBot, paints.thinGrayPaint)
+            }
+            val hdrRow = layout.questionRows.getOrNull(c * layout.rowsPerColumn)
+            if (hdrRow != null) {
+                colHdrTextP.textAlign = Paint.Align.RIGHT
+                canvas.drawText("Q.", colStartX + gridColW * numOffset, bodyTop + barH - 2.8f, colHdrTextP)
+                colHdrTextP.textAlign = Paint.Align.CENTER
+                hdrRow.bubbles.forEachIndexed { optIdx, slot ->
+                    canvas.drawText(('A' + optIdx).toString(), slot.cx * sheetW, bodyTop + barH - 2.8f, colHdrTextP)
+                }
+            }
+        }
+
+        drawQuestionRowsGrid(canvas, sheetW, sheetH, 0.355f * sheetW, gridColW, numOffset, layout, paints)
+
+        // Half-Sheet Footer (kept cleanly inside x in [0.15..0.80] away from corner fiducials & BR orientation dot)
+        val sigLineY = 0.938f * sheetH
+        val sigTextY = sigLineY + 7.2f
+        val sigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = paints.accentColor
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 5.8f
+            textAlign = Paint.Align.CENTER
+        }
+        val sigBorderP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(180, 195, 215)
+            strokeWidth = 0.7f
+        }
+        canvas.drawLine(0.16f * sheetW, sigLineY, 0.35f * sheetW, sigLineY, sigBorderP)
+        canvas.drawText("SIGNATURE OF STUDENT", 0.255f * sheetW, sigTextY, sigPaint)
+        canvas.drawLine(0.38f * sheetW, sigLineY, 0.57f * sheetW, sigLineY, sigBorderP)
+        canvas.drawText("INVIGILATOR SIGN", 0.475f * sheetW, sigTextY, sigPaint)
+
+        val footBrandP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.GRAY
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 5.8f
+            textAlign = Paint.Align.CENTER
+        }
+        canvas.drawText("SCANSCORE FREE · SLIP $copyIndex/2", 0.71f * sheetW, sigLineY + 2f, footBrandP)
+    }
+
+    private fun drawFullOmrSheet(
+        canvas: Canvas,
+        exam: ExamConfig,
+        workspace: WorkspaceEntity?,
+        layout: OmrTemplateLayout,
+        paints: SheetPaints
+    ) {
+        val pageW = PAGE_W.toFloat()
+        val pageH = PAGE_H.toFloat()
+        val spec = layout.spec
+        val ultraCompact200 = spec.questionCount > 150
+
+        drawRegistrationFrame(canvas, pageW, pageH, fTopFrac = 0.010f, fBotFrac = 0.990f, railTopFrac = 0.015f, railBotFrac = 0.985f, blackPaint = paints.fillBlack)
+        drawFiducialMarkers(canvas, pageW, pageH, layout, paints.fillBlack)
+
+        drawHeaderCard(
+            canvas = canvas,
+            hdrTop = 0.062f * pageH,
+            hdrBot = layout.headerBottomY * pageH,
+            hdrLeft = 0.055f * pageW,
+            hdrRight = 0.945f * pageW,
+            exam = exam,
+            workspace = workspace,
+            paints = paints,
+            compact = ultraCompact200,
+            extraTag = if (exam.className.isNotBlank()) exam.className.take(10) else ""
         )
-        val metaRowStep = hdrH / 4.2f
-        metaRows.forEachIndexed { idx, (lbl, value) ->
-            val y = metaRect.top + metaRowStep * (idx + 0.85f)
-            canvas.drawText(lbl, metaRect.left + 6f, y, metaLabelPaint)
-            metaValPaint.textAlign = Paint.Align.RIGHT
-            canvas.drawText(value, metaRect.right - 6f, y, metaValPaint)
-            metaValPaint.textAlign = Paint.Align.LEFT
-        }
 
-        // Right MARKS Box
-        val marksRect = RectF(marksLeft, hdrTop, hdrRight, hdrBot)
-        canvas.drawRect(marksRect, borderPaint)
-        val marksBarH = if (ultraCompact200) 11f else 13f
-        canvas.drawRect(marksRect.left, marksRect.top, marksRect.right, marksRect.top + marksBarH, fillAccent)
-        subHeaderPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText("MARKS", marksRect.centerX(), marksRect.top + marksBarH - 2.5f, subHeaderPaint)
-        subHeaderPaint.textAlign = Paint.Align.LEFT
-
-        // ================= STUDENT INFO & ROLL NUMBER BOX =================
-        val candTop = (layout.headerBottomY + 0.008f) * PAGE_H
-        val candBot = layout.candidateSectionBottomY * PAGE_H
-        val candLeft = hdrLeft
-        val candRight = hdrRight
-        val midSplitX = 0.505f * PAGE_W
+        // Student Info & Roll Number Box
+        val candTop = (layout.headerBottomY + 0.008f) * pageH
+        val candBot = layout.candidateSectionBottomY * pageH
+        val candLeft = 0.055f * pageW
+        val candRight = 0.945f * pageW
+        val midSplitX = 0.505f * pageW
         val barH = if (ultraCompact200) 12f else 14f
 
-        // Unified outer card + top header bar
-        canvas.drawRect(candLeft, candTop, candRight, candBot, borderPaint)
-        canvas.drawRect(candLeft, candTop, candRight, candTop + barH, fillAccent)
-        canvas.drawLine(midSplitX, candTop, midSplitX, candBot, borderPaint)
+        canvas.drawRect(candLeft, candTop, candRight, candBot, paints.borderPaint)
+        canvas.drawRect(candLeft, candTop, candRight, candTop + barH, paints.fillAccent)
+        canvas.drawLine(midSplitX, candTop, midSplitX, candBot, paints.borderPaint)
 
-        canvas.drawText("STUDENT INFORMATION", candLeft + 8f, candTop + barH - 3f, subHeaderPaint)
-        subHeaderPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText(
-            "ROLL NUMBER · UP TO ${exam.rollDigits} DIGITS",
-            (midSplitX + candRight) * 0.5f,
-            candTop + barH - 3f,
-            subHeaderPaint
-        )
-        subHeaderPaint.textAlign = Paint.Align.LEFT
+        paints.subHeaderPaint.textAlign = Paint.Align.LEFT
+        canvas.drawText("STUDENT INFORMATION", candLeft + 8f, candTop + barH - 3f, paints.subHeaderPaint)
+        paints.subHeaderPaint.textAlign = Paint.Align.CENTER
+        canvas.drawText("ROLL NUMBER · UP TO ${exam.rollDigits} DIGITS", (midSplitX + candRight) * 0.5f, candTop + barH - 3f, paints.subHeaderPaint)
+        paints.subHeaderPaint.textAlign = Paint.Align.LEFT
 
-        // Left side: NAME, CLASS, ROLL NO shaded boxes + HOW TO MARK + optional PAPER SET
         val infoTop = candTop + barH + (if (ultraCompact200) 4f else 7f)
         val setReserve = if (layout.setBubbles.isNotEmpty()) {
-            (if (ultraCompact200) 0.042f else 0.056f) * PAGE_H
+            (if (ultraCompact200) 0.042f else 0.056f) * pageH
         } else 0f
         val infoBottom = candBot - setReserve - 4f
         val infoH = (infoBottom - infoTop).coerceAtLeast(40f)
@@ -263,7 +368,7 @@ object OmrPdfGenerator {
         val fieldH = (infoH * (if (ultraCompact200) 0.19f else 0.14f)).coerceIn(10f, 16f)
         val fieldGap = if (ultraCompact200) 3.5f else 5.5f
         val fieldLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accentColor
+            color = paints.accentColor
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textSize = if (ultraCompact200) 6.5f else 7.3f
         }
@@ -272,12 +377,11 @@ object OmrPdfGenerator {
         for (i in 0 until fieldCount) {
             canvas.drawText(fieldLabels[i], candLeft + 8f, curY + fieldH * 0.72f, fieldLabelPaint)
             val boxRect = RectF(candLeft + 68f, curY, midSplitX - 10f, curY + fieldH)
-            canvas.drawRect(boxRect, fillSoftTint)
-            canvas.drawRect(boxRect, thinGrayPaint)
+            canvas.drawRect(boxRect, paints.fillSoftTint)
+            canvas.drawRect(boxRect, paints.thinGrayPaint)
             curY += fieldH + fieldGap
         }
 
-        // HOW TO MARK inner box
         val howTop = curY + (if (ultraCompact200) 1f else 3f)
         if (infoBottom - howTop > 18f) {
             val howRect = RectF(candLeft + 8f, howTop, midSplitX - 10f, infoBottom)
@@ -299,10 +403,7 @@ object OmrPdfGenerator {
             }
             canvas.drawText("HOW TO MARK", howRect.left + 6f, howRect.top + 9f, howTitleP)
             val instructions = if (ultraCompact200) {
-                listOf(
-                    "• Fill bubble completely — do not tick or cross",
-                    "• Use Blue/Black ball pen • Mark only 1 bubble"
-                )
+                listOf("• Fill bubble completely — do not tick or cross", "• Use Blue/Black ball pen • Mark only 1 bubble")
             } else {
                 listOf(
                     "• Fill the bubble completely — do not tick or cross it.",
@@ -314,74 +415,63 @@ object OmrPdfGenerator {
             val lineStep = ((howRect.bottom - (howRect.top + 13f)) / instructions.size).coerceIn(6.5f, 10f)
             instructions.forEachIndexed { idx, line ->
                 val ly = howRect.top + 17f + idx * lineStep
-                if (ly < howRect.bottom - 2f) {
-                    canvas.drawText(line, howRect.left + 6f, ly, howBodyP)
-                }
+                if (ly < howRect.bottom - 2f) canvas.drawText(line, howRect.left + 6f, ly, howBodyP)
             }
         }
 
-        // Paper Set Bubbles at bottom of left box
         if (layout.setBubbles.isNotEmpty()) {
             val setTop = candBot - setReserve
-            canvas.drawLine(candLeft, setTop, midSplitX, setTop, borderPaint)
+            canvas.drawLine(candLeft, setTop, midSplitX, setTop, paints.borderPaint)
             canvas.drawText("SET:", candLeft + 8f, setTop + 10f, fieldLabelPaint)
             layout.setBubbles.forEachIndexed { idx, slot ->
-                val bx = slot.cx * PAGE_W
-                val by = slot.cy * PAGE_H
-                val r = slot.radius * PAGE_W
-                canvas.drawCircle(bx, by, r, bubbleStroke)
-                bubbleLabelPaint.textSize = (r * 0.96f).coerceIn(4.6f, 7.6f)
-                canvas.drawText(('A' + idx).toString(), bx, by + bubbleLabelPaint.textSize * 0.36f, bubbleLabelPaint)
+                val bx = slot.cx * pageW
+                val by = slot.cy * pageH
+                val r = slot.radius * pageW
+                canvas.drawCircle(bx, by, r, paints.bubbleStroke)
+                paints.bubbleLabelPaint.textSize = (r * 0.96f).coerceIn(4.6f, 7.6f)
+                canvas.drawText(('A' + idx).toString(), bx, by + paints.bubbleLabelPaint.textSize * 0.36f, paints.bubbleLabelPaint)
             }
         }
 
-        // Right side: Roll Number write-in shaded boxes + 0..9 black bubbles
         val firstRollCol = layout.rollColumns.firstOrNull()
         if (firstRollCol != null) {
-            val firstBubbleTop = (firstRollCol.first().cy * PAGE_H) - (firstRollCol.first().radius * PAGE_W)
+            val firstBubbleTop = (firstRollCol.first().cy * pageH) - (firstRollCol.first().radius * pageW)
             val writeBoxTop = candTop + barH + 3f
             val writeBoxBot = (firstBubbleTop - 3f).coerceAtLeast(writeBoxTop + 9f)
             for (col in layout.rollColumns) {
-                val cx = col.first().cx * PAGE_W
-                val halfBox = (col.first().radius * PAGE_W) * 1.12f
+                val cx = col.first().cx * pageW
+                val halfBox = (col.first().radius * pageW) * 1.12f
                 val wRect = RectF(cx - halfBox, writeBoxTop, cx + halfBox, writeBoxBot)
-                canvas.drawRect(wRect, fillSoftTint)
-                canvas.drawRect(wRect, borderPaint)
+                canvas.drawRect(wRect, paints.fillSoftTint)
+                canvas.drawRect(wRect, paints.borderPaint)
                 col.forEachIndexed { digit, slot ->
-                    val bx = slot.cx * PAGE_W
-                    val by = slot.cy * PAGE_H
-                    val r = slot.radius * PAGE_W
-                    canvas.drawCircle(bx, by, r, bubbleStroke)
-                    bubbleLabelPaint.textSize = (r * 0.96f).coerceIn(4.4f, 7.2f)
-                    canvas.drawText(digit.toString(), bx, by + bubbleLabelPaint.textSize * 0.36f, bubbleLabelPaint)
+                    val bx = slot.cx * pageW
+                    val by = slot.cy * pageH
+                    val r = slot.radius * pageW
+                    canvas.drawCircle(bx, by, r, paints.bubbleStroke)
+                    paints.bubbleLabelPaint.textSize = (r * 0.96f).coerceIn(4.4f, 7.2f)
+                    canvas.drawText(digit.toString(), bx, by + paints.bubbleLabelPaint.textSize * 0.36f, paints.bubbleLabelPaint)
                 }
             }
         }
 
-        // ================= QUESTION BUBBLE GRID =================
-        val gridTop = (layout.candidateSectionBottomY + (if (ultraCompact200) 0.005f else 0.008f)) * PAGE_H
+        // Full A4 Question Bubble Grid
+        val gridTop = (layout.candidateSectionBottomY + (if (ultraCompact200) 0.005f else 0.008f)) * pageH
         val gridBot = (layout.questionRows.lastOrNull()?.bubbles?.firstOrNull()?.let {
-            it.cy * PAGE_H + it.radius * PAGE_W + (if (ultraCompact200) 4f else 7f)
-        } ?: (0.905f * PAGE_H)).coerceAtMost(0.922f * PAGE_H)
-        val gridLeft = 0.050f * PAGE_W
-        val gridRight = 0.950f * PAGE_W
-        canvas.drawRect(gridLeft, gridTop, gridRight, gridBot, borderPaint)
+            it.cy * pageH + it.radius * pageW + (if (ultraCompact200) 4f else 7f)
+        } ?: (0.905f * pageH)).coerceAtMost(0.922f * pageH)
+        val gridLeft = 0.050f * pageW
+        val gridRight = 0.950f * pageW
+        canvas.drawRect(gridLeft, gridTop, gridRight, gridBot, paints.borderPaint)
 
-        // Crisp Column Header Bar ("Q." + A B C D [E]) cleanly above Row 1 without shifting bubble coordinates
         val firstRow = layout.questionRows.firstOrNull()
         val headerStripH = if (firstRow != null) {
-            val rowTopY = firstRow.bubbles.first().cy * PAGE_H - firstRow.bubbles.first().radius * PAGE_W
+            val rowTopY = firstRow.bubbles.first().cy * pageH - firstRow.bubbles.first().radius * pageW
             (rowTopY - gridTop - 1.8f).coerceIn(7.2f, 9.8f)
         } else 9.0f
-        canvas.drawRect(gridLeft, gridTop, gridRight, gridTop + headerStripH, fillAccent)
+        canvas.drawRect(gridLeft, gridTop, gridRight, gridTop + headerStripH, paints.fillAccent)
 
-        // Subtle column dividers
-        val gridColW = (0.945f - 0.055f) * PAGE_W / layout.columnCount
-        val colDivLight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.rgb(226, 232, 240)
-            style = Paint.Style.STROKE
-            strokeWidth = 0.55f
-        }
+        val gridColW = (0.945f - 0.055f) * pageW / layout.columnCount
         val numOffset = 0.195f
         val colHdrTextP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.WHITE
@@ -389,9 +479,9 @@ object OmrPdfGenerator {
             textSize = (headerStripH * 0.68f).coerceIn(5.2f, 6.8f)
         }
         for (c in 0 until layout.columnCount) {
-            val colStartX = (0.055f * PAGE_W) + c * gridColW
+            val colStartX = (0.055f * pageW) + c * gridColW
             if (c > 0) {
-                canvas.drawLine(colStartX, gridTop, colStartX, gridBot, thinGrayPaint)
+                canvas.drawLine(colStartX, gridTop, colStartX, gridBot, paints.thinGrayPaint)
             }
             val hdrRow = layout.questionRows.getOrNull(c * layout.rowsPerColumn)
             if (hdrRow != null) {
@@ -399,88 +489,18 @@ object OmrPdfGenerator {
                 canvas.drawText("Q.", colStartX + gridColW * numOffset, gridTop + headerStripH - 1.8f, colHdrTextP)
                 colHdrTextP.textAlign = Paint.Align.CENTER
                 hdrRow.bubbles.forEachIndexed { optIdx, slot ->
-                    canvas.drawText(('A' + optIdx).toString(), slot.cx * PAGE_W, gridTop + headerStripH - 1.8f, colHdrTextP)
+                    canvas.drawText(('A' + optIdx).toString(), slot.cx * pageW, gridTop + headerStripH - 1.8f, colHdrTextP)
                 }
             }
         }
 
-        val qNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.BLACK
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textAlign = Paint.Align.RIGHT
-        }
+        drawQuestionRowsGrid(canvas, pageW, pageH, 0.055f * pageW, gridColW, numOffset, layout, paints)
 
-        for (row in layout.questionRows) {
-            val firstBubble = row.bubbles.first()
-            val r = firstBubble.radius * PAGE_W
-            val qTextSize = (r * 1.42f).coerceIn(5.8f, 9.5f)
-            qNumPaint.textSize = qTextSize
-
-            val colIdx = (row.questionNumber - 1) / layout.rowsPerColumn
-            val rowInCol = (row.questionNumber - 1) % layout.rowsPerColumn
-            val colStartX = (0.055f * PAGE_W) + colIdx * gridColW
-            val numX = colStartX + gridColW * numOffset
-            val cy = firstBubble.cy * PAGE_H
-
-            canvas.drawText("${row.questionNumber}.", numX, cy + qTextSize * 0.35f, qNumPaint)
-
-            bubbleLabelPaint.textSize = (r * 0.96f).coerceIn(4.4f, 7.6f)
-            row.bubbles.forEachIndexed { optIdx, slot ->
-                val bx = slot.cx * PAGE_W
-                val by = slot.cy * PAGE_H
-                canvas.drawCircle(bx, by, r, bubbleStroke)
-                canvas.drawText(
-                    ('A' + optIdx).toString(),
-                    bx,
-                    by + bubbleLabelPaint.textSize * 0.35f,
-                    bubbleLabelPaint
-                )
-            }
-
-            // Subtle 5-question grouping divider rule exactly midway between rows
-            if (rowInCol % 5 == 4 && rowInCol + 1 < layout.rowsPerColumn && row.questionNumber < spec.questionCount) {
-                val nextCy = layout.questionRows.getOrNull(row.questionNumber)?.bubbles?.firstOrNull()?.cy?.times(PAGE_H)
-                if (nextCy != null) {
-                    val divY = (cy + nextCy) * 0.5f
-                    canvas.drawLine(colStartX + 4f, divY, colStartX + gridColW - 4f, divY, colDivLight)
-                }
-            }
-        }
-
-        // ================= FOOTER (SIGNATURES + EXAMINER SUMMARY FOR COMPACT SHEETS) =================
-        val compactSheetSpaceBelow = gridBot < 0.76f * PAGE_H
-        if (compactSheetSpaceBelow) {
-            // Neat Examiner Verification & Remarks strip right beneath the compact 50Q grid
-            val boxTop = gridBot + 14f
-            val boxBot = (boxTop + 56f).coerceAtMost(0.875f * PAGE_H)
-            if (boxBot - boxTop >= 36f) {
-                val summaryRect = RectF(gridLeft, boxTop, gridRight, boxBot)
-                canvas.drawRect(summaryRect, fillSoftTint)
-                canvas.drawRect(summaryRect, borderPaint)
-                val barSummaryH = 12f
-                canvas.drawRect(gridLeft, boxTop, gridRight, boxTop + barSummaryH, fillAccent)
-                subHeaderPaint.textAlign = Paint.Align.LEFT
-                canvas.drawText("EXAMINER SUMMARY & VERIFICATION (${spec.questionCount} QUESTIONS)", gridLeft + 8f, boxTop + barSummaryH - 2.5f, subHeaderPaint)
-
-                val colSplit1 = gridLeft + (gridRight - gridLeft) * 0.34f
-                val colSplit2 = gridLeft + (gridRight - gridLeft) * 0.68f
-                canvas.drawLine(colSplit1, boxTop + barSummaryH, colSplit1, boxBot, thinGrayPaint)
-                canvas.drawLine(colSplit2, boxTop + barSummaryH, colSplit2, boxBot, thinGrayPaint)
-
-                canvas.drawText("TOTAL ATTEMPTED:", gridLeft + 8f, boxTop + 26f, metaLabelPaint)
-                canvas.drawText("CORRECT / WRONG:", colSplit1 + 8f, boxTop + 26f, metaLabelPaint)
-                canvas.drawText("FINAL SCORE / RANK:", colSplit2 + 8f, boxTop + 26f, metaLabelPaint)
-            }
-        }
-
-        val sigLineY = if (compactSheetSpaceBelow) {
-            (gridBot + 94f).coerceAtMost(0.935f * PAGE_H)
-        } else {
-            (gridBot + 16f).coerceAtMost(0.942f * PAGE_H)
-        }
+        // Footer Signatures
+        val sigLineY = (gridBot + 16f).coerceAtMost(0.942f * pageH)
         val sigTextY = sigLineY + 7.5f
         val sigPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accentColor
+            color = paints.accentColor
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textSize = 6.2f
             textAlign = Paint.Align.CENTER
@@ -489,38 +509,212 @@ object OmrPdfGenerator {
             color = Color.rgb(180, 195, 215)
             strokeWidth = 0.7f
         }
-        // Candidate Signature
-        canvas.drawLine(0.24f * PAGE_W, sigLineY, 0.43f * PAGE_W, sigLineY, sigBorderP)
-        canvas.drawText("SIGNATURE OF CANDIDATE", 0.335f * PAGE_W, sigTextY, sigPaint)
-        // Invigilator Signature
-        canvas.drawLine(0.46f * PAGE_W, sigLineY, 0.65f * PAGE_W, sigLineY, sigBorderP)
-        canvas.drawText("SIGNATURE OF INVIGILATOR", 0.555f * PAGE_W, sigTextY, sigPaint)
-        // Brand Badge
+        canvas.drawLine(0.24f * pageW, sigLineY, 0.43f * pageW, sigLineY, sigBorderP)
+        canvas.drawText("SIGNATURE OF CANDIDATE", 0.335f * pageW, sigTextY, sigPaint)
+        canvas.drawLine(0.46f * pageW, sigLineY, 0.65f * pageW, sigLineY, sigBorderP)
+        canvas.drawText("SIGNATURE OF INVIGILATOR", 0.555f * pageW, sigTextY, sigPaint)
         val brandFootP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.GRAY
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             textSize = 6.5f
             textAlign = Paint.Align.CENTER
         }
-        canvas.drawText("SCANSCORE FREE", 0.75f * PAGE_W, sigLineY - 2f, brandFootP)
+        canvas.drawText("SCANSCORE FREE", 0.75f * pageW, sigLineY - 2f, brandFootP)
         brandFootP.typeface = Typeface.DEFAULT
         brandFootP.textSize = 5.8f
-        canvas.drawText("Offline A4 OMR", 0.75f * PAGE_W, sigTextY, brandFootP)
+        canvas.drawText("Offline A4 OMR", 0.75f * pageW, sigTextY, brandFootP)
+    }
 
-        doc.finishPage(page)
+    private fun drawFiducialMarkers(
+        canvas: Canvas,
+        sheetW: Float,
+        sheetH: Float,
+        layout: OmrTemplateLayout,
+        fillBlack: Paint
+    ) {
+        val cHalf = (layout.cornerSize * sheetW) * 0.5f
+        listOf(layout.cornerTL, layout.cornerTR, layout.cornerBR, layout.cornerBL).forEach { c ->
+            val cx = c.x * sheetW
+            val cy = c.y * sheetH
+            canvas.drawRect(cx - cHalf, cy - cHalf, cx + cHalf, cy + cHalf, fillBlack)
+        }
+        canvas.drawCircle(
+            layout.orientationDotBR.x * sheetW,
+            layout.orientationDotBR.y * sheetH,
+            layout.orientationDotRadius * sheetW,
+            fillBlack
+        )
+    }
 
-        val dir = File(context.filesDir, "exports").apply { mkdirs() }
-        val safeName = exam.title.replace(Regex("[^A-Za-z0-9_-]"), "_").take(32).ifBlank { "omr" }
-        val outFile = File(dir, "OMR_${safeName}_${exam.questionCount}Q.pdf")
-        FileOutputStream(outFile).use { doc.writeTo(it) }
-        doc.close()
-        return outFile
+    private fun drawHeaderCard(
+        canvas: Canvas,
+        hdrTop: Float,
+        hdrBot: Float,
+        hdrLeft: Float,
+        hdrRight: Float,
+        exam: ExamConfig,
+        workspace: WorkspaceEntity?,
+        paints: SheetPaints,
+        compact: Boolean,
+        extraTag: String
+    ) {
+        val hdrH = hdrBot - hdrTop
+        val brandSplitX = hdrLeft + (hdrRight - hdrLeft) * 0.48f
+        val marksW = if (compact) 48f else 56f
+        val marksLeft = hdrRight - marksW
+
+        val brandRect = RectF(hdrLeft, hdrTop, brandSplitX - 4f, hdrBot)
+        canvas.drawRect(brandRect, paints.borderPaint)
+
+        val logoPad = if (compact) 4f else 5f
+        val logoSize = (hdrH - logoPad * 2f).coerceIn(22f, 44f)
+        val logoRect = RectF(
+            brandRect.left + logoPad,
+            brandRect.centerY() - logoSize * 0.5f,
+            brandRect.left + logoPad + logoSize,
+            brandRect.centerY() + logoSize * 0.5f
+        )
+        drawCoachingLogo(canvas, workspace, logoRect, paints.accentColor)
+
+        val orgName = workspace?.takeIf { it.isOrganisation && it.name.isNotBlank() }?.name
+            ?: "SCANSCORE FREE OMR"
+
+        val textAreaLeft = logoRect.right + 6f
+        val textAreaWidth = (brandRect.right - textAreaLeft - 4f).toInt().coerceAtLeast(60)
+        val orgFontSize = when {
+            compact -> if (orgName.length > 26) 8.8f else 10.2f
+            orgName.length > 32 -> 10.2f
+            orgName.length > 22 -> 11.6f
+            else -> 13.0f
+        }
+
+        val orgTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = paints.accentColor
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = orgFontSize
+        }
+        val staticLayout = StaticLayout.Builder
+            .obtain(orgName, 0, orgName.length, orgTextPaint, textAreaWidth)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setMaxLines(2)
+            .setLineSpacing(0f, 0.95f)
+            .build()
+
+        canvas.save()
+        canvas.translate(textAreaLeft, brandRect.top + if (compact) 3.5f else 6f)
+        staticLayout.draw(canvas)
+        val orgTextBottom = staticLayout.height.toFloat()
+        canvas.restore()
+
+        val subtitleY = (brandRect.top + (if (compact) 3.5f else 6f) + orgTextBottom + if (compact) 7f else 11f)
+            .coerceAtMost(brandRect.bottom - (if (compact) 4f else 12f))
+        val subBannerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = paints.accentColor
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = if (compact) 6.6f else 8.2f
+        }
+        canvas.drawText("OMR ANSWER SHEET", textAreaLeft, subtitleY, subBannerPaint)
+
+        if (!compact) {
+            val docLineY = (subtitleY + 9.5f).coerceAtMost(brandRect.bottom - 3f)
+            val docHintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.GRAY
+                textSize = 6.5f
+            }
+            canvas.drawLine(textAreaLeft, subtitleY + 2f, brandRect.right - 6f, subtitleY + 2f, paints.thinGrayPaint)
+            canvas.drawText("OFFICIAL DOCUMENT · SCANSCORE FREE", textAreaLeft, docLineY, docHintPaint)
+        }
+
+        // Metadata Card
+        val metaRect = RectF(brandSplitX, hdrTop, marksLeft - 4f, hdrBot)
+        canvas.drawRect(metaRect, paints.borderPaint)
+        val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date())
+        val metaRows = listOf(
+            "EXAM:" to exam.title.take(24),
+            "QUESTIONS:" to "${exam.questionCount} (${exam.optionCount} Opt)",
+            "SUBJECT:" to exam.subject.take(20),
+            "DATE / INFO:" to if (extraTag.isNotBlank()) "$dateStr • $extraTag" else dateStr
+        )
+        val metaRowStep = hdrH / 4.2f
+        metaRows.forEachIndexed { idx, (lbl, value) ->
+            val y = metaRect.top + metaRowStep * (idx + 0.85f)
+            canvas.drawText(lbl, metaRect.left + 5f, y, paints.metaLabelPaint)
+            paints.metaValPaint.textAlign = Paint.Align.RIGHT
+            canvas.drawText(value, metaRect.right - 5f, y, paints.metaValPaint)
+            paints.metaValPaint.textAlign = Paint.Align.LEFT
+        }
+
+        // Marks Box
+        val marksRect = RectF(marksLeft, hdrTop, hdrRight, hdrBot)
+        canvas.drawRect(marksRect, paints.borderPaint)
+        val marksBarH = if (compact) 10.5f else 13f
+        canvas.drawRect(marksRect.left, marksRect.top, marksRect.right, marksRect.top + marksBarH, paints.fillAccent)
+        paints.subHeaderPaint.textAlign = Paint.Align.CENTER
+        canvas.drawText("MARKS", marksRect.centerX(), marksRect.top + marksBarH - 2.3f, paints.subHeaderPaint)
+        paints.subHeaderPaint.textAlign = Paint.Align.LEFT
+    }
+
+    private fun drawQuestionRowsGrid(
+        canvas: Canvas,
+        sheetW: Float,
+        sheetH: Float,
+        gridStartX: Float,
+        gridColW: Float,
+        numOffset: Float,
+        layout: OmrTemplateLayout,
+        paints: SheetPaints
+    ) {
+        val colDivLight = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.rgb(226, 232, 240)
+            style = Paint.Style.STROKE
+            strokeWidth = 0.55f
+        }
+        val qNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textAlign = Paint.Align.RIGHT
+        }
+
+        for (row in layout.questionRows) {
+            val firstBubble = row.bubbles.first()
+            val r = firstBubble.radius * sheetW
+            val qTextSize = (r * 1.42f).coerceIn(5.6f, 9.2f)
+            qNumPaint.textSize = qTextSize
+
+            val colIdx = (row.questionNumber - 1) / layout.rowsPerColumn
+            val rowInCol = (row.questionNumber - 1) % layout.rowsPerColumn
+            val colStartX = gridStartX + colIdx * gridColW
+            val numX = colStartX + gridColW * numOffset
+            val cy = firstBubble.cy * sheetH
+
+            canvas.drawText("${row.questionNumber}.", numX, cy + qTextSize * 0.35f, qNumPaint)
+
+            paints.bubbleLabelPaint.textSize = (r * 0.96f).coerceIn(4.2f, 7.6f)
+            row.bubbles.forEachIndexed { optIdx, slot ->
+                val bx = slot.cx * sheetW
+                val by = slot.cy * sheetH
+                canvas.drawCircle(bx, by, r, paints.bubbleStroke)
+                canvas.drawText(
+                    ('A' + optIdx).toString(),
+                    bx,
+                    by + paints.bubbleLabelPaint.textSize * 0.35f,
+                    paints.bubbleLabelPaint
+                )
+            }
+
+            if (rowInCol % 5 == 4 && rowInCol + 1 < layout.rowsPerColumn && row.questionNumber < layout.spec.questionCount) {
+                val nextCy = layout.questionRows.getOrNull(row.questionNumber)?.bubbles?.firstOrNull()?.cy?.times(sheetH)
+                if (nextCy != null) {
+                    val divY = (cy + nextCy) * 0.5f
+                    canvas.drawLine(colStartX + 4f, divY, colStartX + gridColW - 4f, divY, colDivLight)
+                }
+            }
+        }
     }
 
     private fun resolveAccentColor(workspace: WorkspaceEntity?): Int {
         if (workspace == null || !workspace.isOrganisation) return DEFAULT_OMR_ROYAL_BLUE
         val hex = workspace.accentColorHex.toInt()
-        // If workspace still holds legacy default emerald without explicit selection, default OMR to Royal Blue
         return if (hex == 0xFF154738.toInt()) DEFAULT_OMR_ROYAL_BLUE else hex
     }
 
@@ -541,7 +735,6 @@ object OmrPdfGenerator {
                     val saveCount = canvas.save()
                     val clipPath = Path().apply { addOval(dst, Path.Direction.CW) }
                     canvas.clipPath(clipPath)
-                    // Center-crop square into circular logo slot
                     val side = minOf(bmp.width, bmp.height)
                     val srcX = (bmp.width - side) / 2
                     val srcY = (bmp.height - side) / 2
@@ -560,7 +753,6 @@ object OmrPdfGenerator {
             }
         }
 
-        // Built-in sharp circular emblem when no custom logo uploaded
         val fillCircle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = tintColor(accentColor, 0.88f) }
         val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = accentColor; style = Paint.Style.STROKE; strokeWidth = 1.2f
@@ -577,44 +769,47 @@ object OmrPdfGenerator {
         canvas.drawCircle(cx + s * 1.1f, cy + s * 0.9f, s * 0.65f, dotFill)
     }
 
-    private fun drawRegistrationFrame(canvas: Canvas, blackPaint: Paint) {
-        // Outer L-brackets set cleanly near page edge (>10pt white quiet zone around each corner square)
-        val fL = 0.012f * PAGE_W
-        val fT = 0.010f * PAGE_H
-        val fR = 0.988f * PAGE_W
-        val fB = 0.990f * PAGE_H
-        val arm = 0.068f * PAGE_W
-        val thick = 3.2f
+    private fun drawRegistrationFrame(
+        canvas: Canvas,
+        sheetW: Float,
+        sheetH: Float,
+        fTopFrac: Float,
+        fBotFrac: Float,
+        railTopFrac: Float,
+        railBotFrac: Float,
+        blackPaint: Paint
+    ) {
+        val fL = 0.012f * sheetW
+        val fT = fTopFrac * sheetH
+        val fR = 0.988f * sheetW
+        val fB = fBotFrac * sheetH
+        val arm = 0.068f * sheetW
+        val thick = 3.0f
 
-        // TL L-bracket
         canvas.drawRect(fL, fT, fL + arm, fT + thick, blackPaint)
         canvas.drawRect(fL, fT, fL + thick, fT + arm, blackPaint)
-        // TR L-bracket
         canvas.drawRect(fR - arm, fT, fR, fT + thick, blackPaint)
         canvas.drawRect(fR - thick, fT, fR, fT + arm, blackPaint)
-        // BR L-bracket
         canvas.drawRect(fR - arm, fB - thick, fR, fB, blackPaint)
         canvas.drawRect(fR - thick, fB - arm, fR, fB, blackPaint)
-        // BL L-bracket
         canvas.drawRect(fL, fB - thick, fL + arm, fB, blackPaint)
         canvas.drawRect(fL, fB - arm, fL + thick, fB, blackPaint)
 
-        // Timing rails strictly between [0.14..0.86] horizontally & [0.10..0.90] vertically
         val tickW = 7.5f
         val tickH = 4.0f
-        var fx = 0.14f
-        while (fx <= 0.85f) {
-            val x = fx * PAGE_W
-            canvas.drawRect(x, 0.015f * PAGE_H, x + tickW, 0.015f * PAGE_H + tickH, blackPaint)
-            canvas.drawRect(x, 0.985f * PAGE_H - tickH, x + tickW, 0.985f * PAGE_H, blackPaint)
+        var fx = 0.135f
+        while (fx <= 0.845f) {
+            val x = fx * sheetW
+            canvas.drawRect(x, railTopFrac * sheetH, x + tickW, railTopFrac * sheetH + tickH, blackPaint)
+            canvas.drawRect(x, railBotFrac * sheetH - tickH, x + tickW, railBotFrac * sheetH, blackPaint)
             fx += 0.048f
         }
-        var fy = 0.10f
-        while (fy <= 0.89f) {
-            val y = fy * PAGE_H
-            canvas.drawRect(0.016f * PAGE_W, y, 0.016f * PAGE_W + tickH, y + tickW, blackPaint)
-            canvas.drawRect(0.984f * PAGE_W - tickH, y, 0.984f * PAGE_W, y + tickW, blackPaint)
-            fy += 0.036f
+        var fy = 0.14f
+        while (fy <= 0.85f) {
+            val y = fy * sheetH
+            canvas.drawRect(0.015f * sheetW, y, 0.015f * sheetW + tickH, y + tickW, blackPaint)
+            canvas.drawRect(0.985f * sheetW - tickH, y, 0.985f * sheetW, y + tickW, blackPaint)
+            fy += if (sheetH < 500f) 0.072f else 0.036f
         }
     }
 }

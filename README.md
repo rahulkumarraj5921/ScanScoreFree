@@ -3,11 +3,12 @@
 An open, **100% free & offline** Android Studio (Kotlin + Jetpack Compose + Material 3) OMR answer sheet scanner, adaptive A4 OMR PDF generator, exam grader, analytics dashboard, and Report Studio — with **all paywalls, subscriptions, and credit limits completely removed**.
 
 **Developer:** Rahul Kumar Raj (`rahulkumarrajak592@gmail.com`)  
-**Version:** `1.5.0`
+**Version:** `1.6.0`
 
 ## All Features Unlocked (Zero Subscriptions, Zero Ads)
 - **Adaptive Space-Compressing A4 OMR Sheet PDF Generator** (`OmrPdfGenerator`):
-  - Automatically adapts header, student info/roll grid, and bubble row density across **50, 100, 150, and 200 objective questions** (`A–D` or `A–E`) in a crisp **4-column grid** (`50Q` compressed neatly onto the upper half with an Examiner Summary card + `Q. A B C D` headers and 5-row guides)
+  - **2-per-A4 Cut-Slip Layout (`<= 50` Q)**: Prints **2 independent Half-A4 (`595×421 pt`) student OMR slips** on 1 A4 sheet separated by a dashed center scissor cut line (`COPY 1/2` top + `COPY 2/2` bottom), each with full 4-corner registration marks, Logo, Roll/Set bubbles, 3 crisp question columns (`1–17 | 18–34 | 35–50`), and Examiner/Student signatures — scan cut half-sheets individually at any orientation (`0°`, `90°`, `180°`, `270°`)
+  - **Full A4 Density Compression (`100 / 150 / 200` Q)**: Automatically adapts spacing across **100, 150, and 200 objective questions** (`A–D` or `A–E`) on a single A4 page
   - Royal Blue & black high-contrast registration frame, L-brackets, timing rails, corner anchor squares, orientation finder dot, shaded student/roll boxes, light-slate printed option letters, and candidate/invigilator signatures
   - Supports **Hindi & English coaching names** with circular white-label coaching logo and customizable sheet accent color (`Royal Blue`, `Emerald`, `Crimson`, `Slate`)
 - **High-Accuracy, Fast On-Device OMR Scanner** (`CameraX` + `OmrVisionEngine`):

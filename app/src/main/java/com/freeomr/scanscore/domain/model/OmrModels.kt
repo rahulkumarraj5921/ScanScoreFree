@@ -198,7 +198,9 @@ data class OmrTemplateLayout(
     val setBubbles: List<BubbleSlot>,
     val questionRows: List<QuestionRowLayout>,
     val columnCount: Int,
-    val rowsPerColumn: Int
+    val rowsPerColumn: Int,
+    val isHalfSheet: Boolean = false,
+    val sheetAspectWOverH: Float = 595f / 842f
 )
 
 data class QuestionBubbleRead(

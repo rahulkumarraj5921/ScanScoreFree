@@ -141,14 +141,61 @@ class OmrVisionEngineTest {
 
     @Test
     fun `adaptive layout geometry never overlaps across 50, 100, 150, 200 questions`() {
-        listOf(50, 100, 150, 200).forEach { count ->
+        listOf(20, 50, 100, 150, 200).forEach { count ->
             val layout = OmrTemplateGeometry.computeLayout(OmrTemplateSpec(questionCount = count, optionCount = 5))
             assertEquals(count, layout.questionRows.size)
-            assertEquals(4, layout.columnCount)
-            assertTrue(layout.questionRows.first().bubbles.first().cy > layout.candidateSectionBottomY + 0.01f)
             assertTrue(layout.questionRows.last().bubbles.first().cy < 0.92f)
             if (count <= 50) {
-                assertTrue("50Q compact 4-col grid should fit neatly in upper ~68%", layout.questionRows.last().bubbles.first().cy < 0.70f)
+                assertTrue("Expected half-sheet mode for $count Q", layout.isHalfSheet)
+                assertEquals(3, layout.columnCount)
+                val maxRollX = layout.rollColumns.flatten().maxOf { it.cx + it.radius }
+                val minQBoxX = layout.questionRows.first().bubbles.first().cx - layout.questionRows.first().bubbles.first().radius
+                assertTrue("Half-sheet Roll columns ($maxRollX) must stay cleanly left of Questions ($minQBoxX)", maxRollX < minQBoxX)
+                assertTrue(layout.questionRows.first().bubbles.first().cy > layout.headerBottomY + 0.02f)
+            } else {
+                assertTrue(!layout.isHalfSheet)
+                assertEquals(4, layout.columnCount)
+                assertTrue(layout.questionRows.first().bubbles.first().cy > layout.candidateSectionBottomY + 0.01f)
+            }
+        }
+    }
+
+    @Test
+    fun `scans cut half-A4 50Q sheet cleanly across 0, 90, 180, and 270 degree orientations`() {
+        val spec = OmrTemplateSpec(questionCount = 50, optionCount = 4, rollDigits = 6, setCount = 4)
+        val expectedRoll = "481209"
+        val answers = (1..50).associateWith { q ->
+            when (q) {
+                12 -> listOf(1, 3) // multi-mark B & D
+                33 -> emptyList()  // blank
+                else -> listOf((q * 3) % 4)
+            }
+        }
+        listOf(0, 90, 180, 270).forEach { angle ->
+            val (pixels, w, h) = renderSyntheticSheet(
+                spec = spec,
+                rollDigitsStr = expectedRoll,
+                setIndex = 1, // Set B
+                answers = answers,
+                skewX = 10f,
+                skewY = 8f,
+                rotate180 = false,
+                shadowGradient = true,
+                simulatedPrintedLetters = true,
+                rotateDegrees = angle
+            )
+            val result = OmrVisionEngine.analyze(pixels, w, h, spec, produceWarpedImage = true)
+            assertTrue("Expected 50Q half-sheet scan success at ${angle}°: ${result.errorMessage}", result.success)
+            assertEquals("Warped width mismatch at ${angle}°", OmrVisionEngine.HALF_WARPED_WIDTH, result.warpedWidth)
+            assertEquals("Warped height mismatch at ${angle}°", OmrVisionEngine.HALF_WARPED_HEIGHT, result.warpedHeight)
+            assertEquals("Roll mismatch at ${angle}°", expectedRoll, result.rollNumber)
+            assertEquals("Set mismatch at ${angle}°", "B", result.detectedSetCode)
+            assertEquals(BubbleState.MULTI, result.questionReads[11].state)
+            assertEquals(BubbleState.EMPTY, result.questionReads[32].state)
+            for (q in 1..50) {
+                if (q != 12 && q != 33) {
+                    assertEquals("Mismatch at ${angle}° Q$q", (q * 3) % 4, result.questionReads[q - 1].selectedOption)
+                }
             }
         }
     }
@@ -279,12 +326,13 @@ class OmrVisionEngineTest {
         shadowGradient: Boolean,
         bubbleFillColor: Int = 0xFF1E293B.toInt(),
         simulatedPrintedLetters: Boolean = false,
-        partialExtraMarks: Map<Int, Int> = emptyMap()
+        partialExtraMarks: Map<Int, Int> = emptyMap(),
+        rotateDegrees: Int = if (rotate180) 180 else 0
     ): Triple<IntArray, Int, Int> {
-        val w = 850
-        val h = 1203
-        val sheet = IntArray(w * h) { 0xFFFDFDFD.toInt() }
         val layout = OmrTemplateGeometry.computeLayout(spec)
+        val w = if (layout.isHalfSheet) 900 else 850
+        val h = if (layout.isHalfSheet) 637 else 1203
+        val sheet = IntArray(w * h) { 0xFFFDFDFD.toInt() }
 
         fun drawRect(cxNorm: Float, cyNorm: Float, sideNorm: Float, color: Int) {
             val half = (sideNorm * w * 0.5f).roundToInt()
@@ -408,19 +456,42 @@ class OmrVisionEngineTest {
             }
         }
 
-        // Optional 180 rotation
-        var workSheet = sheet
-        if (rotate180) {
-            workSheet = IntArray(w * h) { idx -> sheet[w * h - 1 - idx] }
+        // Arbitrary 0/90/180/270 degree rotation
+        val effectiveRot = if (rotate180 && rotateDegrees == 0) 180 else ((rotateDegrees % 360) + 360) % 360
+        val rotW: Int
+        val rotH: Int
+        val workSheet: IntArray
+        when (effectiveRot) {
+            90 -> {
+                rotW = h; rotH = w
+                workSheet = IntArray(rotW * rotH)
+                for (ry in 0 until rotH) for (rx in 0 until rotW) {
+                    workSheet[ry * rotW + rx] = sheet[(h - 1 - rx) * w + ry]
+                }
+            }
+            180 -> {
+                rotW = w; rotH = h
+                workSheet = IntArray(w * h) { idx -> sheet[w * h - 1 - idx] }
+            }
+            270 -> {
+                rotW = h; rotH = w
+                workSheet = IntArray(rotW * rotH)
+                for (ry in 0 until rotH) for (rx in 0 until rotW) {
+                    workSheet[ry * rotW + rx] = sheet[rx * w + (w - 1 - ry)]
+                }
+            }
+            else -> {
+                rotW = w; rotH = h; workSheet = sheet
+            }
         }
 
         if (skewX == 0f && skewY == 0f) {
-            return Triple(workSheet, w, h)
+            return Triple(workSheet, rotW, rotH)
         }
 
         // Place sheet inside slightly larger dark background canvas with perspective skew
-        val outW = w + 120
-        val outH = h + 140
+        val outW = rotW + 120
+        val outH = rotH + 140
         val dstPts = listOf(
             PerspectiveMath.Point2D(60f + skewX, 70f),
             PerspectiveMath.Point2D(outW - 60f - skewX, 70f + skewY),
@@ -429,9 +500,9 @@ class OmrVisionEngineTest {
         )
         val srcPts = listOf(
             PerspectiveMath.Point2D(0f, 0f),
-            PerspectiveMath.Point2D((w - 1).toFloat(), 0f),
-            PerspectiveMath.Point2D((w - 1).toFloat(), (h - 1).toFloat()),
-            PerspectiveMath.Point2D(0f, (h - 1).toFloat())
+            PerspectiveMath.Point2D((rotW - 1).toFloat(), 0f),
+            PerspectiveMath.Point2D((rotW - 1).toFloat(), (rotH - 1).toFloat()),
+            PerspectiveMath.Point2D(0f, (rotH - 1).toFloat())
         )
         val hDstToSrc = PerspectiveMath.solveHomography(dstPts, srcPts)!!
         val warped = IntArray(outW * outH) { 0xFF334155.toInt() }
@@ -441,8 +512,8 @@ class OmrVisionEngineTest {
                 PerspectiveMath.project(hDstToSrc, x.toFloat(), y.toFloat(), pt)
                 val sx = pt[0].roundToInt()
                 val sy = pt[1].roundToInt()
-                if (sx in 0 until w && sy in 0 until h) {
-                    warped[y * outW + x] = workSheet[sy * w + sx]
+                if (sx in 0 until rotW && sy in 0 until rotH) {
+                    warped[y * outW + x] = workSheet[sy * rotW + sx]
                 }
             }
         }

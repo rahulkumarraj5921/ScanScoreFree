@@ -260,7 +260,7 @@ fun ScanResultScreen(
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .aspectRatio(595f / 842f)
+                                    .aspectRatio(layout.sheetAspectWOverH)
                                     .clip(RoundedCornerShape(10.dp))
                                     .border(1.dp, ScanColors.BorderSage, RoundedCornerShape(10.dp))
                             ) {

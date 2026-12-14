@@ -90,7 +90,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val pendingPreviewScan: StateFlow<ScanResultEntity?> = _pendingPreviewScan.asStateFlow()
 
     init {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             repository.ensureSeeded()
         }
     }
@@ -122,7 +122,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun duplicateExam(exam: ExamEntity) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             val copyConfig = exam.toDomain().copy(
                 id = 0L,
                 title = "${exam.title} (Copy)",
@@ -143,7 +143,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteExam(exam: ExamEntity) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             repository.deleteExam(exam)
             _statusMessage.value = "Exam deleted"
         }
@@ -156,7 +156,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         topicTags: Map<Int, String>,
         onDone: () -> Unit = {}
     ) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             repository.saveAnswerKey(examId, setCode, answers, topicTags)
             _statusMessage.value = "Answer key (Set $setCode) saved & sheets re-graded"
             onDone()
@@ -172,7 +172,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleCancelQuestion(examId: Long, questionNumber: Int, mode: CancelMode?) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             repository.updateQuestionCancellation(examId, questionNumber, mode)
             _statusMessage.value = if (mode == null) {
                 "Q$questionNumber restored"
@@ -224,7 +224,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         studentName: String? = null
     ) {
         val draft = _pendingPreviewScan.value ?: return
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             val updated = repository.updateDraftScanCorrection(draft, rollNumber, setCode, markedOptions, studentName)
             if (updated != null) {
                 _pendingPreviewScan.value = updated
@@ -240,21 +240,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         markedOptions: Map<Int, List<Int>>? = null,
         studentName: String? = null
     ) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             repository.updateScanCorrection(scanId, rollNumber, setCode, markedOptions, studentName)
             _statusMessage.value = "Scan updated & score recalculated"
         }
     }
 
     fun deleteScanResult(scan: ScanResultEntity) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             repository.deleteScanResult(scan)
             _statusMessage.value = "Scanned sheet removed"
         }
     }
 
     fun markRollAbsent(examId: Long, rollNumber: String, name: String) {
-        viewModelScope.launch {
+        viewModelScope.launch(safeHandler) {
             repository.markRollAbsent(examId, rollNumber, name)
             _statusMessage.value = "Roll $rollNumber marked absent"
         }
@@ -277,23 +277,29 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val outFile = File(dir, "org_logo_${System.currentTimeMillis()}.png")
                         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                         context.contentResolver.openInputStream(logoUri)?.use { BitmapFactory.decodeStream(it, null, bounds) }
-                        var sample = 1
-                        val rawMax = max(bounds.outWidth, bounds.outHeight)
-                        while (rawMax / (sample * 2) >= 512) sample *= 2
-                        val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
-                        val decoded = context.contentResolver.openInputStream(logoUri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
-                        if (decoded != null) {
-                            val curMax = max(decoded.width, decoded.height).coerceAtLeast(1)
-                            val scaled = if (curMax > 512) {
-                                val r = 512f / curMax
-                                Bitmap.createScaledBitmap(decoded, max(64, (decoded.width * r).roundToInt()), max(64, (decoded.height * r).roundToInt()), true)
-                            } else decoded
-                            FileOutputStream(outFile).use { output ->
-                                scaled.compress(Bitmap.CompressFormat.PNG, 92, output)
-                            }
-                            if (scaled != decoded) scaled.recycle()
-                            decoded.recycle()
-                            outFile.absolutePath
+                        if (bounds.outWidth > 0 && bounds.outHeight > 0) {
+                            var sample = 1
+                            val rawMax = max(bounds.outWidth, bounds.outHeight)
+                            while (rawMax / (sample * 2) >= 512) sample *= 2
+                            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sample }
+                            val decoded = context.contentResolver.openInputStream(logoUri)?.use { BitmapFactory.decodeStream(it, null, decodeOpts) }
+                            if (decoded != null) {
+                                var scaled: Bitmap? = null
+                                try {
+                                    val curMax = max(decoded.width, decoded.height).coerceAtLeast(1)
+                                    scaled = if (curMax > 512) {
+                                        val r = 512f / curMax
+                                        Bitmap.createScaledBitmap(decoded, max(64, (decoded.width * r).roundToInt()), max(64, (decoded.height * r).roundToInt()), true)
+                                    } else decoded
+                                    FileOutputStream(outFile).use { output ->
+                                        scaled.compress(Bitmap.CompressFormat.PNG, 92, output)
+                                    }
+                                    outFile.absolutePath
+                                } finally {
+                                    if (scaled != null && scaled !== decoded && !scaled.isRecycled) scaled.recycle()
+                                    if (!decoded.isRecycled) decoded.recycle()
+                                }
+                            } else savedLogoPath
                         } else savedLogoPath
                     }.getOrDefault(savedLogoPath)
                 }

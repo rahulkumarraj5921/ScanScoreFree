@@ -44,6 +44,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.freeomr.scanscore.domain.model.ClassAnalysisSummary
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -134,6 +135,17 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
     val pendingPreviewScan by vm.pendingPreviewScan.collectAsStateWithLifecycle()
     val statusMsg by vm.statusMessage.collectAsStateWithLifecycle()
     val rootScope = rememberCoroutineScope()
+    val navSafeHandler = remember {
+        CoroutineExceptionHandler { _, throwable ->
+            vm.showMessage("Action failed safely: ${throwable.localizedMessage ?: "Unexpected error"}")
+        }
+    }
+
+    fun safePopBackStack() {
+        if (navController.previousBackStackEntry != null) {
+            navController.popBackStack()
+        }
+    }
 
     LaunchedEffect(statusMsg) {
         statusMsg?.let {
@@ -274,10 +286,10 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                     val examEntity by vm.observeExam(examId).collectAsStateWithLifecycle(initialValue = null)
                     AddExamScreen(
                         existingExam = if (examId > 0L) examEntity else null,
-                        onBack = { navController.popBackStack() },
+                        onBack = { safePopBackStack() },
                         onSave = { config ->
                             vm.saveExam(config) { savedId ->
-                                navController.popBackStack()
+                                safePopBackStack()
                                 if (examId == 0L) {
                                     navController.navigate(Routes.answerKey(savedId))
                                 }
@@ -299,12 +311,12 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                             existingKeys = keys,
                             scannedKeyAnswers = scannedKeyHolder,
                             onConsumeScannedKey = { vm.consumeScannedKeyAnswers() },
-                            onBack = { navController.popBackStack() },
+                            onBack = { safePopBackStack() },
                             onScanKeySheet = { navController.navigate(Routes.scanner(examId, keyMode = true)) },
                             onToggleCancelQuestion = { qNum, mode -> vm.toggleCancelQuestion(examId, qNum, mode) },
                             onSaveKey = { setCode, ans, topics ->
                                 vm.saveAnswerKey(examId, setCode, ans, topics) {
-                                    navController.popBackStack()
+                                    safePopBackStack()
                                 }
                             }
                         )
@@ -328,14 +340,16 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                             isKeyScanMode = keyMode,
                             pendingDraft = pendingPreviewScan?.takeIf { it.examId == examId },
                             savedExamCount = savedExamCount,
-                            onBack = { navController.popBackStack() },
+                            onBack = { safePopBackStack() },
                             onPreparePreviewScan = { read -> vm.prepareScanPreview(examId, read) },
                             onSaveBatchScan = { read -> vm.saveOmrScan(examId, read) },
                             onCommitPendingScan = { vm.commitPendingPreviewScan() },
                             onDiscardPendingScan = { vm.discardPendingPreviewScan() },
                             onKeyScanned = { parsed -> vm.setScannedKeyAnswers(parsed) },
                             onOpenScanResult = { scanId ->
-                                navController.navigate(Routes.scanResult(examId, scanId))
+                                navController.navigate(Routes.scanResult(examId, scanId)) {
+                                    launchSingleTop = true
+                                }
                             }
                         )
                     }
@@ -360,36 +374,54 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                         if (liveScan != null) cachedScan = liveScan
                     }
                     val shownScan = liveScan ?: cachedScan
-                    if (examEntity != null && shownScan != null) {
+                    val currentExam = examEntity
+                    var isCommitting by remember { mutableStateOf(false) }
+                    if (currentExam != null && shownScan != null) {
                         ScanResultScreen(
-                            examEntity = examEntity!!,
+                            examEntity = currentExam,
                             scanEntity = shownScan,
                             answerKeys = keys,
-                            onClose = { navController.popBackStack() },
+                            onClose = { safePopBackStack() },
                             onSaveDraft = if (activeSavedId == 0L) {
                                 {
-                                    rootScope.launch {
-                                        val saved = vm.commitPendingPreviewScan()
-                                        if (saved != null) {
-                                            activeSavedId = saved.id
+                                    if (!isCommitting) {
+                                        isCommitting = true
+                                        rootScope.launch(navSafeHandler) {
+                                            try {
+                                                val saved = vm.commitPendingPreviewScan()
+                                                if (saved != null) {
+                                                    activeSavedId = saved.id
+                                                }
+                                            } finally {
+                                                isCommitting = false
+                                            }
                                         }
                                     }
                                 }
                             } else null,
                             onRescan = {
-                                if (activeSavedId == 0L) {
-                                    vm.discardPendingPreviewScan()
+                                if (!isCommitting) {
+                                    if (activeSavedId == 0L) {
+                                        vm.discardPendingPreviewScan()
+                                    }
+                                    safePopBackStack()
                                 }
-                                navController.popBackStack()
                             },
                             onNextStudent = {
                                 if (activeSavedId == 0L) {
-                                    rootScope.launch {
-                                        vm.commitPendingPreviewScan()
-                                        navController.popBackStack()
+                                    if (!isCommitting) {
+                                        isCommitting = true
+                                        rootScope.launch(navSafeHandler) {
+                                            try {
+                                                vm.commitPendingPreviewScan()
+                                                safePopBackStack()
+                                            } finally {
+                                                isCommitting = false
+                                            }
+                                        }
                                     }
                                 } else {
-                                    navController.popBackStack()
+                                    safePopBackStack()
                                 }
                             },
                             onUpdateScan = { roll, setCode, marked, name ->
@@ -423,7 +455,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                             examEntity = exam,
                             scans = scans,
                             analysis = analysis,
-                            onBack = { navController.popBackStack() },
+                            onBack = { safePopBackStack() },
                             onOpenReportStudio = { scanId ->
                                 navController.navigate(Routes.reportStudio(examId, scanId))
                             },
@@ -456,7 +488,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                             scans = scans,
                             workspace = currentWorkspace,
                             initialScanId = if (scanIdArg > 0L) scanIdArg else null,
-                            onClose = { navController.popBackStack() },
+                            onClose = { safePopBackStack() },
                             onEditOrg = { navController.navigate(Routes.MANAGE_ORG) },
                             onGeneratePdf = { opts, audience, selScan ->
                                 vm.generateAndOpenReportPdf(
@@ -476,7 +508,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                     val orgWorkspace = workspaces.firstOrNull { it.isOrganisation }
                     ManageOrgScreen(
                         orgWorkspace = orgWorkspace,
-                        onBack = { navController.popBackStack() },
+                        onBack = { safePopBackStack() },
                         onSaveOrg = { name, tagline, accentHex, logoUri ->
                             vm.saveWorkspaceBranding(name, tagline, accentHex, logoUri, context)
                         }
@@ -484,7 +516,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                 }
 
                 composable(Routes.SCAN_TIPS) {
-                    ScanTipsScreen(onBack = { navController.popBackStack() })
+                    ScanTipsScreen(onBack = { safePopBackStack() })
                 }
             }
         }

@@ -32,6 +32,13 @@ object ShareAndExportHelper {
         )
     }
 
+    private fun launchChooser(context: Context, intent: Intent, title: String) {
+        val chooser = Intent.createChooser(intent, title).apply {
+            if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+    }
+
     fun shareFile(context: Context, file: File, mimeType: String, title: String) {
         runCatching {
             val uri = uriForFile(context, file)
@@ -40,18 +47,18 @@ object ShareAndExportHelper {
                 putExtra(Intent.EXTRA_STREAM, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
-            context.startActivity(Intent.createChooser(intent, title))
+            launchChooser(context, intent, title)
         }
     }
 
     fun openOrPrintPdf(context: Context, file: File) {
-        val uri = uriForFile(context, file)
-        val intent = Intent(Intent.ACTION_VIEW).apply {
-            setDataAndType(uri, "application/pdf")
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
         runCatching {
-            context.startActivity(Intent.createChooser(intent, "Open or Print PDF"))
+            val uri = uriForFile(context, file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/pdf")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            launchChooser(context, intent, "Open or Print PDF")
         }.onFailure {
             shareFile(context, file, "application/pdf", "Share PDF")
         }
@@ -78,7 +85,7 @@ object ShareAndExportHelper {
                 type = "text/plain"
                 putExtra(Intent.EXTRA_TEXT, message)
             }
-            context.startActivity(Intent.createChooser(intent, "Share Scorecard via WhatsApp / Message"))
+            launchChooser(context, intent, "Share Scorecard via WhatsApp / Message")
         }
     }
 

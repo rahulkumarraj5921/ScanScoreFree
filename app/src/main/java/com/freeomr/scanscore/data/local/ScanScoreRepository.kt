@@ -13,6 +13,8 @@ import com.freeomr.scanscore.domain.omr.OfflineMcqEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
@@ -21,6 +23,7 @@ class ScanScoreRepository(
     private val context: Context,
     private val db: ScanScoreDatabase
 ) {
+    private val seedMutex = Mutex()
     val workspaces: Flow<List<WorkspaceEntity>> = db.workspaceDao().observeAll()
     val allExams: Flow<List<ExamEntity>> = db.examDao().observeAll()
     val allAnswerKeys: Flow<List<AnswerKeyEntity>> = db.answerKeyDao().observeAll()
@@ -61,17 +64,21 @@ class ScanScoreRepository(
         db.scanResultDao().observeByRollNumber(rollNumber)
 
     suspend fun ensureSeeded() {
-        withContext(Dispatchers.IO) {
-            if (db.workspaceDao().getAll().isEmpty()) {
-                db.workspaceDao().insert(
-                    WorkspaceEntity(id = 1L, name = "Personal", isOrganisation = false, tagline = "My Teaching Workspace")
-                )
-                db.workspaceDao().insert(
-                    WorkspaceEntity(id = 2L, name = "My Coaching / School", isOrganisation = true, tagline = "Excellence Through Assessment")
-                )
-            }
-            if (db.mcqItemDao().getAll().isEmpty()) {
-                db.mcqItemDao().insertAll(OfflineMcqEngine.starterQuestionBank().map { McqItemEntity.fromDomain(it) })
+        seedMutex.withLock {
+            withContext(Dispatchers.IO) {
+                db.withTransaction {
+                    if (db.workspaceDao().getAll().isEmpty()) {
+                        db.workspaceDao().insert(
+                            WorkspaceEntity(id = 1L, name = "Personal", isOrganisation = false, tagline = "My Teaching Workspace")
+                        )
+                        db.workspaceDao().insert(
+                            WorkspaceEntity(id = 2L, name = "My Coaching / School", isOrganisation = true, tagline = "Excellence Through Assessment")
+                        )
+                    }
+                    if (db.mcqItemDao().getAll().isEmpty()) {
+                        db.mcqItemDao().insertAll(OfflineMcqEngine.starterQuestionBank().map { McqItemEntity.fromDomain(it) })
+                    }
+                }
             }
         }
     }
@@ -425,9 +432,10 @@ class ScanScoreRepository(
         return runCatching {
             val dir = File(context.filesDir, "scans").apply { mkdirs() }
             val file = File(dir, "scan_${System.currentTimeMillis()}.jpg")
-            bmp = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+            val createdBmp = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
+            bmp = createdBmp
             FileOutputStream(file).use { out ->
-                bmp!!.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                createdBmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
             }
             file.absolutePath
         }.getOrDefault("").also {

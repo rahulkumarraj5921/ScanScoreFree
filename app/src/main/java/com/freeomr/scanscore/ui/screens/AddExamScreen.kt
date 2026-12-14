@@ -383,7 +383,7 @@ fun AddExamScreen(
                             ) {
                                 OutlinedTextField(
                                     value = sec.name,
-                                    onValueChange = { sections[idx] = sec.copy(name = it, subjectTag = it) },
+                                    onValueChange = { if (idx in sections.indices) sections[idx] = sec.copy(name = it, subjectTag = it) },
                                     label = { Text("Subject") },
                                     singleLine = true,
                                     modifier = Modifier.weight(1.4f)
@@ -392,7 +392,7 @@ fun AddExamScreen(
                                     value = sec.startQuestion.toString(),
                                     onValueChange = {
                                         val s = it.toIntOrNull() ?: 1
-                                        sections[idx] = sec.copy(startQuestion = s)
+                                        if (idx in sections.indices) sections[idx] = sec.copy(startQuestion = s)
                                     },
                                     label = { Text("From") },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -403,14 +403,14 @@ fun AddExamScreen(
                                     value = sec.endQuestion.toString(),
                                     onValueChange = {
                                         val e = it.toIntOrNull() ?: sec.startQuestion
-                                        sections[idx] = sec.copy(endQuestion = e)
+                                        if (idx in sections.indices) sections[idx] = sec.copy(endQuestion = e)
                                     },
                                     label = { Text("To") },
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                     singleLine = true,
                                     modifier = Modifier.weight(0.7f)
                                 )
-                                IconButton(onClick = { sections.removeAt(idx) }) {
+                                IconButton(onClick = { if (idx in sections.indices) sections.removeAt(idx) }) {
                                     Icon(Icons.Rounded.Delete, contentDescription = "Remove", tint = ScanColors.WrongRed)
                                 }
                             }

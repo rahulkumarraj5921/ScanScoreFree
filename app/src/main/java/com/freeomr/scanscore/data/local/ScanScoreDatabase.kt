@@ -4,11 +4,6 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
-import androidx.sqlite.db.SupportSQLiteDatabase
-import com.freeomr.scanscore.domain.omr.OfflineMcqEngine
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
 
 @Database(
     entities = [
@@ -44,45 +39,8 @@ abstract class ScanScoreDatabase : RoomDatabase() {
                     "scanscore_free.db"
                 )
                     .setJournalMode(JournalMode.WRITE_AHEAD_LOGGING)
-                    .addCallback(object : Callback() {
-                        override fun onCreate(db: SupportSQLiteDatabase) {
-                            super.onCreate(db)
-                            CoroutineScope(Dispatchers.IO).launch {
-                                INSTANCE?.let { database ->
-                                    seedInitialData(database)
-                                }
-                            }
-                        }
-                    })
                     .build()
                     .also { INSTANCE = it }
-            }
-        }
-
-        private suspend fun seedInitialData(db: ScanScoreDatabase) {
-            if (db.workspaceDao().getAll().isEmpty()) {
-                db.workspaceDao().insert(
-                    WorkspaceEntity(
-                        id = 1L,
-                        name = "Personal",
-                        isOrganisation = false,
-                        tagline = "My Teaching Workspace"
-                    )
-                )
-                db.workspaceDao().insert(
-                    WorkspaceEntity(
-                        id = 2L,
-                        name = "My Coaching / School",
-                        isOrganisation = true,
-                        tagline = "Excellence Through Assessment"
-                    )
-                )
-            }
-            if (db.mcqItemDao().getAll().isEmpty()) {
-                val starter = OfflineMcqEngine.starterQuestionBank().map {
-                    McqItemEntity.fromDomain(it)
-                }
-                db.mcqItemDao().insertAll(starter)
             }
         }
     }

@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageFormat
 import android.graphics.Matrix
 import android.media.AudioManager
 import android.media.ToneGenerator
@@ -21,6 +22,9 @@ import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.AspectRatioStrategy
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import java.util.concurrent.TimeUnit
@@ -55,7 +59,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -128,10 +132,14 @@ import com.freeomr.scanscore.domain.omr.OmrVisionEngine
 import com.freeomr.scanscore.ui.components.StatusPill
 import com.freeomr.scanscore.ui.theme.ScanColors
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlin.math.max
 import kotlin.math.roundToInt
 
@@ -195,24 +203,40 @@ fun ScannerScreen(
     val currentPendingDraft by rememberUpdatedState(pendingDraft)
     val currentAutoEnabled by rememberUpdatedState(autoCaptureEnabled)
     val currentProcessing by rememberUpdatedState(isProcessingCapture)
+    val currentScanProblemDialog by rememberUpdatedState(scanProblemDialog)
 
     var cameraRef by remember { mutableStateOf<Camera?>(null) }
     var imageCaptureRef by remember { mutableStateOf<ImageCapture?>(null) }
+    val cameraProviderRef = remember { AtomicReference<ProcessCameraProvider?>(null) }
+    val imageAnalysisRef = remember { AtomicReference<ImageAnalysis?>(null) }
+    val isDisposed = remember { AtomicBoolean(false) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
+    val guardedAnalysisExecutor = remember {
+        Executor { runnable ->
+            if (!isDisposed.get() && !analysisExecutor.isShutdown) {
+                runCatching { analysisExecutor.execute(runnable) }
+            }
+        }
+    }
     val isAnalyzing = remember { AtomicBoolean(false) }
     val toneGenerator = remember {
         runCatching { ToneGenerator(AudioManager.STREAM_NOTIFICATION, 75) }.getOrNull()
     }
 
     fun playConfirmationBeep() {
-        if (soundEnabled) {
+        if (soundEnabled && !isDisposed.get()) {
             runCatching { toneGenerator?.startTone(ToneGenerator.TONE_PROP_ACK, 120) }
         }
     }
 
     DisposableEffect(Unit) {
         onDispose {
-            analysisExecutor.shutdown()
+            isDisposed.set(true)
+            runCatching { imageAnalysisRef.getAndSet(null)?.clearAnalyzer() }
+            runCatching { cameraProviderRef.getAndSet(null)?.unbindAll() }
+            cameraRef = null
+            imageCaptureRef = null
+            runCatching { analysisExecutor.shutdownNow() }
             runCatching { toneGenerator?.release() }
         }
     }
@@ -317,45 +341,72 @@ fun ScannerScreen(
 
     fun triggerShutterCapture(fromAutoLock: Boolean = false) {
         val capture = imageCaptureRef ?: return
-        if (isProcessingCapture || pendingDraft != null || scanProblemDialog != null) return
+        if (isDisposed.get() || isProcessingCapture || pendingDraft != null || scanProblemDialog != null) return
         lastScanWasFromGallery = false
         isProcessingCapture = true
-        capture.takePicture(
-            ContextCompat.getMainExecutor(context),
-            object : ImageCapture.OnImageCapturedCallback() {
-                override fun onCaptureSuccess(image: ImageProxy) {
-                    scope.launch {
-                        try {
-                            val bmp = withContext(Dispatchers.Default) { imageProxyToRotatedBitmap(image, maxDim = 1600) }
-                            if (bmp != null) {
-                                try {
-                                    processBitmapAndGrade(bmp, showErrorDialog = !fromAutoLock)
-                                } finally {
-                                    if (!bmp.isRecycled) bmp.recycle()
-                                }
-                            } else {
-                                statusTip = "Capture failed, try again"
-                                if (!fromAutoLock) {
-                                    scanProblemDialog = "Camera Capture Failed" to "Could not decode the camera frame cleanly. Hold the phone steady in good light and try again."
-                                }
-                            }
-                        } finally {
-                            image.close()
+        runCatching {
+            capture.takePicture(
+                ContextCompat.getMainExecutor(context),
+                object : ImageCapture.OnImageCapturedCallback() {
+                    override fun onCaptureSuccess(image: ImageProxy) {
+                        if (isDisposed.get() || !scope.isActive) {
+                            runCatching { image.close() }
                             isProcessingCapture = false
+                            return
+                        }
+                        scope.launch {
+                            var bmp: Bitmap? = null
+                            try {
+                                bmp = withContext(Dispatchers.Default + NonCancellable) {
+                                    try {
+                                        imageProxyToRotatedBitmap(image, maxDim = 1600)
+                                    } finally {
+                                        runCatching { image.close() }
+                                    }
+                                }
+                                if (!isDisposed.get() && bmp != null) {
+                                    processBitmapAndGrade(bmp, showErrorDialog = !fromAutoLock)
+                                } else if (!isDisposed.get()) {
+                                    statusTip = "Capture failed, try again"
+                                    if (!fromAutoLock) {
+                                        scanProblemDialog = "Camera Capture Failed" to "Could not decode the camera frame cleanly. Hold the phone steady in good light and try again."
+                                    }
+                                }
+                            } catch (t: Throwable) {
+                                if (!isDisposed.get() && !fromAutoLock) {
+                                    val msg = t.localizedMessage ?: "Low memory or camera frame error. Try again."
+                                    statusTip = msg
+                                    scanProblemDialog = "Camera Capture Error" to msg
+                                }
+                            } finally {
+                                runCatching { image.close() }
+                                val recycledTarget = bmp
+                                if (recycledTarget != null && !recycledTarget.isRecycled) {
+                                    recycledTarget.recycle()
+                                }
+                                isProcessingCapture = false
+                            }
+                        }
+                    }
+
+                    override fun onError(exception: ImageCaptureException) {
+                        isProcessingCapture = false
+                        if (!isDisposed.get()) {
+                            val err = "Capture error: ${exception.message ?: "Camera busy"}"
+                            statusTip = err
+                            if (!fromAutoLock) {
+                                scanProblemDialog = "Camera Error" to err
+                            }
                         }
                     }
                 }
-
-                override fun onError(exception: ImageCaptureException) {
-                    isProcessingCapture = false
-                    val err = "Capture error: ${exception.message ?: "Camera busy"}"
-                    statusTip = err
-                    if (!fromAutoLock) {
-                        scanProblemDialog = "Camera Error" to err
-                    }
-                }
+            )
+        }.onFailure { err ->
+            isProcessingCapture = false
+            if (!isDisposed.get() && !fromAutoLock) {
+                scanProblemDialog = "Camera Unavailable" to (err.localizedMessage ?: "Could not capture photo.")
             }
-        )
+        }
     }
 
     val laserTransition = rememberInfiniteTransition(label = "scannerLaser")
@@ -385,12 +436,14 @@ fun ScannerScreen(
                         )
                         scaleType = PreviewView.ScaleType.FILL_CENTER
                         setOnTouchListener { view, event ->
-                            if (event.action == MotionEvent.ACTION_UP) {
-                                val pt = meteringPointFactory.createPoint(event.x, event.y)
-                                val action = FocusMeteringAction.Builder(pt, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
-                                    .setAutoCancelDuration(3, TimeUnit.SECONDS)
-                                    .build()
-                                runCatching { cameraRef?.cameraControl?.startFocusAndMetering(action) }
+                            if (event.action == MotionEvent.ACTION_UP && view.width > 0 && view.height > 0) {
+                                runCatching {
+                                    val pt = meteringPointFactory.createPoint(event.x, event.y)
+                                    val action = FocusMeteringAction.Builder(pt, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
+                                        .setAutoCancelDuration(3, TimeUnit.SECONDS)
+                                        .build()
+                                    cameraRef?.cameraControl?.startFocusAndMetering(action)
+                                }
                                 view.performClick()
                             }
                             true
@@ -398,21 +451,38 @@ fun ScannerScreen(
                     }
                     val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                     cameraProviderFuture.addListener({
-                        val cameraProvider = cameraProviderFuture.get()
+                        if (isDisposed.get()) return@addListener
+                        val cameraProvider = runCatching { cameraProviderFuture.get() }.getOrNull() ?: return@addListener
+                        cameraProviderRef.set(cameraProvider)
                         val preview = Preview.Builder().build().also {
                             it.surfaceProvider = previewView.surfaceProvider
                         }
+                        val captureSelector = ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                            .setResolutionStrategy(
+                                ResolutionStrategy(android.util.Size(1600, 1200), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
+                            )
+                            .build()
                         val capture = ImageCapture.Builder()
                             .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                            .setResolutionSelector(captureSelector)
                             .build()
                         imageCaptureRef = capture
 
+                        val analysisSelector = ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                            .setResolutionStrategy(
+                                ResolutionStrategy(android.util.Size(960, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
+                            )
+                            .build()
                         val analysis = ImageAnalysis.Builder()
                             .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                            .setResolutionSelector(analysisSelector)
                             .build()
+                        imageAnalysisRef.set(analysis)
 
-                        analysis.setAnalyzer(analysisExecutor) { imageProxy ->
-                            if (currentPendingDraft != null || currentProcessing || scanProblemDialog != null) {
+                        analysis.setAnalyzer(guardedAnalysisExecutor) { imageProxy ->
+                            if (isDisposed.get() || currentPendingDraft != null || currentProcessing || currentScanProblemDialog != null) {
                                 imageProxy.close()
                                 return@setAnalyzer
                             }
@@ -422,7 +492,7 @@ fun ScannerScreen(
                             }
                             try {
                                 val bmp = imageProxyToRotatedBitmap(imageProxy, maxDim = 640)
-                                if (bmp != null) {
+                                if (bmp != null && !isDisposed.get()) {
                                     val w = bmp.width
                                     val h = bmp.height
                                     val pixels = IntArray(w * h)
@@ -436,6 +506,7 @@ fun ScannerScreen(
                                         expectedHalfSheet = isHalfSheet
                                     )
                                     ContextCompat.getMainExecutor(ctx).execute {
+                                        if (isDisposed.get()) return@execute
                                         if (corners.size == 4) {
                                             detectedCorners = corners
                                             stableCornerStreak++
@@ -443,7 +514,7 @@ fun ScannerScreen(
                                             if (currentAutoEnabled &&
                                                 currentPendingDraft == null &&
                                                 !currentProcessing &&
-                                                scanProblemDialog == null &&
+                                                currentScanProblemDialog == null &&
                                                 stableCornerStreak >= 2 &&
                                                 (now - lastAutoCaptureMs) > 1650L
                                             ) {
@@ -456,11 +527,13 @@ fun ScannerScreen(
                                             stableCornerStreak = 0
                                         }
                                     }
+                                } else if (bmp != null && !bmp.isRecycled) {
+                                    bmp.recycle()
                                 }
                             } catch (_: Throwable) {
                                 // Ignore transient frame decode / OOM glitches on live analyzer
                             } finally {
-                                imageProxy.close()
+                                runCatching { imageProxy.close() }
                                 isAnalyzing.set(false)
                             }
                         }
@@ -476,14 +549,16 @@ fun ScannerScreen(
                             )
                             cameraRef = cam
                             // Initial center continuous AF trigger for fast paper lock
-                            runCatching {
-                                val centerPt = previewView.meteringPointFactory.createPoint(
-                                    previewView.width * 0.5f,
-                                    previewView.height * 0.5f
-                                )
-                                cam.cameraControl.startFocusAndMetering(
-                                    FocusMeteringAction.Builder(centerPt, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE).build()
-                                )
+                            if (previewView.width > 0 && previewView.height > 0) {
+                                runCatching {
+                                    val centerPt = previewView.meteringPointFactory.createPoint(
+                                        previewView.width * 0.5f,
+                                        previewView.height * 0.5f
+                                    )
+                                    cam.cameraControl.startFocusAndMetering(
+                                        FocusMeteringAction.Builder(centerPt, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE).build()
+                                    )
+                                }
                             }
                         }
                     }, ContextCompat.getMainExecutor(ctx))
@@ -754,7 +829,7 @@ fun ScannerScreen(
                         verticalArrangement = Arrangement.spacedBy(6.dp),
                         contentPadding = PaddingValues(vertical = 2.dp)
                     ) {
-                        items(recentScans.take(3), key = { it.id }) { item ->
+                        itemsIndexed(recentScans.take(3), key = { idx, item -> "${idx}_${item.id}" }) { _, item ->
                             Surface(
                                 onClick = { onOpenScanResult(item.id) },
                                 shape = RoundedCornerShape(12.dp),
@@ -1151,17 +1226,43 @@ private fun scaleBitmapDown(bmp: Bitmap, maxDim: Int): Bitmap {
 }
 
 private fun imageProxyToRotatedBitmap(imageProxy: ImageProxy, maxDim: Int): Bitmap? {
-    val bmp = runCatching { imageProxy.toBitmap() }.getOrNull() ?: return null
-    val rot = imageProxy.imageInfo.rotationDegrees
-    val rotated = if (rot != 0) {
-        val matrix = Matrix().apply { postRotate(rot.toFloat()) }
-        Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true).also {
-            if (it != bmp) bmp.recycle()
+    return try {
+        val rawBmp: Bitmap? = if (imageProxy.format == ImageFormat.JPEG && imageProxy.planes.isNotEmpty()) {
+            val buffer = imageProxy.planes[0].buffer
+            buffer.rewind()
+            val bytes = ByteArray(buffer.remaining())
+            buffer.get(bytes)
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+            var sampleSize = 1
+            val rawMax = max(boundsOpts.outWidth, boundsOpts.outHeight)
+            while (rawMax > 0 && rawMax / (sampleSize * 2) >= maxDim) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+        } else {
+            imageProxy.toBitmap()
         }
-    } else bmp
-    val scaled = scaleBitmapDown(rotated, maxDim)
-    if (scaled != rotated) rotated.recycle()
-    return scaled
+        val bmp = rawBmp ?: return null
+        val rot = imageProxy.imageInfo.rotationDegrees
+        val curMax = max(bmp.width, bmp.height).coerceAtLeast(1)
+        if (rot == 0 && curMax <= maxDim) return bmp
+
+        val scale = if (curMax > maxDim) maxDim.toFloat() / curMax.toFloat() else 1f
+        val matrix = Matrix().apply {
+            if (scale < 1f) postScale(scale, scale)
+            if (rot != 0) postRotate(rot.toFloat())
+        }
+        val transformed = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, matrix, true)
+        if (transformed != bmp && !bmp.isRecycled) bmp.recycle()
+        transformed
+    } catch (_: Throwable) {
+        null
+    }
 }
 
 private fun loadOrientedBitmapWithError(context: Context, uri: Uri, maxDim: Int = 1600): Pair<Bitmap?, String?> {

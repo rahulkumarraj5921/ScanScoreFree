@@ -215,13 +215,21 @@ fun CoachingAvatar(
             withContext(Dispatchers.IO) {
                 runCatching {
                     val f = File(path)
-                    if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+                    if (f.exists()) {
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(f.absolutePath, bounds)
+                        var sample = 1
+                        val rawMax = maxOf(bounds.outWidth, bounds.outHeight)
+                        while (rawMax > 0 && rawMax / (sample * 2) >= 256) sample *= 2
+                        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                        BitmapFactory.decodeFile(f.absolutePath, opts)?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+                    } else null
                 }.getOrNull()
             }
         }
     }
 
-    val currentLogo = logoBmp
+    val currentLogo = logoBmp?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
     if (currentLogo != null) {
         Image(
             bitmap = currentLogo.asImageBitmap(),

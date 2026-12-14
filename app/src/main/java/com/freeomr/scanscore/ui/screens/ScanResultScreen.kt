@@ -108,7 +108,9 @@ fun ScanResultScreen(
             withContext(Dispatchers.IO) {
                 runCatching {
                     val f = File(scanEntity.imagePath)
-                    if (f.exists()) BitmapFactory.decodeFile(f.absolutePath) else null
+                    if (f.exists()) {
+                        BitmapFactory.decodeFile(f.absolutePath)?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+                    } else null
                 }.getOrNull()
             }
         } else null
@@ -249,7 +251,7 @@ fun ScanResultScreen(
             }
 
             // Warped Scanned Sheet Visual Review with Green/Red/Amber Rings
-            val activeWarpedBmp = warpedBitmap
+            val activeWarpedBmp = warpedBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
             if (activeWarpedBmp != null) {
                 item {
                     ScanCard {

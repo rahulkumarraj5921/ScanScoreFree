@@ -63,12 +63,14 @@ object ReportPdfGenerator {
         val targetScans = if (singleScan != null) listOf(singleScan) else ranked.take(MAX_BULK_STUDENT_PAGES)
         val doc = PdfDocument()
 
-        val logoBmp = if (options.includeOrgBranding && !workspace?.logoPath.isNullOrBlank()) {
-            val logoFile = File(workspace!!.logoPath)
+        val logoPath = workspace?.logoPath
+        val logoBmp = if (options.includeOrgBranding && !logoPath.isNullOrBlank()) {
+            val logoFile = File(logoPath)
             if (logoFile.exists()) {
                 runCatching {
                     val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
                     BitmapFactory.decodeFile(logoFile.absolutePath, opts)
+                        ?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
                 }.getOrNull()
             } else null
         } else null
@@ -108,116 +110,119 @@ object ReportPdfGenerator {
         options: ReportOptions
     ): File {
         val doc = PdfDocument()
-        val ranked = scans
-            .filter { it.attendanceStatus != AttendanceStatus.ABSENT.name }
-            .sortedByDescending { it.totalScore }
+        try {
+            val ranked = scans
+                .filter { it.attendanceStatus != AttendanceStatus.ABSENT.name }
+                .sortedByDescending { it.totalScore }
 
-        val accent = if (options.templateStyle == ReportTemplateStyle.MINIMAL_ACADEMIC) {
-            Color.rgb(30, 41, 59)
-        } else {
-            Color.rgb(21, 71, 56)
-        }
-
-        var pageNum = 1
-        var page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNum).create())
-        var canvas = page.canvas
-
-        val headerFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
-        val titleP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.WHITE; textSize = 18f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val subP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(220, 238, 228); textSize = 10.5f }
-        val secTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accent; textSize = 13f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-        val bodyP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.DKGRAY; textSize = 10f }
-        val boldBody = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.BLACK; textSize = 10f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-        }
-
-        // Top Banner
-        canvas.drawRect(0f, 0f, PAGE_W.toFloat(), 88f, headerFill)
-        val orgName = if (options.includeOrgBranding && workspace?.isOrganisation == true) workspace.name else "ScanScore Free"
-        canvas.drawText(orgName, 36f, 34f, titleP)
-        canvas.drawText("${exam.title} • ${exam.subject} • Class Summary Report", 36f, 56f, subP)
-        val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date())
-        canvas.drawText("Generated: $dateStr", 36f, 74f, subP)
-
-        // Metrics Strip
-        var y = 112f
-        canvas.drawText("Class Overview (${analysis.totalGraded} Graded)", 36f, y, secTitle)
-        y += 14f
-        val boxStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.LTGRAY; style = Paint.Style.STROKE; strokeWidth = 1f
-        }
-        val stats = listOf(
-            "Average" to "${GradingEngine.formatScore(analysis.averageScore)} (${GradingEngine.formatScore(analysis.averagePercent)}%)",
-            "Median" to GradingEngine.formatScore(analysis.medianScore),
-            "Highest" to GradingEngine.formatScore(analysis.highestScore),
-            "Pass Rate" to "${GradingEngine.formatScore(analysis.passRatePercent)}%"
-        )
-        val cardW = (PAGE_W - 72f - 24f) / 4f
-        stats.forEachIndexed { idx, (lbl, valStr) ->
-            val left = 36f + idx * (cardW + 8f)
-            canvas.drawRoundRect(RectF(left, y, left + cardW, y + 48f), 6f, 6f, boxStroke)
-            canvas.drawText(lbl, left + 8f, y + 16f, bodyP)
-            canvas.drawText(valStr, left + 8f, y + 36f, boldBody)
-        }
-        y += 72f
-
-        // Student Rank Table
-        canvas.drawText("Student Merit List", 36f, y, secTitle)
-        y += 14f
-
-        fun drawTableHeader(c: Canvas, topY: Float): Float {
-            val rowFill = Paint().apply { color = Color.rgb(235, 243, 238) }
-            c.drawRect(36f, topY, PAGE_W - 36f, topY + 22f, rowFill)
-            c.drawText("Rank", 44f, topY + 15f, boldBody)
-            c.drawText("Roll No", 90f, topY + 15f, boldBody)
-            c.drawText("Student Name", 170f, topY + 15f, boldBody)
-            c.drawText("Set", 345f, topY + 15f, boldBody)
-            c.drawText("Score", 385f, topY + 15f, boldBody)
-            c.drawText("%", 460f, topY + 15f, boldBody)
-            if (options.showLetterGrades) {
-                c.drawText("Grade", 510f, topY + 15f, boldBody)
+            val accent = if (options.templateStyle == ReportTemplateStyle.MINIMAL_ACADEMIC) {
+                Color.rgb(30, 41, 59)
+            } else {
+                Color.rgb(21, 71, 56)
             }
-            return topY + 26f
-        }
 
-        y = drawTableHeader(canvas, y)
-        val lineP = Paint().apply { color = Color.rgb(230, 230, 230); strokeWidth = 0.8f }
+            var pageNum = 1
+            var page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNum).create())
+            var canvas = page.canvas
 
-        ranked.forEachIndexed { idx, scan ->
-            if (y > PAGE_H - 56f) {
-                doc.finishPage(page)
-                pageNum++
-                page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNum).create())
-                canvas = page.canvas
-                y = drawTableHeader(canvas, 40f)
+            val headerFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
+            val titleP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE; textSize = 18f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
-            canvas.drawText("#${idx + 1}", 44f, y + 13f, boldBody)
-            canvas.drawText(scan.rollNumber, 90f, y + 13f, bodyP)
-            canvas.drawText(scan.studentNameSnapshot.take(26), 170f, y + 13f, bodyP)
-            canvas.drawText(scan.detectedSetCode, 348f, y + 13f, bodyP)
-            canvas.drawText(
-                "${GradingEngine.formatScore(scan.totalScore)}/${GradingEngine.formatScore(scan.maxScore)}",
-                385f, y + 13f, boldBody
+            val subP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(220, 238, 228); textSize = 10.5f }
+            val secTitle = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = accent; textSize = 13f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val bodyP = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.DKGRAY; textSize = 10f }
+            val boldBody = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK; textSize = 10f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+
+            // Top Banner
+            canvas.drawRect(0f, 0f, PAGE_W.toFloat(), 88f, headerFill)
+            val orgName = if (options.includeOrgBranding && workspace?.isOrganisation == true) workspace.name else "ScanScore Free"
+            canvas.drawText(orgName, 36f, 34f, titleP)
+            canvas.drawText("${exam.title} • ${exam.subject} • Class Summary Report", 36f, 56f, subP)
+            val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date())
+            canvas.drawText("Generated: $dateStr", 36f, 74f, subP)
+
+            // Metrics Strip
+            var y = 112f
+            canvas.drawText("Class Overview (${analysis.totalGraded} Graded)", 36f, y, secTitle)
+            y += 14f
+            val boxStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.LTGRAY; style = Paint.Style.STROKE; strokeWidth = 1f
+            }
+            val stats = listOf(
+                "Average" to "${GradingEngine.formatScore(analysis.averageScore)} (${GradingEngine.formatScore(analysis.averagePercent)}%)",
+                "Median" to GradingEngine.formatScore(analysis.medianScore),
+                "Highest" to GradingEngine.formatScore(analysis.highestScore),
+                "Pass Rate" to "${GradingEngine.formatScore(analysis.passRatePercent)}%"
             )
-            canvas.drawText("${GradingEngine.formatScore(scan.percentage)}%", 460f, y + 13f, bodyP)
-            if (options.showLetterGrades) {
-                canvas.drawText(scan.letterGrade, 515f, y + 13f, boldBody)
+            val cardW = (PAGE_W - 72f - 24f) / 4f
+            stats.forEachIndexed { idx, (lbl, valStr) ->
+                val left = 36f + idx * (cardW + 8f)
+                canvas.drawRoundRect(RectF(left, y, left + cardW, y + 48f), 6f, 6f, boxStroke)
+                canvas.drawText(lbl, left + 8f, y + 16f, bodyP)
+                canvas.drawText(valStr, left + 8f, y + 36f, boldBody)
             }
-            canvas.drawLine(36f, y + 18f, PAGE_W - 36f, y + 18f, lineP)
-            y += 22f
+            y += 72f
+
+            // Student Rank Table
+            canvas.drawText("Student Merit List", 36f, y, secTitle)
+            y += 14f
+
+            fun drawTableHeader(c: Canvas, topY: Float): Float {
+                val rowFill = Paint().apply { color = Color.rgb(235, 243, 238) }
+                c.drawRect(36f, topY, PAGE_W - 36f, topY + 22f, rowFill)
+                c.drawText("Rank", 44f, topY + 15f, boldBody)
+                c.drawText("Roll No", 90f, topY + 15f, boldBody)
+                c.drawText("Student Name", 170f, topY + 15f, boldBody)
+                c.drawText("Set", 345f, topY + 15f, boldBody)
+                c.drawText("Score", 385f, topY + 15f, boldBody)
+                c.drawText("%", 460f, topY + 15f, boldBody)
+                if (options.showLetterGrades) {
+                    c.drawText("Grade", 510f, topY + 15f, boldBody)
+                }
+                return topY + 26f
+            }
+
+            y = drawTableHeader(canvas, y)
+            val lineP = Paint().apply { color = Color.rgb(230, 230, 230); strokeWidth = 0.8f }
+
+            ranked.forEachIndexed { idx, scan ->
+                if (y > PAGE_H - 56f) {
+                    doc.finishPage(page)
+                    pageNum++
+                    page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNum).create())
+                    canvas = page.canvas
+                    y = drawTableHeader(canvas, 40f)
+                }
+                canvas.drawText("#${idx + 1}", 44f, y + 13f, boldBody)
+                canvas.drawText(scan.rollNumber, 90f, y + 13f, bodyP)
+                canvas.drawText(scan.studentNameSnapshot.take(26), 170f, y + 13f, bodyP)
+                canvas.drawText(scan.detectedSetCode, 348f, y + 13f, bodyP)
+                canvas.drawText(
+                    "${GradingEngine.formatScore(scan.totalScore)}/${GradingEngine.formatScore(scan.maxScore)}",
+                    385f, y + 13f, boldBody
+                )
+                canvas.drawText("${GradingEngine.formatScore(scan.percentage)}%", 460f, y + 13f, bodyP)
+                if (options.showLetterGrades) {
+                    canvas.drawText(scan.letterGrade, 515f, y + 13f, boldBody)
+                }
+                canvas.drawLine(36f, y + 18f, PAGE_W - 36f, y + 18f, lineP)
+                y += 22f
+            }
+
+            doc.finishPage(page)
+
+            val dir = File(context.filesDir, "exports").apply { mkdirs() }
+            val outFile = File(dir, "Class_Summary_${exam.id}_${System.currentTimeMillis()}.pdf")
+            FileOutputStream(outFile).use { doc.writeTo(it) }
+            return outFile
+        } finally {
+            runCatching { doc.close() }
         }
-
-        doc.finishPage(page)
-
-        val dir = File(context.filesDir, "exports").apply { mkdirs() }
-        val outFile = File(dir, "Class_Summary_${exam.id}_${System.currentTimeMillis()}.pdf")
-        FileOutputStream(outFile).use { doc.writeTo(it) }
-        doc.close()
-        return outFile
     }
 
     private fun drawStudentPage(

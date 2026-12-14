@@ -98,45 +98,48 @@ object OmrPdfGenerator {
         val spec = exam.toTemplateSpec()
         val layout = OmrTemplateGeometry.computeLayout(spec)
         val doc = PdfDocument()
-        val pageInfo = PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, 1).create()
-        val page = doc.startPage(pageInfo)
-        val canvas = page.canvas
+        try {
+            val pageInfo = PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, 1).create()
+            val page = doc.startPage(pageInfo)
+            val canvas = page.canvas
 
-        val accentColor = resolveAccentColor(workspace)
-        val softTintColor = tintColor(accentColor, 0.92f)
-        val paints = SheetPaints(accentColor, softTintColor, ultraCompact200 = spec.questionCount > 150)
+            val accentColor = resolveAccentColor(workspace)
+            val softTintColor = tintColor(accentColor, 0.92f)
+            val paints = SheetPaints(accentColor, softTintColor, ultraCompact200 = spec.questionCount > 150)
 
-        canvas.drawColor(Color.WHITE)
+            canvas.drawColor(Color.WHITE)
 
-        if (layout.isHalfSheet) {
-            val halfH = PAGE_H * 0.5f
+            if (layout.isHalfSheet) {
+                val halfH = PAGE_H * 0.5f
 
-            // Top Half OMR Slip (Student Copy 1)
-            canvas.save()
-            drawHalfOmrSheet(canvas, PAGE_W.toFloat(), halfH, 1, exam, workspace, layout, paints)
-            canvas.restore()
+                // Top Half OMR Slip (Student Copy 1)
+                canvas.save()
+                drawHalfOmrSheet(canvas, PAGE_W.toFloat(), halfH, 1, exam, workspace, layout, paints)
+                canvas.restore()
 
-            // Dashed Center Scissor Cut Line at y = 421 pt
-            drawCenterCutLine(canvas, PAGE_W.toFloat(), halfH)
+                // Dashed Center Scissor Cut Line at y = 421 pt
+                drawCenterCutLine(canvas, PAGE_W.toFloat(), halfH)
 
-            // Bottom Half OMR Slip (Student Copy 2)
-            canvas.save()
-            canvas.translate(0f, halfH)
-            drawHalfOmrSheet(canvas, PAGE_W.toFloat(), halfH, 2, exam, workspace, layout, paints)
-            canvas.restore()
-        } else {
-            drawFullOmrSheet(canvas, exam, workspace, layout, paints)
+                // Bottom Half OMR Slip (Student Copy 2)
+                canvas.save()
+                canvas.translate(0f, halfH)
+                drawHalfOmrSheet(canvas, PAGE_W.toFloat(), halfH, 2, exam, workspace, layout, paints)
+                canvas.restore()
+            } else {
+                drawFullOmrSheet(canvas, exam, workspace, layout, paints)
+            }
+
+            doc.finishPage(page)
+
+            val dir = File(context.filesDir, "exports").apply { mkdirs() }
+            val safeName = exam.title.replace(Regex("[^A-Za-z0-9_-]"), "_").take(32).ifBlank { "omr" }
+            val suffix = if (layout.isHalfSheet) "${exam.questionCount}Q_2perA4" else "${exam.questionCount}Q"
+            val outFile = File(dir, "OMR_${safeName}_$suffix.pdf")
+            FileOutputStream(outFile).use { doc.writeTo(it) }
+            return outFile
+        } finally {
+            runCatching { doc.close() }
         }
-
-        doc.finishPage(page)
-
-        val dir = File(context.filesDir, "exports").apply { mkdirs() }
-        val safeName = exam.title.replace(Regex("[^A-Za-z0-9_-]"), "_").take(32).ifBlank { "omr" }
-        val suffix = if (layout.isHalfSheet) "${exam.questionCount}Q_2perA4" else "${exam.questionCount}Q"
-        val outFile = File(dir, "OMR_${safeName}_$suffix.pdf")
-        FileOutputStream(outFile).use { doc.writeTo(it) }
-        doc.close()
-        return outFile
     }
 
     private fun drawCenterCutLine(canvas: Canvas, pageW: Float, midY: Float) {
@@ -724,20 +727,34 @@ object OmrPdfGenerator {
         if (!pathStr.isNullOrBlank()) {
             val file = File(pathStr)
             if (file.exists()) {
-                val bmp = runCatching { BitmapFactory.decodeFile(file.absolutePath) }.getOrNull()
-                if (bmp != null) {
+                val drawn = runCatching {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeFile(file.absolutePath, bounds)
+                    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching false
+                    var sample = 1
+                    val rawMax = maxOf(bounds.outWidth, bounds.outHeight)
+                    while (rawMax / (sample * 2) >= 512) sample *= 2
+                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    val bmp = BitmapFactory.decodeFile(file.absolutePath, opts) ?: return@runCatching false
+                    var cropped: Bitmap? = null
                     val saveCount = canvas.save()
-                    val clipPath = Path().apply { addOval(dst, Path.Direction.CW) }
-                    canvas.clipPath(clipPath)
-                    val side = minOf(bmp.width, bmp.height)
-                    val srcX = (bmp.width - side) / 2
-                    val srcY = (bmp.height - side) / 2
-                    val cropped = Bitmap.createBitmap(bmp, srcX, srcY, side, side)
-                    canvas.drawBitmap(cropped, null, dst, null)
-                    if (cropped != bmp) cropped.recycle()
-                    bmp.recycle()
-                    canvas.restoreToCount(saveCount)
-
+                    try {
+                        val side = minOf(bmp.width, bmp.height)
+                        if (side <= 0) return@runCatching false
+                        val clipPath = Path().apply { addOval(dst, Path.Direction.CW) }
+                        canvas.clipPath(clipPath)
+                        val srcX = (bmp.width - side) / 2
+                        val srcY = (bmp.height - side) / 2
+                        cropped = Bitmap.createBitmap(bmp, srcX, srcY, side, side)
+                        canvas.drawBitmap(cropped, null, dst, null)
+                        true
+                    } finally {
+                        canvas.restoreToCount(saveCount)
+                        if (cropped != null && cropped !== bmp && !cropped.isRecycled) cropped.recycle()
+                        if (!bmp.isRecycled) bmp.recycle()
+                    }
+                }.getOrDefault(false)
+                if (drawn) {
                     val ringP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = accentColor; style = Paint.Style.STROKE; strokeWidth = 1.35f
                     }

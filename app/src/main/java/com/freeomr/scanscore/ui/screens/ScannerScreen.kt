@@ -45,6 +45,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -95,6 +96,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -139,8 +141,12 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.abs
+import kotlin.math.hypot
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 @Composable
@@ -193,9 +199,12 @@ fun ScannerScreen(
         )
     }
     var detectedCorners by remember { mutableStateOf<List<NormalizedPoint>>(emptyList()) }
+    var prevCornersForStability by remember { mutableStateOf<List<NormalizedPoint>>(emptyList()) }
+    var analysisAspectWOverH by remember { mutableFloatStateOf(0.75f) }
     var batchBannerScan by remember { mutableStateOf<ScanResultEntity?>(null) }
     val recentScans = remember { mutableStateListOf<ScanResultEntity>() }
     var lastAutoCaptureMs by remember { mutableLongStateOf(0L) }
+    var lastFocusTapMs by remember { mutableLongStateOf(0L) }
     var stableCornerStreak by remember { mutableIntStateOf(0) }
     var scanProblemDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
     var lastScanWasFromGallery by remember { mutableStateOf(false) }
@@ -210,6 +219,8 @@ fun ScannerScreen(
     val cameraProviderRef = remember { AtomicReference<ProcessCameraProvider?>(null) }
     val imageAnalysisRef = remember { AtomicReference<ImageAnalysis?>(null) }
     val isDisposed = remember { AtomicBoolean(false) }
+    val captureInFlight = remember { AtomicBoolean(false) }
+    val lastAnalyzedAtMs = remember { AtomicLong(0L) }
     val analysisExecutor = remember { Executors.newSingleThreadExecutor() }
     val guardedAnalysisExecutor = remember {
         Executor { runnable ->
@@ -246,7 +257,7 @@ fun ScannerScreen(
         try {
             val outcome = withContext(Dispatchers.Default) {
                 try {
-                    val scaled = scaleBitmapDown(bitmap, maxDim = 1600)
+                    val scaled = scaleBitmapDown(bitmap, maxDim = 2400)
                     val w = scaled.width
                     val h = scaled.height
                     val pixels = IntArray(w * h)
@@ -269,6 +280,10 @@ fun ScannerScreen(
             if (!outcome.success) {
                 val msg = outcome.errorMessage ?: "Could not detect all 4 black corner marks"
                 statusTip = msg
+                stableCornerStreak = 0
+                if (!showErrorDialog) {
+                    lastAutoCaptureMs = System.currentTimeMillis()
+                }
                 if (showErrorDialog) {
                     scanProblemDialog = (if (lastScanWasFromGallery) "Gallery Scan Issue" else "Capture Scan Issue") to msg
                 }
@@ -316,24 +331,28 @@ fun ScannerScreen(
     val galleryLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent()
     ) { uri: Uri? ->
-        if (uri != null) {
+        if (uri != null && captureInFlight.compareAndSet(false, true)) {
             scope.launch {
-                lastScanWasFromGallery = true
-                isProcessingCapture = true
-                val (bmp, decodeError) = withContext(Dispatchers.IO) {
-                    loadOrientedBitmapWithError(context, uri, maxDim = 1600)
-                }
-                if (bmp != null) {
-                    try {
-                        processBitmapAndGrade(bmp, showErrorDialog = true)
-                    } finally {
-                        if (!bmp.isRecycled) bmp.recycle()
+                try {
+                    lastScanWasFromGallery = true
+                    isProcessingCapture = true
+                    val (bmp, decodeError) = withContext(Dispatchers.IO) {
+                        loadOrientedBitmapWithError(context, uri, maxDim = 2400)
                     }
-                } else {
+                    if (bmp != null) {
+                        try {
+                            processBitmapAndGrade(bmp, showErrorDialog = true)
+                        } finally {
+                            if (!bmp.isRecycled) bmp.recycle()
+                        }
+                    } else {
+                        val err = decodeError ?: "Unable to read the selected image file. Pick a clear JPG/PNG photo of the OMR sheet."
+                        statusTip = err
+                        scanProblemDialog = "Cannot Open Gallery Image" to err
+                    }
+                } finally {
+                    captureInFlight.set(false)
                     isProcessingCapture = false
-                    val err = decodeError ?: "Unable to read the selected image file. Pick a clear JPG/PNG photo of the OMR sheet."
-                    statusTip = err
-                    scanProblemDialog = "Cannot Open Gallery Image" to err
                 }
             }
         }
@@ -341,9 +360,11 @@ fun ScannerScreen(
 
     fun triggerShutterCapture(fromAutoLock: Boolean = false) {
         val capture = imageCaptureRef ?: return
-        if (isDisposed.get() || isProcessingCapture || pendingDraft != null || scanProblemDialog != null) return
+        if (isDisposed.get() || pendingDraft != null || scanProblemDialog != null) return
+        if (!captureInFlight.compareAndSet(false, true)) return
         lastScanWasFromGallery = false
         isProcessingCapture = true
+        statusTip = "Capturing Full HD OMR..."
         runCatching {
             capture.takePicture(
                 ContextCompat.getMainExecutor(context),
@@ -351,6 +372,7 @@ fun ScannerScreen(
                     override fun onCaptureSuccess(image: ImageProxy) {
                         if (isDisposed.get() || !scope.isActive) {
                             runCatching { image.close() }
+                            captureInFlight.set(false)
                             isProcessingCapture = false
                             return
                         }
@@ -359,7 +381,7 @@ fun ScannerScreen(
                             try {
                                 bmp = withContext(Dispatchers.Default + NonCancellable) {
                                     try {
-                                        imageProxyToRotatedBitmap(image, maxDim = 1600)
+                                        imageProxyToRotatedBitmap(image, maxDim = 2400)
                                     } finally {
                                         runCatching { image.close() }
                                     }
@@ -384,16 +406,19 @@ fun ScannerScreen(
                                 if (recycledTarget != null && !recycledTarget.isRecycled) {
                                     recycledTarget.recycle()
                                 }
+                                captureInFlight.set(false)
                                 isProcessingCapture = false
                             }
                         }
                     }
 
                     override fun onError(exception: ImageCaptureException) {
+                        captureInFlight.set(false)
                         isProcessingCapture = false
                         if (!isDisposed.get()) {
                             val err = "Capture error: ${exception.message ?: "Camera busy"}"
                             statusTip = err
+                            stableCornerStreak = 0
                             if (!fromAutoLock) {
                                 scanProblemDialog = "Camera Error" to err
                             }
@@ -402,10 +427,19 @@ fun ScannerScreen(
                 }
             )
         }.onFailure { err ->
+            captureInFlight.set(false)
             isProcessingCapture = false
             if (!isDisposed.get() && !fromAutoLock) {
                 scanProblemDialog = "Camera Unavailable" to (err.localizedMessage ?: "Could not capture photo.")
             }
+        }
+    }
+
+    LaunchedEffect(pendingDraft) {
+        if (pendingDraft == null) {
+            detectedCorners = emptyList()
+            prevCornersForStability = emptyList()
+            stableCornerStreak = 0
         }
     }
 
@@ -434,9 +468,11 @@ fun ScannerScreen(
                             ViewGroup.LayoutParams.MATCH_PARENT,
                             ViewGroup.LayoutParams.MATCH_PARENT
                         )
-                        scaleType = PreviewView.ScaleType.FILL_CENTER
+                        scaleType = PreviewView.ScaleType.FIT_CENTER
                         setOnTouchListener { view, event ->
                             if (event.action == MotionEvent.ACTION_UP && view.width > 0 && view.height > 0) {
+                                lastFocusTapMs = System.currentTimeMillis()
+                                stableCornerStreak = 0
                                 runCatching {
                                     val pt = meteringPointFactory.createPoint(event.x, event.y)
                                     val action = FocusMeteringAction.Builder(pt, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
@@ -454,17 +490,23 @@ fun ScannerScreen(
                         if (isDisposed.get()) return@addListener
                         val cameraProvider = runCatching { cameraProviderFuture.get() }.getOrNull() ?: return@addListener
                         cameraProviderRef.set(cameraProvider)
-                        val preview = Preview.Builder().build().also {
-                            it.surfaceProvider = previewView.surfaceProvider
-                        }
+                        val previewAspectSelector = ResolutionSelector.Builder()
+                            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                            .build()
+                        val preview = Preview.Builder()
+                            .setResolutionSelector(previewAspectSelector)
+                            .build()
+                            .also {
+                                it.surfaceProvider = previewView.surfaceProvider
+                            }
                         val captureSelector = ResolutionSelector.Builder()
                             .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
                             .setResolutionStrategy(
-                                ResolutionStrategy(android.util.Size(1600, 1200), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
+                                ResolutionStrategy(android.util.Size(2560, 1920), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
                             )
                             .build()
                         val capture = ImageCapture.Builder()
-                            .setCaptureMode(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY)
+                            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
                             .setResolutionSelector(captureSelector)
                             .build()
                         imageCaptureRef = capture
@@ -482,7 +524,14 @@ fun ScannerScreen(
                         imageAnalysisRef.set(analysis)
 
                         analysis.setAnalyzer(guardedAnalysisExecutor) { imageProxy ->
-                            if (isDisposed.get() || currentPendingDraft != null || currentProcessing || currentScanProblemDialog != null) {
+                            val nowFrame = System.currentTimeMillis()
+                            if (isDisposed.get() ||
+                                currentPendingDraft != null ||
+                                currentProcessing ||
+                                captureInFlight.get() ||
+                                currentScanProblemDialog != null ||
+                                (nowFrame - lastAnalyzedAtMs.get()) < 110L
+                            ) {
                                 imageProxy.close()
                                 return@setAnalyzer
                             }
@@ -490,15 +539,24 @@ fun ScannerScreen(
                                 imageProxy.close()
                                 return@setAnalyzer
                             }
+                            lastAnalyzedAtMs.set(nowFrame)
                             try {
-                                val bmp = imageProxyToRotatedBitmap(imageProxy, maxDim = 640)
-                                if (bmp != null && !isDisposed.get()) {
-                                    val w = bmp.width
-                                    val h = bmp.height
-                                    val pixels = IntArray(w * h)
-                                    bmp.getPixels(pixels, 0, w, 0, 0, w, h)
-                                    bmp.recycle()
-
+                                val frameData = if (imageProxy.format == ImageFormat.YUV_420_888) {
+                                    extractRotatedLumaArgbFromImageProxy(imageProxy, targetShort = 320)
+                                } else {
+                                    val bmp = imageProxyToRotatedBitmap(imageProxy, maxDim = 480)
+                                    if (bmp != null) {
+                                        val bw = bmp.width
+                                        val bh = bmp.height
+                                        val px = IntArray(bw * bh)
+                                        bmp.getPixels(px, 0, bw, 0, 0, bw, bh)
+                                        bmp.recycle()
+                                        Triple(px, bw, bh)
+                                    } else null
+                                }
+                                if (frameData != null && !isDisposed.get()) {
+                                    val (pixels, w, h) = frameData
+                                    val frameAspect = w.toFloat() / h.coerceAtLeast(1).toFloat()
                                     val corners = OmrVisionEngine.detectCornersOnly(
                                         pixels = pixels,
                                         width = w,
@@ -507,16 +565,29 @@ fun ScannerScreen(
                                     )
                                     ContextCompat.getMainExecutor(ctx).execute {
                                         if (isDisposed.get()) return@execute
-                                        if (corners.size == 4) {
+                                        if (abs(analysisAspectWOverH - frameAspect) > 0.01f) {
+                                            analysisAspectWOverH = frameAspect
+                                        }
+                                        if (corners.size == 4 && currentPendingDraft == null && !currentProcessing) {
                                             detectedCorners = corners
-                                            stableCornerStreak++
+                                            val maxMove = if (prevCornersForStability.size == 4) {
+                                                corners.zip(prevCornersForStability).maxOf { (a, b) ->
+                                                    hypot((a.x - b.x).toDouble(), (a.y - b.y).toDouble()).toFloat()
+                                                }
+                                            } else 1f
+                                            prevCornersForStability = corners
+                                            if (maxMove < 0.020f) {
+                                                stableCornerStreak++
+                                            } else {
+                                                stableCornerStreak = 1
+                                            }
                                             val now = System.currentTimeMillis()
                                             if (currentAutoEnabled &&
-                                                currentPendingDraft == null &&
-                                                !currentProcessing &&
+                                                !captureInFlight.get() &&
                                                 currentScanProblemDialog == null &&
-                                                stableCornerStreak >= 2 &&
-                                                (now - lastAutoCaptureMs) > 1650L
+                                                (now - lastFocusTapMs) > 450L &&
+                                                stableCornerStreak >= 3 &&
+                                                (now - lastAutoCaptureMs) > 2200L
                                             ) {
                                                 lastAutoCaptureMs = now
                                                 stableCornerStreak = 0
@@ -524,14 +595,13 @@ fun ScannerScreen(
                                             }
                                         } else {
                                             detectedCorners = emptyList()
+                                            prevCornersForStability = emptyList()
                                             stableCornerStreak = 0
                                         }
                                     }
-                                } else if (bmp != null && !bmp.isRecycled) {
-                                    bmp.recycle()
                                 }
                             } catch (_: Throwable) {
-                                // Ignore transient frame decode / OOM glitches on live analyzer
+                                // Ignore transient frame decode / buffer glitches on live analyzer
                             } finally {
                                 runCatching { imageProxy.close() }
                                 isAnalyzing.set(false)
@@ -548,16 +618,18 @@ fun ScannerScreen(
                                 analysis
                             )
                             cameraRef = cam
-                            // Initial center continuous AF trigger for fast paper lock
-                            if (previewView.width > 0 && previewView.height > 0) {
-                                runCatching {
-                                    val centerPt = previewView.meteringPointFactory.createPoint(
-                                        previewView.width * 0.5f,
-                                        previewView.height * 0.5f
-                                    )
-                                    cam.cameraControl.startFocusAndMetering(
-                                        FocusMeteringAction.Builder(centerPt, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE).build()
-                                    )
+                            // Initial center continuous AF trigger after PreviewView lays out
+                            previewView.post {
+                                if (!isDisposed.get() && previewView.width > 0 && previewView.height > 0) {
+                                    runCatching {
+                                        val centerPt = previewView.meteringPointFactory.createPoint(
+                                            previewView.width * 0.5f,
+                                            previewView.height * 0.5f
+                                        )
+                                        cam.cameraControl.startFocusAndMetering(
+                                            FocusMeteringAction.Builder(centerPt, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE).build()
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -599,10 +671,23 @@ fun ScannerScreen(
             }
         }
 
-        // Live Green Quad + Corner Lock Dots
+        // Live Green Quad + Corner Lock Dots mapped 1:1 into FIT_CENTER camera viewport
         if (detectedCorners.size == 4 && pendingDraft == null) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                val pts = detectedCorners.map { Offset(it.x * size.width, it.y * size.height) }
+                val canvasAspect = (size.width / size.height.coerceAtLeast(1f)).coerceAtLeast(0.1f)
+                val feedAspect = analysisAspectWOverH.coerceIn(0.3f, 3.0f)
+                val contentW: Float
+                val contentH: Float
+                if (canvasAspect > feedAspect) {
+                    contentH = size.height
+                    contentW = contentH * feedAspect
+                } else {
+                    contentW = size.width
+                    contentH = contentW / feedAspect
+                }
+                val contentLeft = (size.width - contentW) * 0.5f
+                val contentTop = (size.height - contentH) * 0.5f
+                val pts = detectedCorners.map { Offset(contentLeft + it.x * contentW, contentTop + it.y * contentH) }
                 val path = Path().apply {
                     moveTo(pts[0].x, pts[0].y)
                     lineTo(pts[1].x, pts[1].y)
@@ -612,215 +697,223 @@ fun ScannerScreen(
                 }
                 drawPath(path, color = Color(0xFF22C55E), style = Stroke(width = 6f))
                 pts.forEach { pt ->
-                    drawCircle(color = Color(0xFF22C55E), radius = 15f, center = pt)
-                    drawCircle(color = Color.White, radius = 6.5f, center = pt)
+                    drawCircle(color = Color(0xFF22C55E), radius = 14f, center = pt)
+                    drawCircle(color = Color.White, radius = 6f, center = pt)
                 }
             }
         }
 
-        // ScanScore-Style Registration Target Guide Box with Glowing Laser Sweep
-        if (hasCameraPermission && pendingDraft == null) {
-            Box(
+        // Non-overlapping Full-Screen HUD Column: Top Bar -> Center Target Guide -> Bottom Controls
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Top HUD Bar (Back, Exam title, Batch, Gallery, Beep Sound, Flash)
+            Column(
                 modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = if (isHalfSheet) 18.dp else 28.dp)
-                    .padding(bottom = 52.dp)
-                    .fillMaxWidth(if (isHalfSheet) 0.92f else 0.84f)
-                    .aspectRatio(if (isHalfSheet) 595f / 421f else 595f / 842f)
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val locked = detectedCorners.size == 4
-                val guideColor = if (locked) Color(0xFF22C55E) else Color.White.copy(alpha = 0.85f)
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val arm = size.width * 0.12f
-                    val st = Stroke(width = 6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
-                    // 4 Corner L-brackets
-                    drawPath(Path().apply { moveTo(0f, arm); lineTo(0f, 0f); lineTo(arm, 0f) }, guideColor, style = st)
-                    drawPath(Path().apply { moveTo(size.width - arm, 0f); lineTo(size.width, 0f); lineTo(size.width, arm) }, guideColor, style = st)
-                    drawPath(Path().apply { moveTo(0f, size.height - arm); lineTo(0f, size.height); lineTo(arm, size.height) }, guideColor, style = st)
-                    drawPath(Path().apply { moveTo(size.width - arm, size.height); lineTo(size.width, size.height); lineTo(size.width, size.height - arm) }, guideColor, style = st)
-
-                    // Timing tick marks matching the A4 sheet perimeter
-                    val tickCol = guideColor.copy(alpha = 0.45f)
-                    val hStep = size.width / 12f
-                    for (i in 2..9) {
-                        val tx = i * hStep
-                        drawRect(tickCol, topLeft = Offset(tx, 4f), size = Size(hStep * 0.42f, 6f))
-                        drawRect(tickCol, topLeft = Offset(tx, size.height - 10f), size = Size(hStep * 0.42f, 6f))
-                    }
-                    val vStep = size.height / 18f
-                    for (i in 2..15) {
-                        val ty = i * vStep
-                        drawRect(tickCol, topLeft = Offset(4f, ty), size = Size(6f, vStep * 0.42f))
-                        drawRect(tickCol, topLeft = Offset(size.width - 10f, ty), size = Size(6f, vStep * 0.42f))
-                    }
-
-                    // Active laser sweep beam
-                    val ly = size.height * laserProgress
-                    drawRect(
-                        brush = Brush.horizontalGradient(
-                            listOf(Color.Transparent, Color(0xFF22C55E).copy(alpha = 0.25f), Color.Transparent)
-                        ),
-                        topLeft = Offset(size.width * 0.04f, ly - 5f),
-                        size = Size(size.width * 0.92f, 10f)
-                    )
-                    drawLine(
-                        color = Color(0xFF22C55E).copy(alpha = 0.85f),
-                        start = Offset(size.width * 0.04f, ly),
-                        end = Offset(size.width * 0.96f, ly),
-                        strokeWidth = 2.5f
-                    )
-                }
-
-                // Bottom-inside guide hint pill matching reference UI
-                Surface(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = 18.dp, start = 12.dp, end = 12.dp),
-                    shape = RoundedCornerShape(10.dp),
-                    color = if (locked) Color(0xCC14532D) else Color(0xB3000000)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            if (locked) Icons.Rounded.CheckCircle else Icons.Rounded.CenterFocusStrong,
-                            contentDescription = null,
-                            tint = if (locked) Color(0xFF86EFAC) else Color.White,
-                            modifier = Modifier.size(16.dp)
+                    IconButton(onClick = {
+                        if (pendingDraft != null) onDiscardPendingScan()
+                        onBack()
+                    }) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isKeyScanMode) "Scan Filled Answer Key" else "Scan OMR Sheet",
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = if (locked) "4 corners locked! Capturing..." else statusTip,
-                            color = Color.White,
+                            text = if (isKeyScanMode) exam.title else "${exam.title} • $savedExamCount saved",
+                            color = Color.White.copy(alpha = 0.78f),
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                }
-            }
-        }
-
-        // Top HUD Bar (Back, Exam title, Batch, Gallery, Beep Sound, Flash, Finish)
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .align(Alignment.TopCenter)
-                .statusBarsPadding()
-                .padding(horizontal = 12.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = {
-                    if (pendingDraft != null) onDiscardPendingScan()
-                    onBack()
-                }) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = Color.White)
-                }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isKeyScanMode) "Scan Filled Answer Key" else "Scan OMR Sheet",
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 16.5.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = if (isKeyScanMode) exam.title else "${exam.title} • $savedExamCount saved",
-                        color = Color.White.copy(alpha = 0.78f),
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (!isKeyScanMode) {
-                    IconButton(onClick = { batchModeEnabled = !batchModeEnabled }) {
+                    if (!isKeyScanMode) {
+                        IconButton(onClick = { batchModeEnabled = !batchModeEnabled }) {
+                            Icon(
+                                Icons.Rounded.Layers,
+                                contentDescription = "Batch Mode",
+                                tint = if (batchModeEnabled) Color(0xFF4ADE80) else Color.White
+                            )
+                        }
+                    }
+                    IconButton(onClick = { if (!isProcessingCapture) galleryLauncher.launch("image/*") }) {
+                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = "Import from Gallery", tint = Color.White)
+                    }
+                    IconButton(onClick = { soundEnabled = !soundEnabled }) {
                         Icon(
-                            Icons.Rounded.Layers,
-                            contentDescription = "Batch Mode",
-                            tint = if (batchModeEnabled) Color(0xFF4ADE80) else Color.White
+                            if (soundEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
+                            contentDescription = "Sound",
+                            tint = Color.White
+                        )
+                    }
+                    IconButton(onClick = {
+                        torchEnabled = !torchEnabled
+                        cameraRef?.cameraControl?.enableTorch(torchEnabled)
+                    }) {
+                        Icon(
+                            if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
+                            contentDescription = "Flash",
+                            tint = if (torchEnabled) Color(0xFFFACC15) else Color.White
                         )
                     }
                 }
-                IconButton(onClick = { galleryLauncher.launch("image/*") }) {
-                    Icon(Icons.Rounded.PhotoLibrary, contentDescription = "Import from Gallery", tint = Color.White)
-                }
-                IconButton(onClick = { soundEnabled = !soundEnabled }) {
-                    Icon(
-                        if (soundEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
-                        contentDescription = "Sound",
-                        tint = Color.White
-                    )
-                }
-                IconButton(onClick = {
-                    torchEnabled = !torchEnabled
-                    cameraRef?.cameraControl?.enableTorch(torchEnabled)
-                }) {
-                    Icon(
-                        if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
-                        contentDescription = "Flash",
-                        tint = if (torchEnabled) Color(0xFFFACC15) else Color.White
-                    )
-                }
-            }
 
-            // Floating Batch Result Toast (when Batch Mode is ON)
-            if (batchModeEnabled) {
-                batchBannerScan?.let { saved ->
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = Color(0xEB101B16),
-                        border = BorderStroke(1.5.dp, Color(0xFF22C55E))
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                // Floating Batch Result Toast (when Batch Mode is ON)
+                if (batchModeEnabled) {
+                    batchBannerScan?.let { saved ->
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = Color(0xEB101B16),
+                            border = BorderStroke(1.5.dp, Color(0xFF22C55E))
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    "SAVED • Roll ${saved.rollNumber} • Set ${saved.detectedSetCode}",
-                                    color = Color(0xFF86EFAC),
-                                    fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Text(
-                                    "${GradingEngine.formatScore(saved.totalScore)} / ${GradingEngine.formatScore(saved.maxScore)}  (✓${saved.correctCount}  ✕${saved.wrongCount})",
-                                    color = Color.White,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            }
-                            TextButton(onClick = { onOpenScanResult(saved.id) }) {
-                                Text("Preview", color = Color(0xFF93C5FD), fontWeight = FontWeight.Bold)
-                            }
-                            TextButton(onClick = { batchBannerScan = null }) {
-                                Text("Next", color = Color(0xFF4ADE80), fontWeight = FontWeight.Bold)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        "SAVED • Roll ${saved.rollNumber} • Set ${saved.detectedSetCode}",
+                                        color = Color(0xFF86EFAC),
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        "${GradingEngine.formatScore(saved.totalScore)} / ${GradingEngine.formatScore(saved.maxScore)}  (✓${saved.correctCount}  ✕${saved.wrongCount})",
+                                        color = Color.White,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                                TextButton(onClick = { onOpenScanResult(saved.id) }) {
+                                    Text("Preview", color = Color(0xFF93C5FD), fontWeight = FontWeight.Bold)
+                                }
+                                TextButton(onClick = { batchBannerScan = null }) {
+                                    Text("Next", color = Color(0xFF4ADE80), fontWeight = FontWeight.Bold)
+                                }
                             }
                         }
                     }
                 }
             }
-        }
 
-        // Bottom Controls: Auto/Manual Pill + Capture Row + Recent Saved Strip
-        if (pendingDraft == null) {
-            Column(
+            // Middle bounded guide box (never collides with top or bottom controls)
+            BoxWithConstraints(
                 modifier = Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = if (isHalfSheet) 14.dp else 20.dp, vertical = 6.dp),
+                contentAlignment = Alignment.Center
             ) {
+                if (hasCameraPermission && pendingDraft == null) {
+                    val ratio = if (isHalfSheet) 595f / 421f else 595f / 842f
+                    val availW = maxWidth.value.coerceAtLeast(100f)
+                    val availH = maxHeight.value.coerceAtLeast(100f)
+                    val boxW = (if (availW / ratio <= availH) availW else availH * ratio) * 0.94f
+                    val boxH = boxW / ratio
+
+                    Box(modifier = Modifier.size(boxW.dp, boxH.dp)) {
+                        val locked = detectedCorners.size == 4
+                        val guideColor = if (locked) Color(0xFF22C55E) else Color.White.copy(alpha = 0.85f)
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val arm = size.width * 0.12f
+                            val st = Stroke(width = 6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+                            drawPath(Path().apply { moveTo(0f, arm); lineTo(0f, 0f); lineTo(arm, 0f) }, guideColor, style = st)
+                            drawPath(Path().apply { moveTo(size.width - arm, 0f); lineTo(size.width, 0f); lineTo(size.width, arm) }, guideColor, style = st)
+                            drawPath(Path().apply { moveTo(0f, size.height - arm); lineTo(0f, size.height); lineTo(arm, size.height) }, guideColor, style = st)
+                            drawPath(Path().apply { moveTo(size.width - arm, size.height); lineTo(size.width, size.height); lineTo(size.width, size.height - arm) }, guideColor, style = st)
+
+                            val tickCol = guideColor.copy(alpha = 0.45f)
+                            val hStep = size.width / 12f
+                            for (i in 2..9) {
+                                val tx = i * hStep
+                                drawRect(tickCol, topLeft = Offset(tx, 4f), size = Size(hStep * 0.42f, 6f))
+                                drawRect(tickCol, topLeft = Offset(tx, size.height - 10f), size = Size(hStep * 0.42f, 6f))
+                            }
+                            val vStep = size.height / 18f
+                            for (i in 2..15) {
+                                val ty = i * vStep
+                                drawRect(tickCol, topLeft = Offset(4f, ty), size = Size(6f, vStep * 0.42f))
+                                drawRect(tickCol, topLeft = Offset(size.width - 10f, ty), size = Size(6f, vStep * 0.42f))
+                            }
+
+                            val ly = size.height * laserProgress
+                            drawRect(
+                                brush = Brush.horizontalGradient(
+                                    listOf(Color.Transparent, Color(0xFF22C55E).copy(alpha = 0.25f), Color.Transparent)
+                                ),
+                                topLeft = Offset(size.width * 0.04f, ly - 5f),
+                                size = Size(size.width * 0.92f, 10f)
+                            )
+                            drawLine(
+                                color = Color(0xFF22C55E).copy(alpha = 0.85f),
+                                start = Offset(size.width * 0.04f, ly),
+                                end = Offset(size.width * 0.96f, ly),
+                                strokeWidth = 2.5f
+                            )
+                        }
+
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 14.dp, start = 12.dp, end = 12.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (locked) Color(0xCC14532D) else Color(0xB3000000)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    if (locked) Icons.Rounded.CheckCircle else Icons.Rounded.CenterFocusStrong,
+                                    contentDescription = null,
+                                    tint = if (locked) Color(0xFF86EFAC) else Color.White,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = when {
+                                        isProcessingCapture -> "Scanning Full HD OMR..."
+                                        locked && autoCaptureEnabled -> "Steady... Auto capturing!"
+                                        locked -> "4 corners locked — Tap shutter"
+                                        else -> statusTip
+                                    },
+                                    color = Color.White,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom Controls: Auto/Manual Pill + Capture Row + Recent Saved Strip
+            if (pendingDraft == null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                 if (recentScans.isNotEmpty() && !isKeyScanMode) {
                     LazyColumn(
                         modifier = Modifier
@@ -872,7 +965,12 @@ fun ScannerScreen(
                     ) {
                         Row(modifier = Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             Surface(
-                                onClick = { autoCaptureEnabled = true },
+                                onClick = {
+                                    autoCaptureEnabled = true
+                                    stableCornerStreak = 0
+                                    prevCornersForStability = emptyList()
+                                    statusTip = if (isHalfSheet) "Auto mode: align 50Q cut half-sheet" else "Auto mode: align all 4 corners"
+                                },
                                 shape = RoundedCornerShape(50),
                                 color = if (autoCaptureEnabled) Color.White else Color.Transparent
                             ) {
@@ -896,7 +994,12 @@ fun ScannerScreen(
                                 }
                             }
                             Surface(
-                                onClick = { autoCaptureEnabled = false },
+                                onClick = {
+                                    autoCaptureEnabled = false
+                                    stableCornerStreak = 0
+                                    prevCornersForStability = emptyList()
+                                    statusTip = "Manual mode: align sheet & tap shutter"
+                                },
                                 shape = RoundedCornerShape(50),
                                 color = if (!autoCaptureEnabled) Color.White else Color.Transparent
                             ) {
@@ -958,6 +1061,7 @@ fun ScannerScreen(
 
                     Surface(
                         onClick = { triggerShutterCapture(fromAutoLock = false) },
+                        enabled = !isProcessingCapture,
                         shape = CircleShape,
                         color = Color.White,
                         border = BorderStroke(5.dp, ScanColors.EmeraldPrimary),
@@ -996,6 +1100,7 @@ fun ScannerScreen(
                     }
                 }
             }
+        }
         }
 
         // Simple Preview-Only Post-Scan Popup Card (Appears immediately for both Camera & Gallery scans!)
@@ -1216,6 +1321,67 @@ fun ScannerScreen(
     }
 }
 
+/**
+ * Zero-Bitmap Y-plane extractor for live CameraX ImageAnalysis: reads YUV_420_888 luma directly,
+ * downscaling to targetShort and rotating 0/90/180/270° in-place to eliminate preview GC glitches.
+ */
+private fun extractRotatedLumaArgbFromImageProxy(
+    imageProxy: ImageProxy,
+    targetShort: Int = 320
+): Triple<IntArray, Int, Int>? {
+    val planes = imageProxy.planes
+    if (planes.isEmpty()) return null
+    val yPlane = planes[0]
+    val buf = yPlane.buffer
+    val rowStride = yPlane.rowStride
+    val pixelStride = yPlane.pixelStride
+    val srcW = imageProxy.width
+    val srcH = imageProxy.height
+    if (srcW < 64 || srcH < 64) return null
+
+    val bufCap = buf.capacity()
+    val shortDim = min(srcW, srcH).toFloat()
+    val downScale = if (shortDim > targetShort) targetShort / shortDim else 1f
+    val dsW = max(96, (srcW * downScale).roundToInt())
+    val dsH = max(96, (srcH * downScale).roundToInt())
+    val rot = ((imageProxy.imageInfo.rotationDegrees % 360) + 360) % 360
+    val outW = if (rot == 90 || rot == 270) dsH else dsW
+    val outH = if (rot == 90 || rot == 270) dsW else dsH
+    val argb = IntArray(outW * outH)
+
+    for (oy in 0 until outH) {
+        val dstRow = oy * outW
+        for (ox in 0 until outW) {
+            val dx: Int
+            val dy: Int
+            when (rot) {
+                90 -> {
+                    dx = oy
+                    dy = dsH - 1 - ox
+                }
+                180 -> {
+                    dx = dsW - 1 - ox
+                    dy = dsH - 1 - oy
+                }
+                270 -> {
+                    dx = dsW - 1 - oy
+                    dy = ox
+                }
+                else -> {
+                    dx = ox
+                    dy = oy
+                }
+            }
+            val sx = (dx / downScale).toInt().coerceIn(0, srcW - 1)
+            val sy = (dy / downScale).toInt().coerceIn(0, srcH - 1)
+            val idx = sy * rowStride + sx * pixelStride
+            val lum = if (idx in 0 until bufCap) (buf.get(idx).toInt() and 0xFF) else 128
+            argb[dstRow + ox] = (0xFF shl 24) or (lum shl 16) or (lum shl 8) or lum
+        }
+    }
+    return Triple(argb, outW, outH)
+}
+
 private fun scaleBitmapDown(bmp: Bitmap, maxDim: Int): Bitmap {
     val curMax = max(bmp.width, bmp.height)
     if (curMax <= maxDim) return bmp
@@ -1227,6 +1393,7 @@ private fun scaleBitmapDown(bmp: Bitmap, maxDim: Int): Bitmap {
 
 private fun imageProxyToRotatedBitmap(imageProxy: ImageProxy, maxDim: Int): Bitmap? {
     return try {
+        val sampleFloor = min(1920, maxDim)
         val rawBmp: Bitmap? = if (imageProxy.format == ImageFormat.JPEG && imageProxy.planes.isNotEmpty()) {
             val buffer = imageProxy.planes[0].buffer
             buffer.rewind()
@@ -1236,7 +1403,7 @@ private fun imageProxyToRotatedBitmap(imageProxy: ImageProxy, maxDim: Int): Bitm
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
             var sampleSize = 1
             val rawMax = max(boundsOpts.outWidth, boundsOpts.outHeight)
-            while (rawMax > 0 && rawMax / (sampleSize * 2) >= maxDim) {
+            while (rawMax > 0 && rawMax / (sampleSize * 2) >= sampleFloor) {
                 sampleSize *= 2
             }
             val decodeOpts = BitmapFactory.Options().apply {
@@ -1265,7 +1432,7 @@ private fun imageProxyToRotatedBitmap(imageProxy: ImageProxy, maxDim: Int): Bitm
     }
 }
 
-private fun loadOrientedBitmapWithError(context: Context, uri: Uri, maxDim: Int = 1600): Pair<Bitmap?, String?> {
+private fun loadOrientedBitmapWithError(context: Context, uri: Uri, maxDim: Int = 2400): Pair<Bitmap?, String?> {
     return try {
         val orientation = context.contentResolver.openInputStream(uri)?.use { input ->
             ExifInterface(input).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
@@ -1281,9 +1448,10 @@ private fun loadOrientedBitmapWithError(context: Context, uri: Uri, maxDim: Int 
         if (minOf(boundsOpts.outWidth, boundsOpts.outHeight) < 120) {
             return null to "Selected photo (${boundsOpts.outWidth}x${boundsOpts.outHeight}) is too small. Pick a clearer OMR sheet photo."
         }
+        val sampleFloor = min(1920, maxDim)
         var sampleSize = 1
         val rawMax = max(boundsOpts.outWidth, boundsOpts.outHeight)
-        while (rawMax / (sampleSize * 2) >= maxDim) {
+        while (rawMax / (sampleSize * 2) >= sampleFloor) {
             sampleSize *= 2
         }
 

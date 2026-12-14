@@ -696,8 +696,11 @@ object OmrPdfGenerator {
         paints: SheetPaints,
         maxLabelSp: Float
     ) {
+        // Scale stroke & centered glyph proportionally so 50Q/100Q/200Q stay dark yet keep a crisp white moat
+        paints.bubbleStroke.strokeWidth = (radius * 0.165f).coerceIn(0.85f, 1.35f)
         canvas.drawCircle(cx, cy, radius, paints.bubbleStroke)
-        paints.bubbleLabelPaint.textSize = (radius * 0.82f).coerceIn(3.1f, maxLabelSp)
+        val capLabel = minOf(maxLabelSp, 5.8f)
+        paints.bubbleLabelPaint.textSize = (radius * 0.66f).coerceIn(3.0f, capLabel)
         canvas.drawText(label, cx, cy + paints.bubbleLabelPaint.textSize * 0.35f, paints.bubbleLabelPaint)
     }
 

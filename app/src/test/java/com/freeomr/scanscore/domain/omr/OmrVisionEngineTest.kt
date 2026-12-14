@@ -395,9 +395,9 @@ class OmrVisionEngineTest {
         for (q in 1..50) {
             val r = read.questionReads[q - 1]
             if (q <= 25) {
-                assertEquals("Calibrated answer mismatch Q$q", expected[q]!!.first(), r.selectedOption)
+                assertEquals("Calibrated answer mismatch Q$q (state=${r.state}, marked=${r.markedOptions}, scores=${r.optionScores.map { "%.2f".format(it) }})", expected[q]!!.first(), r.selectedOption)
             } else {
-                assertEquals("Blank Q$q must stay EMPTY even with 6px grid shift", BubbleState.EMPTY, r.state)
+                assertEquals("Blank Q$q must stay EMPTY even with 6px grid shift (marked=${r.markedOptions}, scores=${r.optionScores.map { "%.2f".format(it) }})", BubbleState.EMPTY, r.state)
             }
         }
     }
@@ -466,7 +466,7 @@ class OmrVisionEngineTest {
                     7 -> assertEquals("Q7 multi mismatch on ${spec.questionCount}Q", BubbleState.MULTI, r.state)
                     spec.questionCount - 2 -> assertEquals("Skipped Q mismatch on ${spec.questionCount}Q", BubbleState.EMPTY, r.state)
                     else -> {
-                        assertEquals("Answer mismatch Q$q on ${spec.questionCount}Q", answers[q]!!.first(), r.selectedOption)
+                        assertEquals("Answer mismatch Q$q on ${spec.questionCount}Q (state=${r.state}, marked=${r.markedOptions}, scores=${r.optionScores.map { "%.2f".format(it) }})", answers[q]!!.first(), r.selectedOption)
                         assertEquals("State mismatch Q$q on ${spec.questionCount}Q", BubbleState.FILLED, r.state)
                     }
                 }
@@ -499,10 +499,94 @@ class OmrVisionEngineTest {
         for (q in 1..100) {
             val r = read.questionReads[q - 1]
             if (q <= 35) {
-                assertEquals("Curved Q$q answer mismatch", q % 4, r.selectedOption)
+                assertEquals("Curved Q$q answer mismatch (state=${r.state}, marked=${r.markedOptions}, scores=${r.optionScores.map { "%.2f".format(it) }})", q % 4, r.selectedOption)
                 assertEquals("Curved Q$q state mismatch", BubbleState.FILLED, r.state)
             } else {
-                assertEquals("Curved blank Q$q must stay EMPTY (was ${r.state}, marked=${r.markedOptions})", BubbleState.EMPTY, r.state)
+                assertEquals("Curved blank Q$q must stay EMPTY (was ${r.state}, marked=${r.markedOptions}, scores=${r.optionScores.map { "%.2f".format(it) }})", BubbleState.EMPTY, r.state)
+            }
+        }
+    }
+
+    @Test
+    fun `full-HD 50Q and 100Q sparse sheets with heavy B-D printed glyphs and shadow spots score 100 percent without false MULTI`() {
+        // Test 1: 50Q Cut Half-Sheet (sparse answers Q4..Q10 = B, Q25..Q33 = A, rest BLANK — exact repro of user scenario)
+        val spec50 = OmrTemplateSpec(questionCount = 50, optionCount = 4, rollDigits = 6, setCount = 2)
+        val answers50 = (1..50).associateWith { q ->
+            when {
+                q in 4..10 -> listOf(1)   // B
+                q in 25..33 -> listOf(0)  // A
+                else -> emptyList()       // BLANK (including Q1..3, Q11..24, Q34..50)
+            }
+        }
+        val (px50, w50, h50) = renderSyntheticSheet(
+            spec = spec50,
+            rollDigitsStr = "012345",
+            setIndex = 1,
+            answers = answers50,
+            skewX = 22f,
+            skewY = 16f,
+            rotate180 = false,
+            shadowGradient = true,
+            bubbleFillColor = 0xFF1D4ED8.toInt(),
+            darkPrintMode = true,
+            inkBleedBlur = true,
+            fullHdRes = true,
+            heavyBoldBDLetters = true
+        )
+        val res50 = OmrVisionEngine.analyze(px50, w50, h50, spec50, produceWarpedImage = true)
+        assertTrue("Full-HD 50Q scan failed: ${res50.errorMessage}", res50.success)
+        assertEquals(OmrVisionEngine.HALF_WARPED_WIDTH, res50.warpedWidth)
+        assertEquals("012345", res50.rollNumber)
+        assertEquals("B", res50.detectedSetCode)
+        for (q in 1..50) {
+            val r = res50.questionReads[q - 1]
+            val exp = answers50[q].orEmpty()
+            if (exp.isEmpty()) {
+                assertEquals("50Q blank Q$q must be EMPTY (got ${r.state} marked=${r.markedOptions})", BubbleState.EMPTY, r.state)
+            } else {
+                assertEquals("50Q Q$q answer mismatch", exp.first(), r.selectedOption)
+                assertEquals("50Q Q$q state mismatch", BubbleState.FILLED, r.state)
+            }
+        }
+
+        // Test 2: 100Q A4 Full-HD sheet (partially answered Q1..Q30 + Q89 blank, with heavy bold B/D glyphs + divider lines)
+        val spec100 = OmrTemplateSpec(questionCount = 100, optionCount = 4, rollDigits = 4, setCount = 4)
+        val answers100 = (1..100).associateWith { q ->
+            when {
+                q == 15 -> listOf(0, 1) // deliberate double mark
+                q <= 30 -> listOf((q * 2 + 1) % 4)
+                else -> emptyList()     // Q31..Q100 (incl. Q89) completely blank
+            }
+        }
+        val (px100, w100, h100) = renderSyntheticSheet(
+            spec = spec100,
+            rollDigitsStr = "8042",
+            setIndex = 2,
+            answers = answers100,
+            skewX = 26f,
+            skewY = 18f,
+            rotate180 = false,
+            shadowGradient = true,
+            bubbleFillColor = 0xFF2563EB.toInt(),
+            darkPrintMode = true,
+            inkBleedBlur = true,
+            fullHdRes = true,
+            heavyBoldBDLetters = true
+        )
+        val res100 = OmrVisionEngine.analyze(px100, w100, h100, spec100, produceWarpedImage = true)
+        assertTrue("Full-HD 100Q scan failed: ${res100.errorMessage}", res100.success)
+        assertEquals(OmrVisionEngine.WARPED_WIDTH, res100.warpedWidth)
+        assertEquals("8042", res100.rollNumber)
+        assertEquals("C", res100.detectedSetCode)
+        for (q in 1..100) {
+            val r = res100.questionReads[q - 1]
+            when {
+                q == 15 -> assertEquals("100Q Q15 must be MULTI", BubbleState.MULTI, r.state)
+                q <= 30 -> {
+                    assertEquals("100Q Q$q mismatch", answers100[q]!!.first(), r.selectedOption)
+                    assertEquals("100Q Q$q state mismatch", BubbleState.FILLED, r.state)
+                }
+                else -> assertEquals("100Q blank Q$q must stay EMPTY (got ${r.state} marked=${r.markedOptions})", BubbleState.EMPTY, r.state)
             }
         }
     }
@@ -524,15 +608,21 @@ class OmrVisionEngineTest {
         shiftGridYNorm: Float = 0f,
         darkPrintMode: Boolean = false,
         inkBleedBlur: Boolean = false,
-        middlePaperBowXNorm: Float = 0f
+        middlePaperBowXNorm: Float = 0f,
+        fullHdRes: Boolean = false,
+        heavyBoldBDLetters: Boolean = false
     ): Triple<IntArray, Int, Int> {
         val layout = OmrTemplateGeometry.computeLayout(spec)
         val w = when {
+            fullHdRes && layout.isHalfSheet -> 1600
+            fullHdRes -> 1414
             layout.isHalfSheet -> 900
             darkPrintMode && spec.questionCount > 150 -> 1132 // Realistic 1600px phone photo for dense 200Q sheet
             else -> 850
         }
         val h = when {
+            fullHdRes && layout.isHalfSheet -> 1132
+            fullHdRes -> 2000
             layout.isHalfSheet -> 637
             darkPrintMode && spec.questionCount > 150 -> 1600
             else -> 1203
@@ -702,15 +792,16 @@ class OmrVisionEngineTest {
             row.bubbles.forEachIndexed { optIdx, rawSlot ->
                 val slot = rawSlot.copy(cx = rawSlot.cx + shiftGridXNorm + bowX, cy = rawSlot.cy + shiftGridYNorm)
                 drawCircleRing(slot.cx, slot.cy, slot.radius, ringColor)
-                if (darkPrintMode && optIdx !in marked) {
+                if ((darkPrintMode || heavyBoldBDLetters) && optIdx !in marked) {
                     drawBitmapGlyph(slot.cx, slot.cy, slot.radius, ('A' + optIdx), 0xFF000000.toInt())
-                } else if (simulatedPrintedLetters && optIdx !in marked) {
-                    // Simulate asymmetric bold black printed letters (B and D noticeably denser than C, just like real PDFs)
+                }
+                if ((simulatedPrintedLetters || heavyBoldBDLetters) && optIdx !in marked) {
+                    // Simulate asymmetric bold Roboto B/D ink extending slightly into inner moat on empty bubbles
                     val glyphFrac = when (optIdx) {
-                        1 -> 0.36f // B
-                        3 -> 0.34f // D
-                        0 -> 0.26f // A
-                        else -> 0.20f // C/E
+                        1 -> if (heavyBoldBDLetters) 0.44f else 0.36f // Heavy B
+                        3 -> if (heavyBoldBDLetters) 0.43f else 0.34f // Heavy D
+                        0 -> if (heavyBoldBDLetters) 0.31f else 0.26f // A
+                        else -> if (heavyBoldBDLetters) 0.26f else 0.20f // C/E
                     }
                     drawCircleFilled(slot.cx, slot.cy, slot.radius * glyphFrac, 0xFF111827.toInt())
                 }

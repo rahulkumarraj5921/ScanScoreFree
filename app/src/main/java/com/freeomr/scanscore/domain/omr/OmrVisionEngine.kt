@@ -20,10 +20,20 @@ import kotlin.math.roundToInt
  */
 object OmrVisionEngine {
 
-    const val WARPED_WIDTH = 900
-    const val WARPED_HEIGHT = 1274 // 900 * 842 / 595
-    const val HALF_WARPED_WIDTH = 900
-    const val HALF_WARPED_HEIGHT = 637 // 900 * 421 / 595
+    const val WARPED_WIDTH = 1200
+    const val WARPED_HEIGHT = 1698 // 1200 * 842 / 595
+    const val HALF_WARPED_WIDTH = 1200
+    const val HALF_WARPED_HEIGHT = 849 // 1200 * 421 / 595
+
+    private data class BubbleMetrics(
+        val moatScore: Float,
+        val coreScore: Float,
+        val moatCoverage: Float,
+        val coreCoverage: Float,
+        val moatQuadrantsHit: Int,
+        val blueInkRatio: Float,
+        val combinedScore: Float
+    )
 
     private data class CandidateBlob(
         val cx: Float,
@@ -149,7 +159,7 @@ object OmrVisionEngine {
             pixels = pixels,
             width = width,
             height = height,
-            targetShort = 440f,
+            targetShort = 540f,
             expectedHalfSheet = layout.isHalfSheet
         ) ?: return OmrReadResult(
             success = false,
@@ -293,7 +303,7 @@ object OmrVisionEngine {
             val legacyH = PerspectiveMath.solveHomography(legacyCanonCorners, ordered)
             if (legacyH != null) {
                 val legacyFit = scoreLayoutRingFit(pixels, width, height, legacyH, legacyLayout, canonW, canonH)
-                if (legacyFit > 45f && legacyFit > currentFit + 25f) {
+                if (legacyFit > 48f && currentFit < 28f && legacyFit > currentFit + 32f) {
                     activeLayout = legacyLayout
                     canonToSrc = legacyH
                     if (produceWarpedImage) {
@@ -884,12 +894,44 @@ object OmrVisionEngine {
         return if (count > 0) sum / count else 255f
     }
 
+    private fun samplePixelLumAndBMinusR(pixels: IntArray, w: Int, h: Int, x: Float, y: Float, out: FloatArray) {
+        val cx = x.coerceIn(0f, (w - 1).toFloat())
+        val cy = y.coerceIn(0f, (h - 1).toFloat())
+        val x0 = cx.toInt().coerceIn(0, max(0, w - 2))
+        val y0 = cy.toInt().coerceIn(0, max(0, h - 2))
+        val x1 = min(w - 1, x0 + 1)
+        val y1 = min(h - 1, y0 + 1)
+        val fx = (cx - x0).coerceIn(0f, 1f)
+        val fy = (cy - y0).coerceIn(0f, 1f)
+
+        val c00 = pixels[y0 * w + x0]
+        val c10 = pixels[y0 * w + x1]
+        val c01 = pixels[y1 * w + x0]
+        val c11 = pixels[y1 * w + x1]
+
+        val r00 = (c00 ushr 16) and 0xFF; val g00 = (c00 ushr 8) and 0xFF; val b00 = c00 and 0xFF
+        val r10 = (c10 ushr 16) and 0xFF; val g10 = (c10 ushr 8) and 0xFF; val b10 = c10 and 0xFF
+        val r01 = (c01 ushr 16) and 0xFF; val g01 = (c01 ushr 8) and 0xFF; val b01 = c01 and 0xFF
+        val r11 = (c11 ushr 16) and 0xFF; val g11 = (c11 ushr 8) and 0xFF; val b11 = c11 and 0xFF
+
+        val w00 = (1f - fx) * (1f - fy)
+        val w10 = fx * (1f - fy)
+        val w01 = (1f - fx) * fy
+        val w11 = fx * fy
+
+        val r = r00 * w00 + r10 * w10 + r01 * w01 + r11 * w11
+        val g = g00 * w00 + g10 * w10 + g01 * w01 + g11 * w11
+        val b = b00 * w00 + b10 * w10 + b01 * w01 + b11 * w11
+        out[0] = (0.299f * r + 0.587f * g + 0.114f * b)
+        out[1] = b - r
+    }
+
     /**
-     * Multi-feature bubble fill scorer: combines normalized mean darkness inside the inner core [0..0.72r]
-     * and outer annulus moat [0.45r..0.72r] relative to an 8-point local paper-white estimate, cleanly
-     * clear of both bold black centered letters (A-E / 0-9) and the thick black outer circle stroke.
+     * Multi-feature bubble fill scorer: samples pure outer moat [0.44r..0.74r] (clear of bold letters
+     * A-E/0-9 and outer ring stroke) + interior core [0..0.74r] + lighting-normalized blue ink chroma +
+     * 4-quadrant fill symmetry relative to an 8-point local paper-white reference inside row whitespace.
      */
-    private fun sampleBubbleFill(
+    private fun sampleBubbleMetrics(
         pixels: IntArray,
         w: Int,
         h: Int,
@@ -899,16 +941,18 @@ object OmrVisionEngine {
         canonH: Int,
         dxPx: Float = 0f,
         dyPx: Float = 0f
-    ): Float {
+    ): BubbleMetrics {
         val cx = slot.cx * canonW + dxPx
         val cy = slot.cy * canonH + dyPx
         val rPx = slot.radius * canonW
 
-        // 8-point local paper white reference outside the circular border
+        // 8-point local paper white + ambient color-cast reference safely clear of 5-row dividers & neighbor bubbles
         val pt = FloatArray(2)
-        val outerD = rPx * 1.28f
-        val outerCard = rPx * 1.36f
+        val pxVals = FloatArray(2)
+        val outerD = rPx * 1.22f
+        val outerCard = rPx * 1.25f
         val refs = FloatArray(8)
+        val refBlueDiffs = FloatArray(8)
         val offsets = arrayOf(
             floatArrayOf(-outerD, -outerD),
             floatArrayOf(outerD, -outerD),
@@ -924,27 +968,34 @@ object OmrVisionEngine {
             val ry = cy + offsets[i][1]
             if (canonToSrc != null) {
                 PerspectiveMath.project(canonToSrc, rx, ry, pt)
-                refs[i] = samplePixelLuminanceBilinear(pixels, w, h, pt[0], pt[1])
+                samplePixelLumAndBMinusR(pixels, w, h, pt[0], pt[1], pxVals)
             } else {
-                refs[i] = samplePixelLuminanceBilinear(pixels, w, h, rx, ry)
+                samplePixelLumAndBMinusR(pixels, w, h, rx, ry, pxVals)
             }
+            refs[i] = pxVals[0]
+            refBlueDiffs[i] = pxVals[1]
         }
         refs.sort()
-        // 6th sample (~75th percentile) resists neighbor marks while accurately reflecting local lighting
-        val paperWhite = refs[5].coerceAtLeast(80f)
-        val darkCutoff = min(paperWhite * 0.74f, paperWhite - 22f)
+        refBlueDiffs.sort()
+        // 80th percentile (~7th point) resists neighbor ink AND divider lines while matching local illumination
+        val paperWhite = refs[6].coerceAtLeast(80f)
+        val paperBminusR = (refBlueDiffs[3] + refBlueDiffs[4]) * 0.5f
+        val darkCutoff = min(paperWhite * 0.76f, paperWhite - 22f)
 
-        val rOuter = max(2.2f, rPx * 0.67f)
+        val rOuter = max(2.6f, rPx * 0.67f)
         val rOuterSq = rOuter * rOuter
         val rInnerVoidSq = (rPx * 0.44f) * (rPx * 0.44f)
-        val step = max(0.45f, rOuter / 6.5f)
+        val step = max(0.45f, rOuter / 7.0f)
 
         var lumSum = 0f
         var darkCount = 0
+        var blueCount = 0
         var totalCount = 0
         var ringLumSum = 0f
         var ringDarkCount = 0
         var ringTotalCount = 0
+        val qDark = IntArray(4)
+        val qTotal = IntArray(4)
 
         var dy = -rOuter
         while (dy <= rOuter) {
@@ -952,38 +1003,70 @@ object OmrVisionEngine {
             while (dx <= rOuter) {
                 val d2 = dx * dx + dy * dy
                 if (d2 <= rOuterSq) {
-                    val lum = if (canonToSrc != null) {
+                    if (canonToSrc != null) {
                         PerspectiveMath.project(canonToSrc, cx + dx, cy + dy, pt)
-                        samplePixelLuminanceBilinear(pixels, w, h, pt[0], pt[1])
+                        samplePixelLumAndBMinusR(pixels, w, h, pt[0], pt[1], pxVals)
                     } else {
-                        samplePixelLuminanceBilinear(pixels, w, h, cx + dx, cy + dy)
+                        samplePixelLumAndBMinusR(pixels, w, h, cx + dx, cy + dy, pxVals)
                     }
+                    val lum = pxVals[0]
+                    val blueExcess = (pxVals[1] - paperBminusR).coerceAtLeast(0f)
+                    val isBlueInk = blueExcess >= 22f && lum < (paperWhite - 8f)
+                    val isDark = lum < darkCutoff || isBlueInk
+
                     lumSum += lum
-                    if (lum < darkCutoff) darkCount++
+                    if (isDark) darkCount++
+                    if (isBlueInk) blueCount++
                     totalCount++
+
                     if (d2 >= rInnerVoidSq) {
                         ringLumSum += lum
-                        if (lum < darkCutoff) ringDarkCount++
+                        if (isDark) ringDarkCount++
                         ringTotalCount++
+                        val qIdx = (if (dx >= 0f) 1 else 0) + (if (dy >= 0f) 2 else 0)
+                        qTotal[qIdx]++
+                        if (isDark) qDark[qIdx]++
                     }
                 }
                 dx += step
             }
             dy += step
         }
-        if (totalCount == 0) return 0f
+        if (totalCount == 0) {
+            return BubbleMetrics(0f, 0f, 0f, 0f, 0, 0f, 0f)
+        }
 
         val fullMeanDarkness = ((paperWhite - (lumSum / totalCount)) / paperWhite).coerceIn(0f, 1f)
         val fullDarkCoverage = (darkCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f)
-        val fullScore = (fullMeanDarkness * 0.60f + fullDarkCoverage * 0.40f).coerceIn(0f, 1f)
-        if (ringTotalCount == 0) return fullScore
+        val blueInkRatio = (blueCount.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f)
+        val coreScore = (fullMeanDarkness * 0.45f + fullDarkCoverage * 0.55f + blueInkRatio * 0.20f).coerceIn(0f, 1f)
+        if (ringTotalCount == 0) {
+            return BubbleMetrics(coreScore, coreScore, fullDarkCoverage, fullDarkCoverage, 4, blueInkRatio, coreScore)
+        }
 
         val ringMeanDarkness = ((paperWhite - (ringLumSum / ringTotalCount)) / paperWhite).coerceIn(0f, 1f)
         val ringDarkCoverage = (ringDarkCount.toFloat() / ringTotalCount.toFloat()).coerceIn(0f, 1f)
-        val ringScore = (ringMeanDarkness * 0.55f + ringDarkCoverage * 0.45f).coerceIn(0f, 1f)
-        // Pure outer annulus moat (0.48..0.72r) stays clear of bold black letters (A-E / 0-9) and outer circle ring
-        return (ringScore * 0.96f + fullScore * 0.04f).coerceIn(0f, 1f)
+        var quadsHit = 0
+        for (q in 0 until 4) {
+            if (qTotal[q] > 0 && (qDark[q].toFloat() / qTotal[q].toFloat()) >= 0.24f) {
+                quadsHit++
+            }
+        }
+        val moatScore = (ringMeanDarkness * 0.50f + ringDarkCoverage * 0.50f + blueInkRatio * 0.22f).coerceIn(0f, 1f)
+        val combinedScore = (moatScore * 0.78f + coreScore * 0.22f).coerceIn(0f, 1f)
+        return BubbleMetrics(
+            moatScore = moatScore,
+            coreScore = coreScore,
+            moatCoverage = ringDarkCoverage,
+            coreCoverage = fullDarkCoverage,
+            moatQuadrantsHit = quadsHit,
+            blueInkRatio = blueInkRatio,
+            combinedScore = combinedScore
+        )
     }
+
+    private fun hasInkBody(m: BubbleMetrics): Boolean =
+        m.moatQuadrantsHit >= 2 || m.coreCoverage >= 0.26f || m.blueInkRatio >= 0.16f
 
     private fun readLum(pixels: IntArray, w: Int, h: Int, canonToSrc: DoubleArray?, cx: Float, cy: Float, pt: FloatArray): Float {
         return if (canonToSrc != null) {
@@ -1043,8 +1126,9 @@ object OmrVisionEngine {
     }
 
     /**
-     * Sub-pixel printed-ring calibrator: samples 12 angles per hollow ring across [-maxShift..+maxShift]
-     * using bilinear luminance to snap warped/curved columns dead-center within <= 0.5px.
+     * Sub-pixel printed-ring calibrator: samples 16 angles per hollow ring using 0.72r inner moat
+     * (safely outside printed letters) vs 1.00r ring vs 1.23r whitespace, bounded proportionally
+     * around an optional column-global prior so noisy 3-row segments never jump onto wrong features.
      */
     private fun calibrateSlotGroupOffset(
         pixels: IntArray,
@@ -1054,13 +1138,28 @@ object OmrVisionEngine {
         slots: List<BubbleSlot>,
         canonW: Int,
         canonH: Int,
-        maxShiftX: Int = 8,
-        maxShiftY: Int = 6
+        maxShiftX: Int = 9,
+        maxShiftY: Int = 7,
+        priorDx: Int = 0,
+        priorDy: Int = 0,
+        priorWeight: Float = 0.24f
     ): Pair<Float, Float> {
-        if (slots.isEmpty()) return 0f to 0f
+        if (slots.isEmpty()) return priorDx.toFloat() to priorDy.toFloat()
+        val avgRPx = (slots.map { it.radius }.average().toFloat() * canonW).coerceAtLeast(4f)
+        val effMaxX = min(maxShiftX, (avgRPx * 0.90f).roundToInt().coerceAtLeast(6))
+        val effMaxY = min(maxShiftY, (avgRPx * 0.65f).roundToInt().coerceAtLeast(4))
+        val cxPrior = priorDx.coerceIn(-effMaxX, effMaxX)
+        val cyPrior = priorDy.coerceIn(-effMaxY, effMaxY)
+
         val pt = FloatArray(2)
-        val cos12 = floatArrayOf(1f, 0.866025f, 0.5f, 0f, -0.5f, -0.866025f, -1f, -0.866025f, -0.5f, 0f, 0.5f, 0.866025f)
-        val sin12 = floatArrayOf(0f, 0.5f, 0.866025f, 1f, 0.866025f, 0.5f, 0f, -0.5f, -0.866025f, -1f, -0.866025f, -0.5f)
+        val cos16 = floatArrayOf(
+            1f, 0.92388f, 0.70711f, 0.38268f, 0f, -0.38268f, -0.70711f, -0.92388f,
+            -1f, -0.92388f, -0.70711f, -0.38268f, 0f, 0.38268f, 0.70711f, 0.92388f
+        )
+        val sin16 = floatArrayOf(
+            0f, 0.38268f, 0.70711f, 0.92388f, 1f, 0.92388f, 0.70711f, 0.38268f,
+            0f, -0.38268f, -0.70711f, -0.92388f, -1f, -0.92388f, -0.70711f, -0.38268f
+        )
         val slotScores = FloatArray(slots.size)
 
         fun evalShift(dx: Float, dy: Float): Float {
@@ -1070,22 +1169,22 @@ object OmrVisionEngine {
                 val cy = s.cy * canonH + dy
                 val rPx = s.radius * canonW
                 val rRing = rPx * 1.00f
-                val rIn = rPx * 0.62f
-                val rOut = rPx * 1.24f
+                val rIn = rPx * 0.72f
+                val rOut = rPx * 1.23f
                 var ringSum = 0f
                 var inSum = 0f
                 var outSum = 0f
-                for (k in 0 until 12) {
-                    val ca = cos12[k]
-                    val sa = sin12[k]
+                for (k in 0 until 16) {
+                    val ca = cos16[k]
+                    val sa = sin16[k]
                     ringSum += readLum(pixels, w, h, canonToSrc, cx + ca * rRing, cy + sa * rRing, pt)
                     inSum += readLum(pixels, w, h, canonToSrc, cx + ca * rIn, cy + sa * rIn, pt)
                     outSum += readLum(pixels, w, h, canonToSrc, cx + ca * rOut, cy + sa * rOut, pt)
                 }
-                val inv12 = 1f / 12f
-                val ringAvg = ringSum * inv12
-                val inAvg = inSum * inv12
-                val outAvg = outSum * inv12
+                val inv16 = 1f / 16f
+                val ringAvg = ringSum * inv16
+                val inAvg = inSum * inv16
+                val outAvg = outSum * inv16
                 slotScores[count++] = min(inAvg, outAvg) - ringAvg
             }
             if (count == 0) return -999f
@@ -1096,18 +1195,24 @@ object OmrVisionEngine {
             var sum = 0f
             val n = takeTo - takeFrom
             for (i in takeFrom until takeTo) sum += slotScores[i]
-            return (sum / n) - 0.32f * (dx * dx + dy * dy)
+            val ddx = dx - cxPrior
+            val ddy = dy - cyPrior
+            return (sum / n) - priorWeight * (ddx * ddx + ddy * ddy)
         }
 
-        val zeroScore = evalShift(0f, 0f)
-        var bestDx = 0
-        var bestDy = 0
-        var bestScore = zeroScore
+        val priorScore = evalShift(cxPrior.toFloat(), cyPrior.toFloat())
+        var bestDx = cxPrior
+        var bestDy = cyPrior
+        var bestScore = priorScore
 
-        var dx = -maxShiftX
-        while (dx <= maxShiftX) {
-            var dy = -maxShiftY
-            while (dy <= maxShiftY) {
+        val spanX = if (priorWeight < 0.24f) min(effMaxX, 8) else effMaxX
+        val spanY = if (priorWeight < 0.24f) min(effMaxY, 5) else effMaxY
+        var dx = (cxPrior - spanX).coerceAtLeast(-effMaxX)
+        val dxMax = (cxPrior + spanX).coerceAtMost(effMaxX)
+        while (dx <= dxMax) {
+            var dy = (cyPrior - spanY).coerceAtLeast(-effMaxY)
+            val dyMax = (cyPrior + spanY).coerceAtMost(effMaxY)
+            while (dy <= dyMax) {
                 val sc = evalShift(dx.toFloat(), dy.toFloat())
                 if (sc > bestScore) {
                     bestScore = sc
@@ -1123,7 +1228,7 @@ object OmrVisionEngine {
         val centerDy = bestDy
         for (rx in (centerDx - 1)..(centerDx + 1)) {
             for (ry in (centerDy - 1)..(centerDy + 1)) {
-                if (rx in -maxShiftX..maxShiftX && ry in -maxShiftY..maxShiftY) {
+                if (rx in -effMaxX..effMaxX && ry in -effMaxY..effMaxY) {
                     val sc = evalShift(rx.toFloat(), ry.toFloat())
                     if (sc > bestScore) {
                         bestScore = sc
@@ -1134,11 +1239,10 @@ object OmrVisionEngine {
             }
         }
 
-        // Gentle hysteresis keeps perfectly centered grids locked at (0,0) while snapping >=1.5px drift
-        return if ((bestDx != 0 || bestDy != 0) && bestScore > max(18f, zeroScore + 4.5f)) {
+        return if ((bestDx != cxPrior || bestDy != cyPrior) && bestScore > max(22f, priorScore + 5.5f)) {
             bestDx.toFloat() to bestDy.toFloat()
         } else {
-            0f to 0f
+            cxPrior.toFloat() to cyPrior.toFloat()
         }
     }
 
@@ -1159,7 +1263,8 @@ object OmrVisionEngine {
         val (rDx, rDy) = calibrateSlotGroupOffset(pixels, w, h, canonToSrc, rollSampleSlots, canonW, canonH, maxShiftX = 6, maxShiftY = 6)
 
         for (colSlots in layout.rollColumns) {
-            val fills = colSlots.map { sampleBubbleFill(pixels, w, h, canonToSrc, it, canonW, canonH, rDx, rDy) }
+            val metrics = colSlots.map { sampleBubbleMetrics(pixels, w, h, canonToSrc, it, canonW, canonH, rDx, rDy) }
+            val fills = metrics.map { it.combinedScore }
             val minFill = fills.minOrNull() ?: 0f
             val indexed = fills.mapIndexed { idx, v -> idx to v }.sortedByDescending { it.second }
             val best = indexed[0]
@@ -1167,7 +1272,7 @@ object OmrVisionEngine {
             val deltaFromBase = best.second - minFill
             val margin = best.second - second
 
-            if (best.second >= 0.22f && deltaFromBase >= 0.14f && margin >= 0.065f) {
+            if (best.second >= 0.22f && deltaFromBase >= 0.14f && margin >= 0.065f && hasInkBody(metrics[best.first])) {
                 sb.append(best.first)
                 totalConf += (margin / 0.35f).coerceIn(0.4f, 1f)
                 filledDigits++
@@ -1190,12 +1295,13 @@ object OmrVisionEngine {
     ): Pair<String, Float> {
         if (layout.setBubbles.isEmpty()) return "A" to 1f
         val (sDx, sDy) = calibrateSlotGroupOffset(pixels, w, h, canonToSrc, layout.setBubbles, canonW, canonH, maxShiftX = 6, maxShiftY = 6)
-        val fills = layout.setBubbles.map { sampleBubbleFill(pixels, w, h, canonToSrc, it, canonW, canonH, sDx, sDy) }
+        val metrics = layout.setBubbles.map { sampleBubbleMetrics(pixels, w, h, canonToSrc, it, canonW, canonH, sDx, sDy) }
+        val fills = metrics.map { it.combinedScore }
         val minFill = fills.minOrNull() ?: 0f
         val indexed = fills.mapIndexed { idx, v -> idx to v }.sortedByDescending { it.second }
         val best = indexed[0]
         val second = indexed.getOrNull(1)?.second ?: 0f
-        return if (best.second >= 0.21f && (best.second - minFill) >= 0.13f) {
+        return if (best.second >= 0.21f && (best.second - minFill) >= 0.13f && hasInkBody(metrics[best.first])) {
             ('A' + best.first).toString() to ((best.second - second) / 0.3f).coerceIn(0.4f, 1f)
         } else {
             "A" to 0.3f
@@ -1211,21 +1317,33 @@ object OmrVisionEngine {
         canonW: Int,
         canonH: Int
     ): List<QuestionBubbleRead> {
-        // Multi-anchor printed-ring calibration every ~5 rows, pinned near column ends to track paper curl/bow within <=0.5px
+        // Two-stage printed-ring calibration: column-wide anchor resists single-row artifacts while overlapping
+        // 6-row windows smoothly track curved/bowed paper along tall columns.
         val rowOffsets = Array(layout.questionRows.size) { 0f to 0f }
         for (colIdx in 0 until layout.columnCount) {
             val startIdx = colIdx * layout.rowsPerColumn
             val endIdx = min(layout.questionRows.size, (colIdx + 1) * layout.rowsPerColumn)
             if (startIdx >= endIdx) continue
             val colLen = endIdx - startIdx
+
+            val colSampleStep = max(1, colLen / 8)
+            val colSampleSlots = ArrayList<BubbleSlot>(36)
+            var cr = startIdx
+            while (cr < endIdx) {
+                colSampleSlots.addAll(layout.questionRows[cr].bubbles)
+                cr += colSampleStep
+            }
+            val (colDxF, colDyF) = calibrateSlotGroupOffset(
+                pixels, w, h, canonToSrc, colSampleSlots, canonW, canonH,
+                maxShiftX = 14, maxShiftY = 10, priorDx = 0, priorDy = 0, priorWeight = 0.24f
+            )
+            val colDx = colDxF.roundToInt()
+            val colDy = colDyF.roundToInt()
+
             if (colLen <= 5) {
-                val slots = (startIdx until endIdx).flatMap { layout.questionRows[it].bubbles }
-                val shift = calibrateSlotGroupOffset(pixels, w, h, canonToSrc, slots, canonW, canonH)
-                for (r in startIdx until endIdx) rowOffsets[r] = shift
+                for (r in startIdx until endIdx) rowOffsets[r] = colDxF to colDyF
             } else {
-                val anchorCenters = ArrayList<Float>()
-                val anchorShifts = ArrayList<Pair<Float, Float>>()
-                // Boundary-pinned 3-row windows at top & bottom plus ~5-row interior segments
+                // Boundary-pinned 3-row end anchors + 5-row interior segments constrained near column anchor
                 val segStarts = ArrayList<Pair<Int, Int>>()
                 segStarts.add(startIdx to min(endIdx, startIdx + 3))
                 var cur = startIdx + 3
@@ -1239,6 +1357,8 @@ object OmrVisionEngine {
                     segStarts.add(tailStart to endIdx)
                 }
 
+                val anchorCenters = ArrayList<Float>(segStarts.size)
+                val rawAnchorShifts = ArrayList<Pair<Float, Float>>(segStarts.size)
                 for ((s0, s1) in segStarts) {
                     val step = max(1, (s1 - s0) / 3)
                     val slots = ArrayList<BubbleSlot>(15)
@@ -1248,7 +1368,24 @@ object OmrVisionEngine {
                         r += step
                     }
                     anchorCenters.add((s0 + s1 - 1) * 0.5f)
-                    anchorShifts.add(calibrateSlotGroupOffset(pixels, w, h, canonToSrc, slots, canonW, canonH))
+                    rawAnchorShifts.add(
+                        calibrateSlotGroupOffset(
+                            pixels, w, h, canonToSrc, slots, canonW, canonH,
+                            maxShiftX = 14, maxShiftY = 10, priorDx = colDx, priorDy = colDy, priorWeight = 0.18f
+                        )
+                    )
+                }
+
+                // 3-point median smooth removes isolated single-window outliers while preserving smooth curl
+                val anchorShifts = ArrayList<Pair<Float, Float>>(rawAnchorShifts.size)
+                for (i in rawAnchorShifts.indices) {
+                    if (i == 0 || i == rawAnchorShifts.lastIndex || rawAnchorShifts.size < 3) {
+                        anchorShifts.add(rawAnchorShifts[i])
+                    } else {
+                        val xs = floatArrayOf(rawAnchorShifts[i - 1].first, rawAnchorShifts[i].first, rawAnchorShifts[i + 1].first).also { it.sort() }
+                        val ys = floatArrayOf(rawAnchorShifts[i - 1].second, rawAnchorShifts[i].second, rawAnchorShifts[i + 1].second).also { it.sort() }
+                        anchorShifts.add(xs[1] to ys[1])
+                    }
                 }
 
                 for (rowIdx in startIdx until endIdx) {
@@ -1272,34 +1409,50 @@ object OmrVisionEngine {
             }
         }
 
-        val allRowFills = layout.questionRows.mapIndexed { rowIdx, row ->
+        val allMetrics = layout.questionRows.mapIndexed { rowIdx, row ->
             val (dx, dy) = rowOffsets[rowIdx]
-            row.bubbles.map { sampleBubbleFill(pixels, w, h, canonToSrc, it, canonW, canonH, dx, dy) }
+            row.bubbles.map { sampleBubbleMetrics(pixels, w, h, canonToSrc, it, canonW, canonH, dx, dy) }
         }
+        val allRowFills = allMetrics.map { row -> row.map { it.combinedScore } }
         // Sheet-wide empty-bubble baseline (30th percentile of row minimums) resists rows where all bubbles are filled
         val rowMins = allRowFills.mapNotNull { it.minOrNull() }.sorted()
         val sheetBlankRef = if (rowMins.isNotEmpty()) {
             rowMins[(rowMins.size * 0.30f).toInt().coerceIn(0, rowMins.lastIndex)].coerceAtMost(0.24f)
         } else 0.06f
 
+        // Per-option-letter blank reference learns any printed glyph weight ('B','D') while capped so all-'A' sheets still read 100%
+        val optCount = layout.spec.optionCount
+        val optBlankRef = FloatArray(optCount) { optIdx ->
+            val colVals = allRowFills.mapNotNull { it.getOrNull(optIdx) }.sorted()
+            val pct20 = if (colVals.isNotEmpty()) {
+                colVals[(colVals.size * 0.20f).toInt().coerceIn(0, colVals.lastIndex)]
+            } else sheetBlankRef
+            min(pct20, sheetBlankRef + 0.085f)
+        }
+
         return layout.questionRows.mapIndexed { rowIdx, row ->
+            val metrics = allMetrics[rowIdx]
             val fills = allRowFills[rowIdx]
             val rowMin = fills.minOrNull() ?: 0f
-            val effectiveBlank = min(rowMin, sheetBlankRef + 0.03f)
-            val sorted = fills.mapIndexed { idx, v -> idx to v }.sortedByDescending { it.second }
-            val bestVal = sorted[0].second
-            val secondVal = sorted.getOrNull(1)?.second ?: 0f
+            val effectiveSheetBlank = min(rowMin, sheetBlankRef + 0.03f)
+            val optionDeltas = fills.mapIndexed { optIdx, v ->
+                val baseForOpt = max(effectiveSheetBlank, min(optBlankRef[optIdx], rowMin + 0.085f))
+                (v - baseForOpt).coerceAtLeast(0f)
+            }
+            val sorted = optionDeltas.mapIndexed { idx, d -> idx to d }.sortedByDescending { it.second }
+            val bestIdx = sorted[0].first
+            val bestDelta = sorted[0].second
+            val secondDelta = sorted.getOrNull(1)?.second ?: 0f
 
-            // Primary filled bubbles clearly darker than both empty baseline and noise floor
-            val primaryMarked = fills.mapIndexedNotNull { idx, v ->
-                if (v >= 0.22f && (v - effectiveBlank) >= 0.135f) idx else null
+            // Physical ink/coverage confirmation prevents thin ring bleed or border specks from triggering FILLED
+            val primaryMarked = metrics.mapIndexedNotNull { idx, m ->
+                if (m.combinedScore >= 0.22f && optionDeltas[idx] >= 0.145f && hasInkBody(m)) idx else null
             }
 
-            // Secondary multi-mark pass: ONLY activated when a primary filled bubble already exists in this row,
-            // preventing blank/shadowed rows from falsely triggering MULTI.
+            // Secondary multi-mark pass ONLY when row already has a confirmed mark, requiring genuine ink body
             val secondaryMarked = if (primaryMarked.isNotEmpty()) {
-                fills.mapIndexedNotNull { idx, v ->
-                    if (v >= 0.195f && (v - effectiveBlank) >= 0.105f) idx else null
+                metrics.mapIndexedNotNull { idx, m ->
+                    if (m.combinedScore >= 0.20f && optionDeltas[idx] >= 0.112f && hasInkBody(m)) idx else null
                 }
             } else {
                 emptyList()
@@ -1311,9 +1464,12 @@ object OmrVisionEngine {
                 else -> emptyList()
             }
 
-            // Anti-tie guard: if top two bubbles are strongly filled (>0.22) and nearly tied, treat as MULTI
-            if (marked.size == 1 && (bestVal - secondVal) < 0.07f && secondVal >= (effectiveBlank + 0.085f) && sorted.size > 1) {
-                marked = listOf(marked[0], sorted[1].first).distinct().sorted()
+            // Anti-tie guard: if top two bubbles both show clear ink and nearly tie, classify as MULTI
+            if (marked.size == 1 && (bestDelta - secondDelta) < 0.065f && secondDelta >= 0.098f && sorted.size > 1) {
+                val secIdx = sorted[1].first
+                if (hasInkBody(metrics[secIdx])) {
+                    marked = listOf(marked[0], secIdx).distinct().sorted()
+                }
             }
 
             val state: BubbleState
@@ -1327,7 +1483,7 @@ object OmrVisionEngine {
                     confidence = 0.25f
                 }
                 marked.size == 1 -> {
-                    val margin = bestVal - secondVal
+                    val margin = bestDelta - secondDelta
                     if (margin < 0.06f) {
                         state = BubbleState.DOUBTFUL
                         selected = marked[0]
@@ -1339,10 +1495,12 @@ object OmrVisionEngine {
                     }
                 }
                 else -> {
-                    // Check if there is a single borderline faint pencil mark worth flagging as DOUBTFUL
-                    if (bestVal >= 0.17f && (bestVal - effectiveBlank) >= 0.095f && (bestVal - secondVal) >= 0.065f) {
+                    val bestM = metrics[bestIdx]
+                    val bestRaw = bestM.combinedScore
+                    val hasSoftInk = bestM.moatQuadrantsHit >= 2 || bestM.blueInkRatio >= 0.15f
+                    if (bestRaw >= 0.20f && bestDelta >= 0.110f && (bestDelta - secondDelta) >= 0.070f && hasSoftInk) {
                         state = BubbleState.DOUBTFUL
-                        selected = sorted[0].first
+                        selected = bestIdx
                         confidence = 0.35f
                     } else {
                         state = BubbleState.EMPTY

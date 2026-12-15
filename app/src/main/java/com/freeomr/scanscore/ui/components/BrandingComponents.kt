@@ -31,7 +31,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Icon
@@ -82,7 +84,9 @@ import java.io.File
 object DeveloperInfo {
     const val NAME = "Rahul Kumar Raj"
     const val EMAIL = "rahulkumarrajak592@gmail.com"
-    const val WHATSAPP_CHANNEL_URL = "https://whatsapp.com/channel/0029Vb9htA39WtBwbX0EVL2u"
+    const val WHATSAPP_CHANNEL_CODE = "0029Vb9htA39WtBwbX0EVL2u"
+    const val WHATSAPP_CHANNEL_URL = "https://www.whatsapp.com/channel/0029Vb9htA39WtBwbX0EVL2u"
+    const val WHATSAPP_CHANNEL_SHARE_URL = "https://whatsapp.com/channel/0029Vb9htA39WtBwbX0EVL2u"
 }
 
 @Composable
@@ -658,15 +662,31 @@ fun WhatsAppBadgeIcon(size: Dp = 46.dp, modifier: Modifier = Modifier) {
 @Composable
 fun WhatsAppChannelCard(modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val openChannel = {
+        val opened = ShareAndExportHelper.openWhatsAppChannel(
+            context = context,
+            channelCode = DeveloperInfo.WHATSAPP_CHANNEL_CODE,
+            fallbackWebUrl = DeveloperInfo.WHATSAPP_CHANNEL_URL
+        )
+        if (!opened) {
+            ShareAndExportHelper.copyTextToClipboard(
+                context = context,
+                label = "WhatsApp Channel",
+                text = DeveloperInfo.WHATSAPP_CHANNEL_SHARE_URL,
+                toastMessage = "Link copied — paste in WhatsApp to join"
+            )
+        }
+    }
+
     Surface(
-        onClick = { ShareAndExportHelper.openExternalUrl(context, DeveloperInfo.WHATSAPP_CHANNEL_URL) },
+        onClick = openChannel,
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
         color = Color.Transparent,
         border = BorderStroke(1.dp, Color(0xFF86EFAC)),
         shadowElevation = 1.dp
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(
@@ -674,53 +694,127 @@ fun WhatsAppChannelCard(modifier: Modifier = Modifier) {
                         colors = listOf(Color(0xFFECFDF5), Color(0xFFD1FAE5))
                     )
                 )
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .padding(horizontal = 14.dp, vertical = 12.dp)
         ) {
-            WhatsAppBadgeIcon(size = 46.dp)
-            Spacer(Modifier.width(12.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                WhatsAppBadgeIcon(size = 46.dp)
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Official WhatsApp Channel",
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
                         color = Color(0xFF064E3B)
                     )
-                }
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = "App updates, OMR tips & instant support",
-                    fontSize = 12.sp,
-                    color = Color(0xFF047857),
-                    fontWeight = FontWeight.Medium
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Surface(
-                shape = RoundedCornerShape(50),
-                color = Color(0xFF16A34A)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        text = "Join",
-                        color = Color.White,
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Bold
+                        text = "App updates, OMR tips & instant support",
+                        fontSize = 12.sp,
+                        color = Color(0xFF047857),
+                        fontWeight = FontWeight.Medium
                     )
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                        contentDescription = null,
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp)
-                    )
+                }
+                Spacer(Modifier.width(8.dp))
+                Surface(
+                    onClick = openChannel,
+                    shape = RoundedCornerShape(50),
+                    color = Color(0xFF16A34A)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "Join",
+                            color = Color.White,
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = {
+                        ShareAndExportHelper.openUrlInBrowser(
+                            context = context,
+                            url = DeveloperInfo.WHATSAPP_CHANNEL_URL
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color.White.copy(alpha = 0.78f),
+                    border = BorderStroke(1.dp, Color(0xFFA7F3D0))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                            contentDescription = null,
+                            tint = Color(0xFF065F46),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "Open in Browser",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF065F46)
+                        )
+                    }
+                }
+                Surface(
+                    onClick = {
+                        ShareAndExportHelper.copyTextToClipboard(
+                            context = context,
+                            label = "WhatsApp Channel Link",
+                            text = DeveloperInfo.WHATSAPP_CHANNEL_SHARE_URL,
+                            toastMessage = "Channel link copied! Paste in WhatsApp if needed"
+                        )
+                    },
+                    modifier = Modifier.weight(1f),
+                    shape = RoundedCornerShape(10.dp),
+                    color = Color.White.copy(alpha = 0.78f),
+                    border = BorderStroke(1.dp, Color(0xFFA7F3D0))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ContentCopy,
+                            contentDescription = null,
+                            tint = Color(0xFF065F46),
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                        Text(
+                            text = "Copy Link",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color(0xFF065F46)
+                        )
+                    }
                 }
             }
         }

@@ -1,9 +1,12 @@
 package com.freeomr.scanscore.data.export
 
 import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.widget.Toast
 import androidx.core.content.FileProvider
 import androidx.room.withTransaction
 import com.freeomr.scanscore.data.local.AnswerKeyEntity
@@ -41,15 +44,85 @@ object ShareAndExportHelper {
         return trimmed.startsWith("https://") || trimmed.startsWith("http://")
     }
 
+    internal fun sanitizeChannelCode(raw: String): String =
+        raw.trim().replace(Regex("[^A-Za-z0-9_-]"), "")
+
+    internal fun buildWhatsAppChannelNativeUriString(channelCode: String): String {
+        val code = sanitizeChannelCode(channelCode)
+        return "whatsapp://channel/$code"
+    }
+
     fun openExternalUrl(context: Context, url: String): Boolean {
         if (!isSafeExternalUrl(url)) return false
         return runCatching {
             val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url.trim())).apply {
-                if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             context.startActivity(intent)
             true
         }.getOrDefault(false)
+    }
+
+    /**
+     * Opens the WhatsApp Channel directly via WhatsApp's native deep-link URI scheme
+     * (matching WhatsApp's own "View in WhatsApp" handler), falling back to the canonical
+     * https://www.whatsapp.com/channel/... App Link if no direct scheme handler responds.
+     */
+    fun openWhatsAppChannel(context: Context, channelCode: String, fallbackWebUrl: String): Boolean {
+        val cleanCode = sanitizeChannelCode(channelCode)
+        if (cleanCode.isNotEmpty()) {
+            val nativeLaunched = runCatching {
+                val nativeIntent = Intent(
+                    Intent.ACTION_VIEW,
+                    Uri.parse(buildWhatsAppChannelNativeUriString(cleanCode))
+                ).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(nativeIntent)
+                true
+            }.getOrDefault(false)
+            if (nativeLaunched) return true
+        }
+        return openExternalUrl(context, fallbackWebUrl)
+    }
+
+    /**
+     * Opens the URL specifically inside an installed Web Browser (Chrome, Samsung Internet, etc.)
+     * so users can view the official WhatsApp Channel landing page and tap "View in WhatsApp".
+     */
+    fun openUrlInBrowser(context: Context, url: String): Boolean {
+        if (!isSafeExternalUrl(url)) return false
+        val targetUri = Uri.parse(url.trim())
+        val browserPkg = runCatching {
+            val probe = Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com"))
+                .addCategory(Intent.CATEGORY_BROWSABLE)
+            val resolved = context.packageManager.queryIntentActivities(probe, PackageManager.MATCH_DEFAULT_ONLY)
+            resolved.firstOrNull { info ->
+                val pkg = info.activityInfo?.packageName ?: ""
+                pkg.isNotEmpty() && pkg != "android" && !pkg.contains("whatsapp", ignoreCase = true)
+            }?.activityInfo?.packageName
+        }.getOrNull()
+
+        return runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, targetUri).apply {
+                addCategory(Intent.CATEGORY_BROWSABLE)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                if (!browserPkg.isNullOrBlank()) setPackage(browserPkg)
+            }
+            context.startActivity(intent)
+            true
+        }.getOrElse {
+            openExternalUrl(context, url)
+        }
+    }
+
+    fun copyTextToClipboard(context: Context, label: String, text: String, toastMessage: String) {
+        runCatching {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            clipboard?.setPrimaryClip(ClipData.newPlainText(label, text))
+            Toast.makeText(context, toastMessage, Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun launchChooser(context: Context, intent: Intent, title: String) {

@@ -19,10 +19,20 @@ class ShareAndExportHelperTest {
     }
 
     @Test
-    fun `validates external https links safely`() {
+    fun `validates external https links and channel deep link uri safely`() {
         assertTrue(ShareAndExportHelper.isSafeExternalUrl("https://whatsapp.com/channel/0029Vb9htA39WtBwbX0EVL2u"))
+        assertTrue(ShareAndExportHelper.isSafeExternalUrl("https://www.whatsapp.com/channel/0029Vb9htA39WtBwbX0EVL2u"))
         assertTrue(ShareAndExportHelper.isSafeExternalUrl("  http://example.com  "))
         assertFalse(ShareAndExportHelper.isSafeExternalUrl("javascript:alert(1)"))
         assertFalse(ShareAndExportHelper.isSafeExternalUrl(""))
+
+        assertEquals(
+            "whatsapp://channel/0029Vb9htA39WtBwbX0EVL2u",
+            ShareAndExportHelper.buildWhatsAppChannelNativeUriString(" 0029Vb9htA39WtBwbX0EVL2u ")
+        )
+        assertEquals(
+            "whatsapp://channel/0029Vb9htA39WtBwbX0EVL2u",
+            ShareAndExportHelper.buildWhatsAppChannelNativeUriString("0029Vb9htA39WtBwbX0EVL2u/../../")
+        )
     }
 }

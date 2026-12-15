@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import com.freeomr.scanscore.ui.components.DeveloperCreditCard
 import com.freeomr.scanscore.ui.components.ScanCard
 import com.freeomr.scanscore.ui.components.StatusPill
+import com.freeomr.scanscore.ui.components.WhatsAppChannelCard
 import com.freeomr.scanscore.ui.theme.ScanColors
 
 @Composable
@@ -180,6 +181,10 @@ fun SettingsScreen(
                         }
                     }
                 }
+            }
+
+            item {
+                WhatsAppChannelCard()
             }
 
             item {
@@ -586,6 +591,9 @@ fun ScanTipsScreen(
                                 Text(faq.causeAndFix, fontSize = 12.8.sp, color = ScanColors.MutedText, lineHeight = 18.sp)
                             }
                         }
+                    }
+                    item {
+                        WhatsAppChannelCard()
                     }
                     item {
                         DeveloperCreditCard()

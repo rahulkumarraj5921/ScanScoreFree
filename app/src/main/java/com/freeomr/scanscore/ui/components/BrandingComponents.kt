@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Verified
@@ -50,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -59,6 +61,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -70,6 +73,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.freeomr.scanscore.BuildConfig
 import com.freeomr.scanscore.R
+import com.freeomr.scanscore.data.export.ShareAndExportHelper
 import com.freeomr.scanscore.data.local.WorkspaceEntity
 import com.freeomr.scanscore.ui.theme.ScanColors
 import kotlinx.coroutines.delay
@@ -78,6 +82,7 @@ import java.io.File
 object DeveloperInfo {
     const val NAME = "Rahul Kumar Raj"
     const val EMAIL = "rahulkumarrajak592@gmail.com"
+    const val WHATSAPP_CHANNEL_URL = "https://whatsapp.com/channel/0029Vb9htA39WtBwbX0EVL2u"
 }
 
 @Composable
@@ -582,6 +587,142 @@ fun DeveloperCreditCard(modifier: Modifier = Modifier) {
                 )
             }
             StatusPill("v${BuildConfig.VERSION_NAME}", ScanColors.SoftSurface, ScanColors.MutedText)
+        }
+    }
+}
+
+@Composable
+fun WhatsAppBadgeIcon(size: Dp = 46.dp, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .background(
+                Brush.linearGradient(
+                    colors = listOf(Color(0xFF25D366), Color(0xFF128C7E))
+                )
+            )
+            .border(1.5.dp, Color.White.copy(alpha = 0.85f), CircleShape),
+        contentAlignment = Alignment.Center
+    ) {
+        Canvas(modifier = Modifier.size(size * 0.62f)) {
+            val w = this.size.width
+            val h = this.size.height
+            val cx = w * 0.51f
+            val cy = h * 0.48f
+            val r = w * 0.38f
+
+            val bubblePath = Path().apply {
+                arcTo(
+                    rect = Rect(cx - r, cy - r, cx + r, cy + r),
+                    startAngleDegrees = 145f,
+                    sweepAngleDegrees = 330f,
+                    forceMoveTo = true
+                )
+                lineTo(cx - r * 1.02f, cy + r * 0.98f)
+                close()
+            }
+            drawPath(
+                path = bubblePath,
+                color = Color.White,
+                style = Stroke(
+                    width = w * 0.095f,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
+            )
+
+            val phonePath = Path().apply {
+                moveTo(cx - r * 0.30f, cy - r * 0.38f)
+                lineTo(cx - r * 0.38f, cy - r * 0.14f)
+                cubicTo(
+                    cx - r * 0.34f, cy + r * 0.14f,
+                    cx - r * 0.14f, cy + r * 0.34f,
+                    cx + r * 0.14f, cy + r * 0.38f
+                )
+                lineTo(cx + r * 0.38f, cy + r * 0.30f)
+            }
+            drawPath(
+                path = phonePath,
+                color = Color.White,
+                style = Stroke(
+                    width = w * 0.115f,
+                    cap = StrokeCap.Round,
+                    join = StrokeJoin.Round
+                )
+            )
+        }
+    }
+}
+
+@Composable
+fun WhatsAppChannelCard(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    Surface(
+        onClick = { ShareAndExportHelper.openExternalUrl(context, DeveloperInfo.WHATSAPP_CHANNEL_URL) },
+        modifier = modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(18.dp),
+        color = Color.Transparent,
+        border = BorderStroke(1.dp, Color(0xFF86EFAC)),
+        shadowElevation = 1.dp
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .background(
+                    Brush.horizontalGradient(
+                        colors = listOf(Color(0xFFECFDF5), Color(0xFFD1FAE5))
+                    )
+                )
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            WhatsAppBadgeIcon(size = 46.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Official WhatsApp Channel",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp,
+                        color = Color(0xFF064E3B)
+                    )
+                }
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = "App updates, OMR tips & instant support",
+                    fontSize = 12.sp,
+                    color = Color(0xFF047857),
+                    fontWeight = FontWeight.Medium
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            Surface(
+                shape = RoundedCornerShape(50),
+                color = Color(0xFF16A34A)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Text(
+                        text = "Join",
+                        color = Color.White,
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp)
+                    )
+                }
+            }
         }
     }
 }

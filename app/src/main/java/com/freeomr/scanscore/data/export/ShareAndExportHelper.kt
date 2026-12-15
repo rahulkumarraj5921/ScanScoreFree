@@ -36,6 +36,22 @@ object ShareAndExportHelper {
     internal fun sanitizeFilenamePart(raw: String, fallback: String): String =
         raw.replace(Regex("[^A-Za-z0-9_-]"), "_").trim('_').take(28).ifBlank { fallback }
 
+    internal fun isSafeExternalUrl(url: String): Boolean {
+        val trimmed = url.trim().lowercase()
+        return trimmed.startsWith("https://") || trimmed.startsWith("http://")
+    }
+
+    fun openExternalUrl(context: Context, url: String): Boolean {
+        if (!isSafeExternalUrl(url)) return false
+        return runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url.trim())).apply {
+                if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
     private fun launchChooser(context: Context, intent: Intent, title: String) {
         val chooser = Intent.createChooser(intent, title).apply {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)

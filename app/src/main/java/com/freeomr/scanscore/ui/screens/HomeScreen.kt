@@ -57,6 +57,7 @@ import com.freeomr.scanscore.data.local.ScanResultEntity
 import com.freeomr.scanscore.data.local.WorkspaceEntity
 import com.freeomr.scanscore.ui.components.CoachingAvatar
 import com.freeomr.scanscore.ui.components.DeveloperCreditCard
+import com.freeomr.scanscore.ui.components.WhatsAppChannelCard
 import com.freeomr.scanscore.ui.theme.ScanColors
 
 private data class HomeTileItem(
@@ -422,9 +423,13 @@ fun HomeScreen(
             }
         }
 
-        // Developer Credit Banner on Home Screen
+        // Official WhatsApp Channel Banner + Developer Credit Banner on Home Screen
         item {
             Spacer(Modifier.height(14.dp))
+            WhatsAppChannelCard(
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+            Spacer(Modifier.height(12.dp))
             DeveloperCreditCard(
                 modifier = Modifier.padding(horizontal = 16.dp)
             )

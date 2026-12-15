@@ -14,6 +14,7 @@ import android.graphics.pdf.PdfDocument
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.text.TextUtils
 import com.freeomr.scanscore.data.local.WorkspaceEntity
 import com.freeomr.scanscore.domain.model.ExamConfig
 import com.freeomr.scanscore.domain.model.OmrTemplateLayout
@@ -202,7 +203,14 @@ object OmrPdfGenerator {
         canvas.drawRect(leftL, bodyTop, leftR, bodyBot, paints.borderPaint)
         canvas.drawRect(leftL, bodyTop, leftR, bodyTop + barH, paints.fillAccent)
         paints.subHeaderPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText("STUDENT & ROLL (${spec.rollDigits} DIGITS)", leftL + 6f, bodyTop + barH - 2.8f, paints.subHeaderPaint)
+        drawFittedSingleLineText(
+            canvas = canvas,
+            text = "STUDENT & ROLL (${spec.rollDigits} DIGITS)",
+            x = leftL + 6f,
+            y = bodyTop + barH - 2.8f,
+            maxWidth = leftR - leftL - 12f,
+            paint = paints.subHeaderPaint
+        )
 
         val fieldLabelP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = paints.accentColor
@@ -218,28 +226,44 @@ object OmrPdfGenerator {
             canvas.drawRect(box, paints.thinGrayPaint)
         }
 
-        // Write-in digit boxes right above Roll bubble columns
-        val firstRollCol = layout.rollColumns.firstOrNull()
-        if (firstRollCol != null) {
-            val writeBoxTop = 0.336f * sheetH
-            val writeBoxBot = 0.376f * sheetH
-            for (col in layout.rollColumns) {
-                val cx = col.first().cx * sheetW
-                val halfBox = (col.first().radius * sheetW) * 1.12f
-                val wRect = RectF(cx - halfBox, writeBoxTop, cx + halfBox, writeBoxBot)
-                canvas.drawRect(wRect, paints.fillSoftTint)
-                canvas.drawRect(wRect, paints.borderPaint)
-                col.forEachIndexed { digit, slot ->
-                    drawLabeledBubble(canvas, slot.cx * sheetW, slot.cy * sheetH, slot.radius * sheetW, digit.toString(), paints, maxLabelSp = 6.6f)
-                }
-            }
+        // Section divider + Roll label cleanly clear of CLASS box & write-in digit boxes
+        val rollSectionDivY = row1Y + 16.5f + fieldH + 3.0f
+        canvas.drawLine(leftL + 4f, rollSectionDivY, leftR - 4f, rollSectionDivY, paints.thinGrayPaint.apply { alpha = 75 })
+        paints.thinGrayPaint.alpha = 255
+        val rollTagP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = paints.accentColor
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = 5.6f
+            textAlign = Paint.Align.CENTER
         }
+        canvas.drawText(
+            "ROLL NUMBER (${spec.rollDigits} DIGITS) · FILL BUBBLES",
+            (leftL + leftR) * 0.5f,
+            0.336f * sheetH - 3.6f,
+            rollTagP
+        )
+
+        // Write-in digit boxes + compact framed 0..9 roll grid
+        drawRollNumberGrid(
+            canvas = canvas,
+            sheetW = sheetW,
+            sheetH = sheetH,
+            rollColumns = layout.rollColumns,
+            paints = paints,
+            writeBoxTop = 0.336f * sheetH,
+            writeBoxBot = 0.376f * sheetH,
+            panelLeft = leftL,
+            panelRight = leftR,
+            bubbleLabelMaxSp = 6.6f,
+            isCompact = false
+        )
 
         // Paper Set row at bottom of Left Panel when setCount > 1
         if (layout.setBubbles.isNotEmpty()) {
             val setTop = 0.794f * sheetH
             canvas.drawLine(leftL, setTop, leftR, setTop, paints.borderPaint)
-            canvas.drawText("SET:", leftL + 6f, setTop + 14f, fieldLabelP)
+            val setLabelP = Paint(fieldLabelP).apply { textSize = 6.2f }
+            canvas.drawText("SET:", leftL + 6f, (setTop + bodyBot) * 0.5f + 2.2f, setLabelP)
             layout.setBubbles.forEachIndexed { idx, slot ->
                 drawLabeledBubble(canvas, slot.cx * sheetW, slot.cy * sheetH, slot.radius * sheetW, ('A' + idx).toString(), paints, maxLabelSp = 6.6f)
             }
@@ -344,9 +368,23 @@ object OmrPdfGenerator {
         canvas.drawLine(midSplitX, candTop, midSplitX, candBot, paints.borderPaint)
 
         paints.subHeaderPaint.textAlign = Paint.Align.LEFT
-        canvas.drawText("STUDENT INFORMATION", candLeft + 8f, candTop + barH - 3f, paints.subHeaderPaint)
+        drawFittedSingleLineText(
+            canvas = canvas,
+            text = "STUDENT INFORMATION",
+            x = candLeft + 8f,
+            y = candTop + barH - 3f,
+            maxWidth = midSplitX - candLeft - 16f,
+            paint = paints.subHeaderPaint
+        )
         paints.subHeaderPaint.textAlign = Paint.Align.CENTER
-        canvas.drawText("ROLL NUMBER · UP TO ${exam.rollDigits} DIGITS", (midSplitX + candRight) * 0.5f, candTop + barH - 3f, paints.subHeaderPaint)
+        drawFittedSingleLineText(
+            canvas = canvas,
+            text = "ROLL NUMBER · ${exam.rollDigits} DIGITS",
+            x = (midSplitX + candRight) * 0.5f,
+            y = candTop + barH - 3f,
+            maxWidth = candRight - midSplitX - 14f,
+            paint = paints.subHeaderPaint
+        )
         paints.subHeaderPaint.textAlign = Paint.Align.LEFT
 
         val infoTop = candTop + barH + (if (ultraCompact200) 4f else 7f)
@@ -376,7 +414,8 @@ object OmrPdfGenerator {
         }
 
         val howTop = curY + (if (ultraCompact200) 1f else 3f)
-        if (infoBottom - howTop > 18f) {
+        val howAvailH = infoBottom - howTop
+        if (howAvailH > 18f) {
             val howRect = RectF(candLeft + 8f, howTop, midSplitX - 10f, infoBottom)
             val creamFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(254, 249, 231) }
             val amberBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -385,18 +424,19 @@ object OmrPdfGenerator {
             canvas.drawRoundRect(howRect, 3f, 3f, creamFill)
             canvas.drawRoundRect(howRect, 3f, 3f, amberBorder)
 
+            val tightHowBox = ultraCompact200 || howAvailH < 42f
             val howTitleP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.rgb(120, 53, 15)
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                textSize = if (ultraCompact200) 6.3f else 7.1f
+                textSize = if (tightHowBox) 6.0f else 7.0f
             }
             val howBodyP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.BLACK
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                textSize = if (ultraCompact200) 5.5f else 6.3f
+                textSize = if (tightHowBox) 5.4f else 6.1f
             }
-            canvas.drawText("HOW TO MARK", howRect.left + 6f, howRect.top + 9f, howTitleP)
-            val instructions = if (ultraCompact200) {
+            canvas.drawText("HOW TO MARK", howRect.left + 6f, howRect.top + (if (tightHowBox) 7.5f else 9.0f), howTitleP)
+            val instructions = if (tightHowBox) {
                 listOf("• Fill bubble completely — do not tick or cross", "• Use Blue/Black ball pen • Mark only 1 bubble")
             } else {
                 listOf(
@@ -406,17 +446,23 @@ object OmrPdfGenerator {
                     "• Do not fold the sheet or make stray marks."
                 )
             }
-            val lineStep = ((howRect.bottom - (howRect.top + 13f)) / instructions.size).coerceIn(6.5f, 10f)
+            val listTopY = howRect.top + (if (tightHowBox) 13.5f else 17.0f)
+            val usableListH = (howRect.bottom - 2.5f - listTopY).coerceAtLeast(6f)
+            val lineStep = (usableListH / instructions.size).coerceIn(6.2f, 9.6f)
+            val maxTextW = (howRect.width() - 12f).coerceAtLeast(40f)
             instructions.forEachIndexed { idx, line ->
-                val ly = howRect.top + 17f + idx * lineStep
-                if (ly < howRect.bottom - 2f) canvas.drawText(line, howRect.left + 6f, ly, howBodyP)
+                val ly = listTopY + idx * lineStep
+                if (ly <= howRect.bottom - 2.0f) {
+                    drawFittedSingleLineText(canvas, line, howRect.left + 6f, ly, maxTextW, howBodyP)
+                }
             }
         }
 
         if (layout.setBubbles.isNotEmpty()) {
             val setTop = candBot - setReserve
             canvas.drawLine(candLeft, setTop, midSplitX, setTop, paints.borderPaint)
-            canvas.drawText("SET:", candLeft + 8f, setTop + 10f, fieldLabelPaint)
+            val setLblP = Paint(fieldLabelPaint).apply { textSize = 6.4f }
+            canvas.drawText("SET:", candLeft + 6f, (setTop + candBot) * 0.5f + 2.2f, setLblP)
             layout.setBubbles.forEachIndexed { idx, slot ->
                 drawLabeledBubble(canvas, slot.cx * pageW, slot.cy * pageH, slot.radius * pageW, ('A' + idx).toString(), paints, maxLabelSp = 7.0f)
             }
@@ -427,16 +473,19 @@ object OmrPdfGenerator {
             val firstBubbleTop = (firstRollCol.first().cy * pageH) - (firstRollCol.first().radius * pageW)
             val writeBoxTop = candTop + barH + 3f
             val writeBoxBot = (firstBubbleTop - 3f).coerceAtLeast(writeBoxTop + 9f)
-            for (col in layout.rollColumns) {
-                val cx = col.first().cx * pageW
-                val halfBox = (col.first().radius * pageW) * 1.12f
-                val wRect = RectF(cx - halfBox, writeBoxTop, cx + halfBox, writeBoxBot)
-                canvas.drawRect(wRect, paints.fillSoftTint)
-                canvas.drawRect(wRect, paints.borderPaint)
-                col.forEachIndexed { digit, slot ->
-                    drawLabeledBubble(canvas, slot.cx * pageW, slot.cy * pageH, slot.radius * pageW, digit.toString(), paints, maxLabelSp = 6.8f)
-                }
-            }
+            drawRollNumberGrid(
+                canvas = canvas,
+                sheetW = pageW,
+                sheetH = pageH,
+                rollColumns = layout.rollColumns,
+                paints = paints,
+                writeBoxTop = writeBoxTop,
+                writeBoxBot = writeBoxBot,
+                panelLeft = midSplitX,
+                panelRight = candRight,
+                bubbleLabelMaxSp = 6.8f,
+                isCompact = ultraCompact200
+            )
         }
 
         // Full A4 Question Bubble Grid — always use max row Y across all columns so 75Q/90Q fit cleanly inside border
@@ -567,7 +616,8 @@ object OmrPdfGenerator {
         val textAreaLeft = logoRect.right + 6.5f
         val textAreaWidth = (brandRect.right - textAreaLeft - 4.5f).toInt().coerceAtLeast(60)
         val subtitleReserve = if (compact) 11.5f else 20.5f
-        val maxNameHeight = (hdrH - subtitleReserve - if (compact) 5f else 8f).coerceAtLeast(16f)
+        val topPad = if (compact) 3.0f else 4.5f
+        val maxNameHeight = (hdrH - subtitleReserve - topPad - 2.0f).coerceAtLeast(15f)
 
         val orgTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = paints.accentColor
@@ -576,67 +626,74 @@ object OmrPdfGenerator {
         val maxStartSize = if (compact) 15.0f else 19.0f
         var chosenSize = maxStartSize
         var staticLayout: StaticLayout? = null
-        while (chosenSize >= 9.0f) {
+        while (chosenSize >= 7.5f) {
             orgTextPaint.textSize = chosenSize
             val candidate = StaticLayout.Builder
                 .obtain(orgName, 0, orgName.length, orgTextPaint, textAreaWidth)
                 .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                 .setMaxLines(2)
-                .setLineSpacing(0f, 0.94f)
+                .setEllipsize(TextUtils.TruncateAt.END)
+                .setLineSpacing(0f, 0.92f)
                 .build()
             staticLayout = candidate
             if (candidate.height <= maxNameHeight) break
             chosenSize -= 0.5f
         }
         val finalLayout = staticLayout ?: StaticLayout.Builder
-            .obtain(orgName, 0, orgName.length, orgTextPaint.apply { textSize = 9.0f }, textAreaWidth)
+            .obtain(orgName, 0, orgName.length, orgTextPaint.apply { textSize = 7.5f }, textAreaWidth)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setMaxLines(2)
+            .setEllipsize(TextUtils.TruncateAt.END)
             .build()
 
-        val nameTopY = brandRect.top + if (compact) 3.5f else 5.5f
+        val nameTopY = brandRect.top + topPad
         canvas.save()
         canvas.translate(textAreaLeft, nameTopY)
         finalLayout.draw(canvas)
         val orgTextBottom = finalLayout.height.toFloat()
         canvas.restore()
 
-        val subtitleY = (nameTopY + orgTextBottom + if (compact) 7.0f else 10.5f)
-            .coerceAtMost(brandRect.bottom - (if (compact) 3.5f else 11.5f))
+        val minSubY = nameTopY + orgTextBottom + (if (compact) 6.5f else 9.0f)
+        val maxSubY = brandRect.bottom - (if (compact) 3.2f else 11.2f)
+        val subtitleY = minSubY.coerceAtMost(maxSubY)
         val subBannerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = paints.accentColor
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = if (compact) 6.5f else 8.0f
+            textSize = if (compact) 6.3f else 7.8f
         }
         canvas.drawText("OMR ANSWER SHEET", textAreaLeft, subtitleY, subBannerPaint)
 
         if (!compact) {
-            val docLineY = (subtitleY + 9.2f).coerceAtMost(brandRect.bottom - 2.8f)
+            val docLineY = (subtitleY + 8.8f).coerceAtMost(brandRect.bottom - 2.6f)
             val docHintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.BLACK
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                textSize = 6.5f
+                textSize = 6.3f
             }
-            canvas.drawLine(textAreaLeft, subtitleY + 1.8f, brandRect.right - 6f, subtitleY + 1.8f, paints.thinGrayPaint)
-            canvas.drawText("OFFICIAL DOCUMENT · SCANSCORE FREE", textAreaLeft, docLineY, docHintPaint)
+            canvas.drawLine(textAreaLeft, subtitleY + 1.6f, brandRect.right - 6f, subtitleY + 1.6f, paints.thinGrayPaint)
+            drawFittedSingleLineText(canvas, "OFFICIAL DOCUMENT · SCANSCORE FREE", textAreaLeft, docLineY, textAreaWidth.toFloat(), docHintPaint)
         }
 
-        // Metadata Card
+        // Metadata Card with guaranteed non-overlapping label + ellipsized value
         val metaRect = RectF(brandSplitX, hdrTop, marksLeft - 4f, hdrBot)
         canvas.drawRect(metaRect, paints.borderPaint)
         val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date())
         val metaRows = listOf(
-            "EXAM:" to exam.title.take(19),
+            "EXAM:" to exam.title,
             "QUESTIONS:" to "${exam.questionCount} (${exam.optionCount} Opt)",
-            "SUBJECT:" to exam.subject.take(17),
+            "SUBJECT:" to exam.subject,
             "DATE / INFO:" to if (extraTag.isNotBlank()) "$dateStr • $extraTag" else dateStr
         )
         val metaRowStep = hdrH / 4.2f
+        val valTp = TextPaint(paints.metaValPaint)
         metaRows.forEachIndexed { idx, (lbl, value) ->
             val y = metaRect.top + metaRowStep * (idx + 0.85f)
             canvas.drawText(lbl, metaRect.left + 5f, y, paints.metaLabelPaint)
+            val lblW = paints.metaLabelPaint.measureText(lbl)
+            val availValW = (metaRect.right - 5f - (metaRect.left + 5f + lblW + 5f)).coerceAtLeast(28f)
+            val safeVal = TextUtils.ellipsize(value, valTp, availValW, TextUtils.TruncateAt.END).toString()
             paints.metaValPaint.textAlign = Paint.Align.RIGHT
-            canvas.drawText(value, metaRect.right - 5f, y, paints.metaValPaint)
+            canvas.drawText(safeVal, metaRect.right - 5f, y, paints.metaValPaint)
             paints.metaValPaint.textAlign = Paint.Align.LEFT
         }
 
@@ -674,16 +731,22 @@ object OmrPdfGenerator {
         for (row in layout.questionRows) {
             val firstBubble = row.bubbles.first()
             val r = firstBubble.radius * sheetW
-            val qTextSize = (r * 1.42f).coerceIn(5.6f, 9.2f)
-            qNumPaint.textSize = qTextSize
-
             val colIdx = (row.questionNumber - 1) / layout.rowsPerColumn
             val rowInCol = (row.questionNumber - 1) % layout.rowsPerColumn
             val colStartX = gridStartX + colIdx * gridColW
             val numX = colStartX + gridColW * numOffset
             val cy = firstBubble.cy * sheetH
+            val qStr = "${row.questionNumber}."
 
-            canvas.drawText("${row.questionNumber}.", numX, cy + qTextSize * 0.35f, qNumPaint)
+            var qTextSize = (r * 1.24f).coerceIn(5.2f, 8.2f)
+            val maxNumW = (numX - colStartX - 3.5f).coerceAtLeast(10f)
+            qNumPaint.textSize = qTextSize
+            while (qTextSize > 4.6f && qNumPaint.measureText(qStr) > maxNumW) {
+                qTextSize -= 0.3f
+                qNumPaint.textSize = qTextSize
+            }
+
+            canvas.drawText(qStr, numX, cy + qTextSize * 0.35f, qNumPaint)
 
             row.bubbles.forEachIndexed { optIdx, slot ->
                 drawLabeledBubble(canvas, slot.cx * sheetW, slot.cy * sheetH, r, ('A' + optIdx).toString(), paints, maxLabelSp = 7.0f)
@@ -697,6 +760,100 @@ object OmrPdfGenerator {
                 }
             }
         }
+    }
+
+    /**
+     * Draws write-in digit boxes, centered bubble columns, subtle vertical column guides, and
+     * clear outer digit hints (0..9) for 2..8 roll digits cleanly without entering bubble quiet zones.
+     */
+    private fun drawRollNumberGrid(
+        canvas: Canvas,
+        sheetW: Float,
+        sheetH: Float,
+        rollColumns: List<List<com.freeomr.scanscore.domain.model.BubbleSlot>>,
+        paints: SheetPaints,
+        writeBoxTop: Float,
+        writeBoxBot: Float,
+        panelLeft: Float,
+        panelRight: Float,
+        bubbleLabelMaxSp: Float,
+        isCompact: Boolean
+    ) {
+        val firstCol = rollColumns.firstOrNull() ?: return
+        val r = firstCol.first().radius * sheetW
+        val colStep = if (rollColumns.size >= 2) {
+            rollColumns[1].first().cx * sheetW - rollColumns[0].first().cx * sheetW
+        } else {
+            minOf((panelRight - panelLeft) * 0.45f, 40f)
+        }
+        val gridLeft = (rollColumns.first().first().cx * sheetW - colStep * 0.5f).coerceAtLeast(panelLeft + 3f)
+        val gridRight = (rollColumns.last().first().cx * sheetW + colStep * 0.5f).coerceAtMost(panelRight - 3f)
+        val bubbleGridTop = writeBoxBot + 1.5f
+        val bubbleGridBot = (firstCol.last().cy * sheetH + r + (if (isCompact) 1.8f else 2.5f))
+
+        // Clean framed sub-box + column guide dividers around grouped Roll grids (especially crisp for 2-3 digits)
+        val colGuidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = paints.accentColor
+            alpha = if (rollColumns.size < 4) 115 else 55
+            style = Paint.Style.STROKE
+            strokeWidth = 0.75f
+        }
+        if (rollColumns.size < 4) {
+            val gridFrame = RectF(gridLeft, bubbleGridTop, gridRight, bubbleGridBot)
+            canvas.drawRoundRect(gridFrame, 2.5f, 2.5f, colGuidePaint)
+        }
+        for (i in 1 until rollColumns.size) {
+            val divX = (rollColumns[i - 1].first().cx + rollColumns[i].first().cx) * 0.5f * sheetW
+            canvas.drawLine(divX, writeBoxTop, divX, bubbleGridBot - 1f, colGuidePaint)
+        }
+
+        // Left-side 0..9 digit hints when grouped 2..3 digit columns leave ample white margin (>= 1.6r clear)
+        val leftMargin = gridLeft - panelLeft
+        val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = paints.accentColor
+            alpha = 180
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            textSize = (r * 0.88f).coerceIn(4.8f, 6.2f)
+            textAlign = Paint.Align.RIGHT
+        }
+        if (rollColumns.size <= 4 && leftMargin >= r * 1.4f + 10f) {
+            firstCol.forEachIndexed { digit, slot ->
+                val hx = (gridLeft - 3.5f).coerceAtLeast(panelLeft + 10f)
+                if ((slot.cx * sheetW - r * 1.45f) > hx) {
+                    canvas.drawText("$digit", hx, slot.cy * sheetH + hintPaint.textSize * 0.34f, hintPaint)
+                }
+            }
+        }
+
+        val halfBox = minOf(colStep * 0.37f, maxOf(r * 1.25f, if (isCompact) 7.5f else 9.5f))
+        rollColumns.forEach { col ->
+            val cx = col.first().cx * sheetW
+            val wRect = RectF(cx - halfBox, writeBoxTop, cx + halfBox, writeBoxBot)
+            canvas.drawRect(wRect, paints.fillSoftTint)
+            canvas.drawRect(wRect, paints.borderPaint)
+            col.forEachIndexed { digit, slot ->
+                drawLabeledBubble(canvas, slot.cx * sheetW, slot.cy * sheetH, r, digit.toString(), paints, maxLabelSp = bubbleLabelMaxSp)
+            }
+        }
+    }
+
+    private fun drawFittedSingleLineText(
+        canvas: Canvas,
+        text: String,
+        x: Float,
+        y: Float,
+        maxWidth: Float,
+        paint: Paint
+    ) {
+        if (text.isEmpty() || maxWidth <= 8f) return
+        val tp = TextPaint(paint)
+        val origSize = tp.textSize
+        while (tp.textSize > 4.8f && tp.measureText(text) > maxWidth) {
+            tp.textSize -= 0.4f
+        }
+        val trimmed = TextUtils.ellipsize(text, tp, maxWidth, TextUtils.TruncateAt.END).toString()
+        canvas.drawText(trimmed, x, y, tp)
+        tp.textSize = origSize
     }
 
     private fun drawLabeledBubble(

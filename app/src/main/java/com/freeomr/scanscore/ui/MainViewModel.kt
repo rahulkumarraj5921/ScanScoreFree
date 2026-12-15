@@ -354,6 +354,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     ) {
         viewModelScope.launch(safeHandler) {
             val file = withContext(Dispatchers.IO) {
+                val keysBySet = repository.getAnswerKeysBySet(exam.id)
                 when (audience) {
                     "CLASS" -> {
                         val analysis = buildClassAnalysisAsync(exam, scans)
@@ -366,11 +367,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             _statusMessage.value = "Exporting top 250 students' PDF report cards (use Class Summary or CSV for all ${scans.size} records)"
                         }
                         ReportPdfGenerator.generateStudentReportPdf(
-                            context, exam, scans, currentWorkspace.value, options, singleScan = null
+                            context, exam, scans, currentWorkspace.value, options, singleScan = null, answerKeysBySet = keysBySet
                         )
                     }
                     else -> ReportPdfGenerator.generateStudentReportPdf(
-                        context, exam, scans, currentWorkspace.value, options, singleScan = selectedScan ?: scans.firstOrNull()
+                        context, exam, scans, currentWorkspace.value, options,
+                        singleScan = selectedScan ?: scans.firstOrNull(),
+                        answerKeysBySet = keysBySet
                     )
                 }
             }

@@ -640,6 +640,28 @@ class OmrVisionEngineTest {
         for (q in 1..100) {
             assertEquals("100Q roll3 Q$q mismatch", ans100[q]!!.first(), res3.questionReads[q - 1].selectedOption)
         }
+
+        // Verify compact centered 2-digit Roll also scans cleanly on dense 200Q A4 sheet
+        val spec200Roll2 = OmrTemplateSpec(questionCount = 200, optionCount = 5, rollDigits = 2, setCount = 5)
+        val ans200 = (1..200).associateWith { listOf(it % 5) }
+        val (px200, w200, h200) = renderSyntheticSheet(
+            spec = spec200Roll2,
+            rollDigitsStr = "94",
+            setIndex = 4,
+            answers = ans200,
+            skewX = 8f,
+            skewY = 6f,
+            rotate180 = false,
+            shadowGradient = true,
+            bubbleFillColor = 0xFF1D4ED8.toInt(),
+            darkPrintMode = true,
+            inkBleedBlur = true,
+            fullHdRes = true
+        )
+        val res200 = OmrVisionEngine.analyze(px200, w200, h200, spec200Roll2, produceWarpedImage = false)
+        assertTrue("200Q 2-digit roll scan failed: ${res200.errorMessage}", res200.success)
+        assertEquals("94", res200.rollNumber)
+        assertEquals("E", res200.detectedSetCode)
     }
 
     @Test
@@ -723,35 +745,70 @@ class OmrVisionEngineTest {
     fun `validates full PDF sheet layout bounds across 20Q to 200Q with 2 to 8 roll digits and 1 to 10 sets`() {
         val qCounts = listOf(20, 50, 75, 100, 150, 180, 200)
         val rollDigitsList = listOf(2, 3, 4, 6, 8)
-        val setCounts = listOf(1, 2, 4, 10)
+        val setCounts = listOf(1, 2, 4, 5, 10)
+        val optCounts = listOf(4, 5)
         for (qCount in qCounts) {
-            for (rDigits in rollDigitsList) {
-                for (sCount in setCounts) {
-                    val spec = OmrTemplateSpec(questionCount = qCount, optionCount = 5, rollDigits = rDigits, setCount = sCount)
-                    val layout = OmrTemplateGeometry.computeLayout(spec)
-                    assertEquals(qCount, layout.questionRows.size)
-                    assertEquals(rDigits, layout.rollColumns.size)
-                    assertEquals(if (sCount <= 1) 0 else sCount, layout.setBubbles.size)
+            for (optCount in optCounts) {
+                for (rDigits in rollDigitsList) {
+                    for (sCount in setCounts) {
+                        val spec = OmrTemplateSpec(questionCount = qCount, optionCount = optCount, rollDigits = rDigits, setCount = sCount)
+                        val layout = OmrTemplateGeometry.computeLayout(spec)
+                        assertEquals(qCount, layout.questionRows.size)
+                        assertEquals(rDigits, layout.rollColumns.size)
+                        assertEquals(if (sCount <= 1) 0 else sCount, layout.setBubbles.size)
 
-                    // Every roll bubble must stay strictly inside sheet bounds with non-overlapping columns
-                    layout.rollColumns.forEachIndexed { idx, col ->
-                        assertEquals(10, col.size)
-                        col.forEach { b ->
-                            assertTrue(b.cx - b.radius > 0.05f && b.cx + b.radius < 0.95f)
-                            assertTrue(b.cy - b.radius > layout.headerBottomY && b.cy + b.radius < 0.90f)
+                        // Every roll bubble must stay strictly inside panel bounds with non-overlapping columns & compact 2-3 digit centering
+                        layout.rollColumns.forEachIndexed { idx, col ->
+                            assertEquals(10, col.size)
+                            col.forEachIndexed { digit, b ->
+                                assertTrue(b.cx - b.radius > 0.05f && b.cx + b.radius < 0.95f)
+                                assertTrue(b.cy - b.radius > layout.headerBottomY && b.cy + b.radius < 0.90f)
+                                if (digit > 0) {
+                                    val prevY = col[digit - 1].cy
+                                    assertTrue("Roll vertical overlap q=$qCount digits=$rDigits", (b.cy - prevY) > b.radius * 1.3f)
+                                }
+                            }
+                            if (idx > 0) {
+                                val prev = layout.rollColumns[idx - 1].first()
+                                val cur = col.first()
+                                assertTrue("Roll columns overlap for q=$qCount digits=$rDigits", cur.cx - prev.cx > cur.radius * 2.1f)
+                                if (rDigits < 4) {
+                                    // Compact grouping keeps 2-3 digit roll columns visually close (not 80-125pt stranded apart)
+                                    assertTrue("2-3 digit roll gap too wide for q=$qCount digits=$rDigits", cur.cx - prev.cx <= 0.072f)
+                                }
+                            }
                         }
-                        if (idx > 0) {
-                            val prev = layout.rollColumns[idx - 1].first()
-                            val cur = col.first()
-                            assertTrue("Roll columns overlap for q=$qCount digits=$rDigits", cur.cx - prev.cx > cur.radius * 2.1f)
-                        }
-                    }
 
-                    // Every question bubble stays strictly below header/candidate panel and above footer
-                    layout.questionRows.forEach { row ->
-                        row.bubbles.forEach { b ->
-                            assertTrue("Bubble top clips above section for q=$qCount", b.cy - b.radius > if (layout.isHalfSheet) layout.headerBottomY else layout.candidateSectionBottomY)
-                            assertTrue("Bubble bottom clips footer for q=$qCount", b.cy + b.radius < 0.922f)
+                        // Compact 2-3 digit roll grids must stay centered inside their container
+                        if (rDigits < 4) {
+                            val rollCenter = (layout.rollColumns.first().first().cx + layout.rollColumns.last().first().cx) * 0.5f
+                            val expectedCenter = if (layout.isHalfSheet) (0.074f + 0.342f) * 0.5f else (0.522f + 0.938f) * 0.5f
+                            assertTrue("2-3 digit roll columns must be centered", kotlin.math.abs(rollCenter - expectedCenter) < 0.002f)
+                        }
+
+                        // Set bubbles must stay strictly clear of left border, candidate bounds, and each other
+                        layout.setBubbles.forEachIndexed { sIdx, sb ->
+                            val sbRY = sb.radius * layout.sheetAspectWOverH
+                            assertTrue("Set bubble clips left border for q=$qCount", sb.cx - sb.radius > 0.080f)
+                            assertTrue("Set bubble clips candidate top for q=$qCount sets=$sCount", sb.cy - sbRY > layout.headerBottomY)
+                            assertTrue("Set bubble clips candidate bottom for q=$qCount sets=$sCount", sb.cy + sbRY < layout.candidateSectionBottomY)
+                            if (sIdx > 0 && (sIdx % 5 != 0)) {
+                                val prevS = layout.setBubbles[sIdx - 1]
+                                assertTrue("Set bubbles overlap q=$qCount sets=$sCount", sb.cx - prevS.cx > sb.radius * 2.1f)
+                            }
+                        }
+
+                        // Every question bubble stays strictly below header/candidate panel, non-overlapping horizontally & above footer
+                        layout.questionRows.forEach { row ->
+                            row.bubbles.forEachIndexed { oIdx, b ->
+                                val bRY = b.radius * layout.sheetAspectWOverH
+                                assertTrue("Bubble top clips above section for q=$qCount", b.cy - bRY > if (layout.isHalfSheet) layout.headerBottomY else layout.candidateSectionBottomY)
+                                assertTrue("Bubble bottom clips footer for q=$qCount", b.cy + bRY < 0.922f)
+                                if (oIdx > 0) {
+                                    val prevO = row.bubbles[oIdx - 1]
+                                    assertTrue("Option bubbles overlap for q=$qCount opt=$optCount", b.cx - prevO.cx > b.radius * 2.1f)
+                                }
+                            }
                         }
                     }
                 }

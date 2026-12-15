@@ -143,7 +143,14 @@ object OmrTemplateGeometry {
     ): OmrTemplateLayout {
         val rollGridTop = 0.388f
         val rollGridBottom = if (spec.setCount > 1) rollGridBotWithSet else rollGridBotNoSet
-        val rollColStep = (rollBoxRight - rollBoxLeft) / spec.rollDigits
+        val rollFullSpan = rollBoxRight - rollBoxLeft
+        val (rollEffLeft, rollColStep) = if (spec.rollDigits < 4) {
+            // Keep 2-digit and 3-digit roll columns compactly grouped & centered instead of widely stranded
+            val usedSpan = min(rollFullSpan, spec.rollDigits * 0.056f)
+            (rollBoxLeft + (rollFullSpan - usedSpan) * 0.5f) to (usedSpan / spec.rollDigits)
+        } else {
+            rollBoxLeft to (rollFullSpan / spec.rollDigits)
+        }
         val rollRowStep = (rollGridBottom - rollGridTop) / 10f
         val rollRadius = min(
             rollColStep * 0.33f,
@@ -151,7 +158,7 @@ object OmrTemplateGeometry {
         ).coerceAtMost(maxRollRadius)
 
         val rollColumns = (0 until spec.rollDigits).map { digitCol ->
-            val cx = rollBoxLeft + rollColStep * (digitCol + 0.5f)
+            val cx = rollEffLeft + rollColStep * (digitCol + 0.5f)
             (0..9).map { digit ->
                 val cy = rollGridTop + rollRowStep * (digit + 0.5f)
                 BubbleSlot(cx = cx, cy = cy, radius = rollRadius)
@@ -257,7 +264,14 @@ object OmrTemplateGeometry {
         val rollGridTop = candTop + rollHeaderSpan
         val rollGridBottom = candidateSectionBottomY - 0.008f
 
-        val colStep = (rollBoxRight - rollBoxLeft) / spec.rollDigits
+        val fullRollSpan = rollBoxRight - rollBoxLeft
+        val (rollEffLeft, colStep) = if (spec.rollDigits < 4) {
+            // Group 2-digit and 3-digit roll columns neatly at natural spacing in the center of the Roll panel
+            val usedSpan = min(fullRollSpan, spec.rollDigits * 0.068f)
+            (rollBoxLeft + (fullRollSpan - usedSpan) * 0.5f) to (usedSpan / spec.rollDigits)
+        } else {
+            rollBoxLeft to (fullRollSpan / spec.rollDigits)
+        }
         val rowStep = (rollGridBottom - rollGridTop) / 10f
         val rollRadius = min(
             colStep * 0.33f,
@@ -265,7 +279,7 @@ object OmrTemplateGeometry {
         ).coerceAtMost(0.0105f)
 
         val rollColumns = (0 until spec.rollDigits).map { digitCol ->
-            val cx = rollBoxLeft + colStep * (digitCol + 0.5f)
+            val cx = rollEffLeft + colStep * (digitCol + 0.5f)
             (0..9).map { digit ->
                 val cy = rollGridTop + rowStep * (digit + 0.5f)
                 BubbleSlot(cx = cx, cy = cy, radius = rollRadius)
@@ -352,7 +366,7 @@ object OmrTemplateGeometry {
         return if (setCount <= 5) {
             val step = (right - left) / setCount
             val r = min(step * 0.26f, (bottom - top) * 0.26f * hOverW).coerceAtMost(maxRadiusSingleRow)
-            val cy = (top + bottom) * 0.56f
+            val cy = top + (bottom - top) * 0.52f
             (0 until setCount).map { idx ->
                 BubbleSlot(cx = left + step * (idx + 0.5f), cy = cy, radius = r)
             }

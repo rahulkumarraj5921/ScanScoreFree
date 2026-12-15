@@ -78,6 +78,8 @@ fun HomeScreen(
     onOpenAnalytics: () -> Unit,
     onPrintOmr: () -> Unit,
     onOpenScanTips: () -> Unit,
+    onOpenOmrGuide: () -> Unit = onOpenScanTips,
+    onOpenNeedHelp: () -> Unit = onOpenScanTips,
     onOpenBackup: () -> Unit,
     onQuickScan: () -> Unit
 ) {
@@ -228,7 +230,7 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .clickable(onClick = onOpenScanTips)
+                            .clickable(onClick = onOpenNeedHelp)
                             .padding(vertical = 12.dp, horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
@@ -251,7 +253,7 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier
                             .weight(1f)
-                            .clickable(onClick = onOpenScanTips)
+                            .clickable(onClick = onOpenOmrGuide)
                             .padding(vertical = 12.dp, horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center

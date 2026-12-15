@@ -202,6 +202,13 @@ class ScanScoreRepository(
         return aAnswers to (fallbackA?.let { JsonCodec.fromTopicTagsJson(it.topicTagsJson) } ?: emptyMap())
     }
 
+    suspend fun getAnswerKeysBySet(examId: Long): Map<String, Map<Int, Int>> = withContext(Dispatchers.IO) {
+        val keys = db.answerKeyDao().getByExam(examId)
+        val nonEmpty = keys.associate { it.setCode to JsonCodec.fromAnswersJson(it.answersJson) }
+        val fallbackA = nonEmpty["A"].orEmpty()
+        nonEmpty.mapValues { (_, map) -> map.ifEmpty { fallbackA } }
+    }
+
     private suspend fun buildScanEntityFromOmr(
         examId: Long,
         omrResult: OmrReadResult

@@ -7,32 +7,49 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.BarChart
+import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Print
+import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationBarItemDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -46,12 +63,17 @@ import androidx.compose.runtime.setValue
 import com.freeomr.scanscore.domain.model.ClassAnalysisSummary
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.launch
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -63,6 +85,7 @@ import androidx.navigation.navArgument
 import com.freeomr.scanscore.data.local.ExamEntity
 import com.freeomr.scanscore.ui.MainViewModel
 import com.freeomr.scanscore.ui.components.BrandSplashScreen
+import com.freeomr.scanscore.ui.components.StatusPill
 import com.freeomr.scanscore.ui.components.WorkspaceSwitcherPill
 import com.freeomr.scanscore.ui.screens.AddExamScreen
 import com.freeomr.scanscore.ui.screens.AnswerKeyScreen
@@ -90,7 +113,7 @@ private object Routes {
     const val EXAM_RESULTS = "exam_results/{examId}"
     const val REPORT_STUDIO = "report_studio/{examId}?scanId={scanId}"
     const val MANAGE_ORG = "manage_org"
-    const val SCAN_TIPS = "scan_tips"
+    const val SCAN_TIPS = "scan_tips?tab={tab}"
 
     fun addExam(examId: Long = 0L) = "add_exam?examId=$examId"
     fun answerKey(examId: Long) = "answer_key/$examId"
@@ -98,6 +121,7 @@ private object Routes {
     fun scanResult(examId: Long, scanId: Long) = "scan_result/$examId/$scanId"
     fun examResults(examId: Long) = "exam_results/$examId"
     fun reportStudio(examId: Long, scanId: Long? = null) = "report_studio/$examId?scanId=${scanId ?: -1L}"
+    fun scanTips(tab: Int = 0) = "scan_tips?tab=$tab"
 }
 
 private data class BottomNavTab(
@@ -236,7 +260,9 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                                 else -> examPickerPurpose = "PRINT"
                             }
                         },
-                        onOpenScanTips = { navController.navigate(Routes.SCAN_TIPS) },
+                        onOpenScanTips = { navController.navigate(Routes.scanTips(0)) },
+                        onOpenOmrGuide = { navController.navigate(Routes.scanTips(1)) },
+                        onOpenNeedHelp = { navController.navigate(Routes.scanTips(2)) },
                         onOpenBackup = { navController.navigate(Routes.SETTINGS) },
                         onQuickScan = {
                             when {
@@ -274,7 +300,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                         onManageOrg = { navController.navigate(Routes.MANAGE_ORG) },
                         onExportBackup = { vm.exportFullBackup(context) },
                         onRestoreBackup = { uri -> vm.restoreFullBackup(context, uri) },
-                        onOpenScanTips = { navController.navigate(Routes.SCAN_TIPS) }
+                        onOpenScanTips = { navController.navigate(Routes.scanTips(1)) }
                     )
                 }
 
@@ -515,8 +541,15 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                     )
                 }
 
-                composable(Routes.SCAN_TIPS) {
-                    ScanTipsScreen(onBack = { safePopBackStack() })
+                composable(
+                    route = Routes.SCAN_TIPS,
+                    arguments = listOf(navArgument("tab") { type = NavType.IntType; defaultValue = 0 })
+                ) { entry ->
+                    val tab = entry.arguments?.getInt("tab") ?: 0
+                    ScanTipsScreen(
+                        initialTab = tab,
+                        onBack = { safePopBackStack() }
+                    )
                 }
             }
         }
@@ -524,11 +557,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
 
     examPickerPurpose?.let { purpose ->
         ExamSelectionDialog(
-            title = when (purpose) {
-                "PRINT" -> "Select Exam to Print A4 OMR"
-                "RESULTS" -> "Select Exam Analytics"
-                else -> "Select Exam to Scan"
-            },
+            purpose = purpose,
             exams = workspaceExams,
             onSelect = { exam ->
                 examPickerPurpose = null
@@ -555,36 +584,216 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
 }
 }
 
+private data class PickerHeaderSpec(
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val iconTint: Color,
+    val iconBg: Color
+)
+
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ExamSelectionDialog(
-    title: String,
+    purpose: String,
     exams: List<ExamEntity>,
     onSelect: (ExamEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(title) },
-        text = {
-            LazyColumn(
-                modifier = Modifier.height(260.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(exams, key = { it.id }) { exam ->
-                    Column(
+    val header = when (purpose) {
+        "PRINT" -> PickerHeaderSpec(
+            title = "Print A4 OMR Sheet",
+            subtitle = "Choose an exam to download Full-HD printable OMR PDF",
+            icon = Icons.Rounded.Print,
+            iconTint = Color(0xFF0284C7),
+            iconBg = Color(0xFFE0F2FE)
+        )
+        "RESULTS" -> PickerHeaderSpec(
+            title = "Exam Analytics & Reports",
+            subtitle = "Choose an exam to inspect scores, merit list & Result PDF",
+            icon = Icons.Rounded.BarChart,
+            iconTint = ScanColors.EmeraldPrimary,
+            iconBg = ScanColors.EmeraldSoft
+        )
+        else -> PickerHeaderSpec(
+            title = "Scan OMR Sheet",
+            subtitle = "Select the exam matching your printed OMR sheet",
+            icon = Icons.Rounded.DocumentScanner,
+            iconTint = ScanColors.EmeraldPrimary,
+            iconBg = ScanColors.EmeraldSoft
+        )
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(24.dp),
+            color = ScanColors.CardWhite,
+            border = BorderStroke(1.dp, ScanColors.BorderSage),
+            tonalElevation = 4.dp
+        ) {
+            Column(modifier = Modifier.padding(18.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onSelect(exam) }
-                            .padding(vertical = 8.dp)
+                            .size(44.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(header.iconBg),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Text(exam.title, fontWeight = FontWeight.Bold)
-                        Text("${exam.subject} • ${exam.questionCount} questions", color = ScanColors.MutedText)
+                        Icon(
+                            imageVector = header.icon,
+                            contentDescription = null,
+                            tint = header.iconTint,
+                            modifier = Modifier.size(23.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = header.title,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = ScanColors.InkText
+                        )
+                        Text(
+                            text = header.subtitle,
+                            fontSize = 12.sp,
+                            color = ScanColors.MutedText,
+                            lineHeight = 16.sp
+                        )
+                    }
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = ScanColors.MutedText, modifier = Modifier.size(20.dp))
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 120.dp, max = 330.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(exams, key = { it.id }) { exam ->
+                        val isHalfSheet = exam.questionCount <= 50
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onSelect(exam) },
+                            shape = RoundedCornerShape(16.dp),
+                            color = ScanColors.SoftSurface,
+                            border = BorderStroke(1.dp, ScanColors.BorderSage)
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (isHalfSheet) Color(0xFFE0F2FE) else ScanColors.EmeraldSoft),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Quiz,
+                                        contentDescription = null,
+                                        tint = if (isHalfSheet) Color(0xFF0284C7) else ScanColors.EmeraldPrimary,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(11.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = exam.title,
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp,
+                                        color = ScanColors.InkText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append(exam.subject)
+                                            if (exam.className.isNotBlank()) append(" • ${exam.className}")
+                                        },
+                                        fontSize = 12.5.sp,
+                                        color = ScanColors.MutedText,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(Modifier.height(6.dp))
+                                    FlowRow(
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        StatusPill(
+                                            text = "${exam.questionCount} Q",
+                                            backgroundColor = Color.White,
+                                            textColor = ScanColors.EmeraldDark
+                                        )
+                                        StatusPill(
+                                            text = if (isHalfSheet) "Half-A4 (2/page)" else "Full A4",
+                                            backgroundColor = if (isHalfSheet) Color(0xFFE0F2FE) else Color(0xFFE6F5EC),
+                                            textColor = if (isHalfSheet) Color(0xFF0369A1) else ScanColors.EmeraldPrimary
+                                        )
+                                        StatusPill(
+                                            text = "${exam.rollDigits}-digit Roll",
+                                            backgroundColor = Color(0xFFFEF3C7),
+                                            textColor = Color(0xFF92400E)
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(Color.White),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = ScanColors.EmeraldPrimary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(14.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "${exams.size} exam${if (exams.size == 1) "" else "s"} available",
+                        fontSize = 12.sp,
+                        color = ScanColors.MutedText,
+                        fontWeight = FontWeight.Medium
+                    )
+                    OutlinedButton(
+                        onClick = onDismiss,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, ScanColors.BorderSage),
+                        contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
+                    ) {
+                        Text("Close", fontWeight = FontWeight.SemiBold, color = ScanColors.InkText)
                     }
                 }
             }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
         }
-    )
+    }
 }

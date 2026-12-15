@@ -274,8 +274,11 @@ fun AddExamScreen(
                         }
 
                         Text("Roll Number Digits: $rollDigits digits", fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            listOf(4, 5, 6, 7, 8).forEach { d ->
+                        Row(
+                            modifier = Modifier.horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            listOf(2, 3, 4, 5, 6, 7, 8).forEach { d ->
                                 FilterChip(
                                     selected = rollDigits == d,
                                     onClick = { rollDigits = d },

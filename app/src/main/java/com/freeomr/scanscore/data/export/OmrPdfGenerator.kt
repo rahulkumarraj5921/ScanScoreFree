@@ -439,11 +439,13 @@ object OmrPdfGenerator {
             }
         }
 
-        // Full A4 Question Bubble Grid
+        // Full A4 Question Bubble Grid — always use max row Y across all columns so 75Q/90Q fit cleanly inside border
         val gridTop = (layout.candidateSectionBottomY + (if (ultraCompact200) 0.005f else 0.008f)) * pageH
-        val gridBot = (layout.questionRows.lastOrNull()?.bubbles?.firstOrNull()?.let {
-            it.cy * pageH + it.radius * pageW + (if (ultraCompact200) 4f else 7f)
-        } ?: (0.905f * pageH)).coerceAtMost(0.922f * pageH)
+        val maxBubbleBottom = layout.questionRows.maxOfOrNull { row ->
+            row.bubbles.first().let { it.cy * pageH + it.radius * pageW }
+        }
+        val gridBot = (maxBubbleBottom?.plus(if (ultraCompact200) 4.5f else 7.5f) ?: (0.905f * pageH))
+            .coerceAtMost(0.924f * pageH)
         val gridLeft = 0.050f * pageW
         val gridRight = 0.950f * pageW
         canvas.drawRect(gridLeft, gridTop, gridRight, gridBot, paints.borderPaint)
@@ -542,14 +544,14 @@ object OmrPdfGenerator {
         extraTag: String
     ) {
         val hdrH = hdrBot - hdrTop
-        val brandSplitX = hdrLeft + (hdrRight - hdrLeft) * 0.48f
-        val marksW = if (compact) 48f else 56f
+        val brandSplitX = hdrLeft + (hdrRight - hdrLeft) * 0.54f
+        val marksW = if (compact) 44f else 52f
         val marksLeft = hdrRight - marksW
 
         val brandRect = RectF(hdrLeft, hdrTop, brandSplitX - 4f, hdrBot)
         canvas.drawRect(brandRect, paints.borderPaint)
 
-        val logoPad = if (compact) 4f else 5f
+        val logoPad = if (compact) 3.5f else 4.5f
         val logoSize = (hdrH - logoPad * 2f).coerceIn(22f, 44f)
         val logoRect = RectF(
             brandRect.left + logoPad,
@@ -562,50 +564,60 @@ object OmrPdfGenerator {
         val orgName = workspace?.takeIf { it.isOrganisation && it.name.isNotBlank() }?.name
             ?: "SCANSCORE FREE OMR"
 
-        val textAreaLeft = logoRect.right + 6f
-        val textAreaWidth = (brandRect.right - textAreaLeft - 4f).toInt().coerceAtLeast(60)
-        val orgFontSize = when {
-            compact -> if (orgName.length > 26) 8.8f else 10.2f
-            orgName.length > 32 -> 10.2f
-            orgName.length > 22 -> 11.6f
-            else -> 13.0f
-        }
+        val textAreaLeft = logoRect.right + 6.5f
+        val textAreaWidth = (brandRect.right - textAreaLeft - 4.5f).toInt().coerceAtLeast(60)
+        val subtitleReserve = if (compact) 11.5f else 20.5f
+        val maxNameHeight = (hdrH - subtitleReserve - if (compact) 5f else 8f).coerceAtLeast(16f)
 
         val orgTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = paints.accentColor
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = orgFontSize
         }
-        val staticLayout = StaticLayout.Builder
-            .obtain(orgName, 0, orgName.length, orgTextPaint, textAreaWidth)
+        val maxStartSize = if (compact) 15.0f else 19.0f
+        var chosenSize = maxStartSize
+        var staticLayout: StaticLayout? = null
+        while (chosenSize >= 9.0f) {
+            orgTextPaint.textSize = chosenSize
+            val candidate = StaticLayout.Builder
+                .obtain(orgName, 0, orgName.length, orgTextPaint, textAreaWidth)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setMaxLines(2)
+                .setLineSpacing(0f, 0.94f)
+                .build()
+            staticLayout = candidate
+            if (candidate.height <= maxNameHeight) break
+            chosenSize -= 0.5f
+        }
+        val finalLayout = staticLayout ?: StaticLayout.Builder
+            .obtain(orgName, 0, orgName.length, orgTextPaint.apply { textSize = 9.0f }, textAreaWidth)
             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
             .setMaxLines(2)
-            .setLineSpacing(0f, 0.95f)
             .build()
 
+        val nameTopY = brandRect.top + if (compact) 3.5f else 5.5f
         canvas.save()
-        canvas.translate(textAreaLeft, brandRect.top + if (compact) 3.5f else 6f)
-        staticLayout.draw(canvas)
-        val orgTextBottom = staticLayout.height.toFloat()
+        canvas.translate(textAreaLeft, nameTopY)
+        finalLayout.draw(canvas)
+        val orgTextBottom = finalLayout.height.toFloat()
         canvas.restore()
 
-        val subtitleY = (brandRect.top + (if (compact) 3.5f else 6f) + orgTextBottom + if (compact) 7f else 11f)
-            .coerceAtMost(brandRect.bottom - (if (compact) 4f else 12f))
+        val subtitleY = (nameTopY + orgTextBottom + if (compact) 7.0f else 10.5f)
+            .coerceAtMost(brandRect.bottom - (if (compact) 3.5f else 11.5f))
         val subBannerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = paints.accentColor
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = if (compact) 6.6f else 8.2f
+            textSize = if (compact) 6.5f else 8.0f
         }
         canvas.drawText("OMR ANSWER SHEET", textAreaLeft, subtitleY, subBannerPaint)
 
         if (!compact) {
-            val docLineY = (subtitleY + 9.5f).coerceAtMost(brandRect.bottom - 3f)
+            val docLineY = (subtitleY + 9.2f).coerceAtMost(brandRect.bottom - 2.8f)
             val docHintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = Color.BLACK
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-                textSize = 6.6f
+                textSize = 6.5f
             }
-            canvas.drawLine(textAreaLeft, subtitleY + 2f, brandRect.right - 6f, subtitleY + 2f, paints.thinGrayPaint)
+            canvas.drawLine(textAreaLeft, subtitleY + 1.8f, brandRect.right - 6f, subtitleY + 1.8f, paints.thinGrayPaint)
             canvas.drawText("OFFICIAL DOCUMENT · SCANSCORE FREE", textAreaLeft, docLineY, docHintPaint)
         }
 
@@ -614,9 +626,9 @@ object OmrPdfGenerator {
         canvas.drawRect(metaRect, paints.borderPaint)
         val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date())
         val metaRows = listOf(
-            "EXAM:" to exam.title.take(24),
+            "EXAM:" to exam.title.take(19),
             "QUESTIONS:" to "${exam.questionCount} (${exam.optionCount} Opt)",
-            "SUBJECT:" to exam.subject.take(20),
+            "SUBJECT:" to exam.subject.take(17),
             "DATE / INFO:" to if (extraTag.isNotBlank()) "$dateStr • $extraTag" else dateStr
         )
         val metaRowStep = hdrH / 4.2f

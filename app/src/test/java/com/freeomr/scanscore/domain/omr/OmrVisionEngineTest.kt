@@ -591,6 +591,174 @@ class OmrVisionEngineTest {
         }
     }
 
+    @Test
+    fun `reads 2-digit and 3-digit roll numbers accurately across 50Q half-sheet and 100Q A4`() {
+        val spec50Roll2 = OmrTemplateSpec(questionCount = 50, optionCount = 4, rollDigits = 2, setCount = 2)
+        val ans50 = (1..50).associateWith { listOf(it % 4) }
+        val (px2, w2, h2) = renderSyntheticSheet(
+            spec = spec50Roll2,
+            rollDigitsStr = "47",
+            setIndex = 1,
+            answers = ans50,
+            skewX = 12f,
+            skewY = 8f,
+            rotate180 = false,
+            shadowGradient = true,
+            bubbleFillColor = 0xFF1D4ED8.toInt(),
+            darkPrintMode = true,
+            inkBleedBlur = true,
+            fullHdRes = true
+        )
+        val res2 = OmrVisionEngine.analyze(px2, w2, h2, spec50Roll2, produceWarpedImage = true)
+        assertTrue("50Q 2-digit roll scan failed: ${res2.errorMessage}", res2.success)
+        assertEquals("47", res2.rollNumber)
+        assertEquals("B", res2.detectedSetCode)
+        for (q in 1..50) {
+            assertEquals("50Q roll2 Q$q mismatch", ans50[q]!!.first(), res2.questionReads[q - 1].selectedOption)
+        }
+
+        val spec100Roll3 = OmrTemplateSpec(questionCount = 100, optionCount = 4, rollDigits = 3, setCount = 4)
+        val ans100 = (1..100).associateWith { listOf((it + 1) % 4) }
+        val (px3, w3, h3) = renderSyntheticSheet(
+            spec = spec100Roll3,
+            rollDigitsStr = "385",
+            setIndex = 3,
+            answers = ans100,
+            skewX = 14f,
+            skewY = 10f,
+            rotate180 = false,
+            shadowGradient = true,
+            bubbleFillColor = 0xFF1D4ED8.toInt(),
+            darkPrintMode = true,
+            inkBleedBlur = true,
+            fullHdRes = true
+        )
+        val res3 = OmrVisionEngine.analyze(px3, w3, h3, spec100Roll3, produceWarpedImage = true)
+        assertTrue("100Q 3-digit roll scan failed: ${res3.errorMessage}", res3.success)
+        assertEquals("385", res3.rollNumber)
+        assertEquals("D", res3.detectedSetCode)
+        for (q in 1..100) {
+            assertEquals("100Q roll3 Q$q mismatch", ans100[q]!!.first(), res3.questionReads[q - 1].selectedOption)
+        }
+    }
+
+    @Test
+    fun `detectCornersOnly rejects textured burlap cloth with diamond dark knots while locking genuine OMR sheets`() {
+        val bw = 480
+        val bh = 640
+        val cloth = IntArray(bw * bh) { idx ->
+            val x = idx % bw
+            val y = idx / bw
+            val weave = if (((x / 4) + (y / 4)) % 2 == 0) 0xFF7D6349.toInt() else 0xFF684F37.toInt()
+            weave
+        }
+        // Inject 4 dark square-ish knots arranged as a ~45-degree diamond (similar to textured cloth/bori photo)
+        val knots = listOf(190 to 120, 410 to 270, 260 to 530, 35 to 380)
+        for ((kx, ky) in knots) {
+            for (y in (ky - 8)..(ky + 8)) {
+                for (x in (kx - 8)..(kx + 8)) {
+                    if (x in 0 until bw && y in 0 until bh) {
+                        cloth[y * bw + x] = 0xFF1E1710.toInt()
+                    }
+                }
+            }
+        }
+        assertTrue(
+            "detectCornersOnly must reject non-OMR burlap cloth for 50Q",
+            OmrVisionEngine.detectCornersOnly(cloth, bw, bh, expectedHalfSheet = true).isEmpty()
+        )
+        assertTrue(
+            "detectCornersOnly must reject non-OMR burlap cloth for 100Q",
+            OmrVisionEngine.detectCornersOnly(cloth, bw, bh, expectedHalfSheet = false).isEmpty()
+        )
+    }
+
+    @Test
+    fun `repeated scans under varied lighting and skew yield identical answers and never flip blank Set`() {
+        val spec = OmrTemplateSpec(questionCount = 50, optionCount = 4, rollDigits = 3, setCount = 2)
+        val answers = (1..50).associateWith { q ->
+            if (q % 7 == 0) emptyList() else listOf((q * 3 + 1) % 4)
+        }
+        val runs = listOf(
+            Triple(0f, 0f, false),
+            Triple(18f, 12f, true),
+            Triple(28f, 19f, true)
+        ).map { (sx, sy, shadow) ->
+            val (px, w, h) = renderSyntheticSheet(
+                spec = spec,
+                rollDigitsStr = "025",
+                setIndex = -1, // blank Set row must stay "A" stably
+                answers = answers,
+                skewX = sx,
+                skewY = sy,
+                rotate180 = false,
+                shadowGradient = shadow,
+                bubbleFillColor = 0xFF2563EB.toInt(),
+                darkPrintMode = true,
+                inkBleedBlur = true,
+                fullHdRes = true,
+                heavyBoldBDLetters = true
+            )
+            OmrVisionEngine.analyze(px, w, h, spec, produceWarpedImage = false)
+        }
+
+        runs.forEachIndexed { idx, res ->
+            assertTrue("Run $idx failed: ${res.errorMessage}", res.success)
+            assertEquals("Run $idx Set flipped away from A", "A", res.detectedSetCode)
+            assertEquals("Run $idx Roll mismatch", "025", res.rollNumber)
+            for (q in 1..50) {
+                val r = res.questionReads[q - 1]
+                val exp = answers[q].orEmpty()
+                if (exp.isEmpty()) {
+                    assertEquals("Run $idx Q$q should stay EMPTY", BubbleState.EMPTY, r.state)
+                } else {
+                    assertEquals("Run $idx Q$q answer mismatch", exp.first(), r.selectedOption)
+                    assertEquals("Run $idx Q$q state mismatch", BubbleState.FILLED, r.state)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `validates full PDF sheet layout bounds across 20Q to 200Q with 2 to 8 roll digits and 1 to 10 sets`() {
+        val qCounts = listOf(20, 50, 75, 100, 150, 180, 200)
+        val rollDigitsList = listOf(2, 3, 4, 6, 8)
+        val setCounts = listOf(1, 2, 4, 10)
+        for (qCount in qCounts) {
+            for (rDigits in rollDigitsList) {
+                for (sCount in setCounts) {
+                    val spec = OmrTemplateSpec(questionCount = qCount, optionCount = 5, rollDigits = rDigits, setCount = sCount)
+                    val layout = OmrTemplateGeometry.computeLayout(spec)
+                    assertEquals(qCount, layout.questionRows.size)
+                    assertEquals(rDigits, layout.rollColumns.size)
+                    assertEquals(if (sCount <= 1) 0 else sCount, layout.setBubbles.size)
+
+                    // Every roll bubble must stay strictly inside sheet bounds with non-overlapping columns
+                    layout.rollColumns.forEachIndexed { idx, col ->
+                        assertEquals(10, col.size)
+                        col.forEach { b ->
+                            assertTrue(b.cx - b.radius > 0.05f && b.cx + b.radius < 0.95f)
+                            assertTrue(b.cy - b.radius > layout.headerBottomY && b.cy + b.radius < 0.90f)
+                        }
+                        if (idx > 0) {
+                            val prev = layout.rollColumns[idx - 1].first()
+                            val cur = col.first()
+                            assertTrue("Roll columns overlap for q=$qCount digits=$rDigits", cur.cx - prev.cx > cur.radius * 2.1f)
+                        }
+                    }
+
+                    // Every question bubble stays strictly below header/candidate panel and above footer
+                    layout.questionRows.forEach { row ->
+                        row.bubbles.forEach { b ->
+                            assertTrue("Bubble top clips above section for q=$qCount", b.cy - b.radius > if (layout.isHalfSheet) layout.headerBottomY else layout.candidateSectionBottomY)
+                            assertTrue("Bubble bottom clips footer for q=$qCount", b.cy + b.radius < 0.922f)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     private fun renderSyntheticSheet(
         spec: OmrTemplateSpec,
         rollDigitsStr: String,

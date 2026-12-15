@@ -184,7 +184,8 @@ fun HomeScreen(
                                 "ScanScore Free"
                             },
                             color = Color.White,
-                            fontSize = 21.sp,
+                            fontSize = 23.sp,
+                            lineHeight = 27.sp,
                             fontWeight = FontWeight.Bold,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis

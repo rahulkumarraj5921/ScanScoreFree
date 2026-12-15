@@ -98,9 +98,15 @@ fun ScanResultScreen(
         JsonCodec.fromIntListJson(scanEntity.doubtfulQuestionsJson).toSet()
     }
     val activeKey = remember(answerKeys, scanEntity.detectedSetCode) {
-        val k = answerKeys.firstOrNull { it.setCode == scanEntity.detectedSetCode }
-            ?: answerKeys.firstOrNull { it.setCode == "A" }
-        k?.let { JsonCodec.fromAnswersJson(it.answersJson) } ?: emptyMap()
+        val exact = answerKeys.firstOrNull { it.setCode == scanEntity.detectedSetCode }
+        val exactMap = exact?.let { JsonCodec.fromAnswersJson(it.answersJson) }.orEmpty()
+        if (exactMap.isNotEmpty()) {
+            exactMap
+        } else {
+            answerKeys.firstOrNull { it.setCode == "A" }
+                ?.let { JsonCodec.fromAnswersJson(it.answersJson) }
+                ?: emptyMap()
+        }
     }
 
     val warpedBitmap by produceState<Bitmap?>(initialValue = null, key1 = scanEntity.imagePath) {

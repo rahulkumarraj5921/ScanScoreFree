@@ -191,6 +191,17 @@ class ScanScoreRepository(
         updatedEntity
     }
 
+    private suspend fun resolveAnswerKeyForSet(examId: Long, setCode: String): Pair<Map<Int, Int>, Map<Int, String>> {
+        val exact = db.answerKeyDao().getByExamAndSet(examId, setCode)
+        val exactAnswers = exact?.let { JsonCodec.fromAnswersJson(it.answersJson) }.orEmpty()
+        if (exact != null && exactAnswers.isNotEmpty()) {
+            return exactAnswers to JsonCodec.fromTopicTagsJson(exact.topicTagsJson)
+        }
+        val fallbackA = db.answerKeyDao().getByExamAndSet(examId, "A")
+        val aAnswers = fallbackA?.let { JsonCodec.fromAnswersJson(it.answersJson) }.orEmpty()
+        return aAnswers to (fallbackA?.let { JsonCodec.fromTopicTagsJson(it.topicTagsJson) } ?: emptyMap())
+    }
+
     private suspend fun buildScanEntityFromOmr(
         examId: Long,
         omrResult: OmrReadResult
@@ -198,11 +209,7 @@ class ScanScoreRepository(
         val examEntity = db.examDao().getById(examId) ?: return null
         val exam = examEntity.toDomain()
         val setCode = omrResult.detectedSetCode.ifBlank { "A" }
-        val keyEntity = db.answerKeyDao().getByExamAndSet(examId, setCode)
-            ?: db.answerKeyDao().getByExamAndSet(examId, "A")
-
-        val answerKey = keyEntity?.let { JsonCodec.fromAnswersJson(it.answersJson) } ?: emptyMap()
-        val topicTags = keyEntity?.let { JsonCodec.fromTopicTagsJson(it.topicTagsJson) } ?: emptyMap()
+        val (answerKey, topicTags) = resolveAnswerKeyForSet(examId, setCode)
 
         val markedMap = omrResult.questionReads.associate { read ->
             read.questionNumber to read.markedOptions
@@ -258,10 +265,7 @@ class ScanScoreRepository(
         val matched = if (newRollNumber != null) findStudentMatchingRoll(roll) else null
         val name = newStudentName ?: matched?.name ?: current.studentNameSnapshot
 
-        val keyEntity = db.answerKeyDao().getByExamAndSet(current.examId, setCode)
-            ?: db.answerKeyDao().getByExamAndSet(current.examId, "A")
-        val answerKey = keyEntity?.let { JsonCodec.fromAnswersJson(it.answersJson) } ?: emptyMap()
-        val topicTags = keyEntity?.let { JsonCodec.fromTopicTagsJson(it.topicTagsJson) } ?: emptyMap()
+        val (answerKey, topicTags) = resolveAnswerKeyForSet(current.examId, setCode)
 
         val graded = GradingEngine.grade(
             exam = exam,
@@ -326,8 +330,10 @@ class ScanScoreRepository(
         val updatedList = ArrayList<ScanResultEntity>(scans.size)
         for (scan in scans) {
             if (scan.attendanceStatus == AttendanceStatus.ABSENT.name) continue
-            val keyEntity = keys[scan.detectedSetCode] ?: keys["A"]
-            val answerKey = keyEntity?.let { JsonCodec.fromAnswersJson(it.answersJson) } ?: emptyMap()
+            val exactEntity = keys[scan.detectedSetCode]
+            val exactAns = exactEntity?.let { JsonCodec.fromAnswersJson(it.answersJson) }.orEmpty()
+            val keyEntity = if (exactEntity != null && exactAns.isNotEmpty()) exactEntity else keys["A"]
+            val answerKey = if (keyEntity === exactEntity) exactAns else keyEntity?.let { JsonCodec.fromAnswersJson(it.answersJson) } ?: emptyMap()
             val topicTags = keyEntity?.let { JsonCodec.fromTopicTagsJson(it.topicTagsJson) } ?: emptyMap()
             val marked = JsonCodec.fromMarkedOptionsJson(scan.markedOptionsJson)
             val graded = GradingEngine.grade(exam, answerKey, marked, topicTags)
@@ -435,7 +441,7 @@ class ScanScoreRepository(
             val createdBmp = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
             bmp = createdBmp
             FileOutputStream(file).use { out ->
-                createdBmp.compress(Bitmap.CompressFormat.JPEG, 88, out)
+                createdBmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
             }
             file.absolutePath
         }.getOrDefault("").also {

@@ -20,10 +20,10 @@ import kotlin.math.roundToInt
  */
 object OmrVisionEngine {
 
-    const val WARPED_WIDTH = 1200
-    const val WARPED_HEIGHT = 1698 // 1200 * 842 / 595
-    const val HALF_WARPED_WIDTH = 1200
-    const val HALF_WARPED_HEIGHT = 849 // 1200 * 421 / 595
+    const val WARPED_WIDTH = 1440
+    const val WARPED_HEIGHT = 2038 // 1440 * 842 / 595
+    const val HALF_WARPED_WIDTH = 1440
+    const val HALF_WARPED_HEIGHT = 1019 // 1440 * 421 / 595
 
     private data class BubbleMetrics(
         val moatScore: Float,
@@ -52,7 +52,9 @@ object OmrVisionEngine {
     )
 
     /**
-     * Ultra-fast corner-only detector for CameraX live preview locking (no warp or bubble reads).
+     * Ultra-fast verified corner detector for CameraX live preview locking:
+     * rejects diamond false locks and non-OMR textures by checking bright-paper quiet zones
+     * and the asymmetric BR orientation marker.
      */
     fun detectCornersOnly(
         pixels: IntArray,
@@ -63,10 +65,67 @@ object OmrVisionEngine {
         if (width < 120 || height < 120 || pixels.size.toLong() < width.toLong() * height) return emptyList()
         val found = findCornerQuad(pixels, width, height, targetShort = 320f, expectedHalfSheet = expectedHalfSheet)
             ?: return emptyList()
-        return found.quad.map { blob ->
+        val rawPts = found.quad.map { blob ->
+            PerspectiveMath.Point2D(blob.cx / found.downScale, blob.cy / found.downScale)
+        }
+        // Reject ~45-degree diamond locks that cannot be a real horizontally/vertically framed sheet
+        val edx = abs(rawPts[1].x - rawPts[0].x)
+        val edy = abs(rawPts[1].y - rawPts[0].y)
+        if (min(edx, edy) > max(edx, edy) * 0.62f) return emptyList()
+
+        val layoutsToCheck = when (expectedHalfSheet) {
+            true -> listOf(OmrTemplateGeometry.computeLayout(OmrTemplateSpec(questionCount = 50)))
+            false -> listOf(OmrTemplateGeometry.computeLayout(OmrTemplateSpec(questionCount = 100)))
+            null -> listOf(
+                OmrTemplateGeometry.computeLayout(OmrTemplateSpec(questionCount = 100)),
+                OmrTemplateGeometry.computeLayout(OmrTemplateSpec(questionCount = 50))
+            )
+        }
+
+        val topLen = hypot(rawPts[1].x - rawPts[0].x, rawPts[1].y - rawPts[0].y)
+        val botLen = hypot(rawPts[2].x - rawPts[3].x, rawPts[2].y - rawPts[3].y)
+        val leftLen = hypot(rawPts[3].x - rawPts[0].x, rawPts[3].y - rawPts[0].y)
+        val rightLen = hypot(rawPts[2].x - rawPts[1].x, rawPts[2].y - rawPts[1].y)
+        val avgW = (topLen + botLen) * 0.5f
+        val avgH = (leftLen + rightLen) * 0.5f
+
+        var verifiedMatch = false
+        for (layout in layoutsToCheck) {
+            val cw = if (layout.isHalfSheet) HALF_WARPED_WIDTH else WARPED_WIDTH
+            val ch = if (layout.isHalfSheet) HALF_WARPED_HEIGHT else WARPED_HEIGHT
+            var ordered = rawPts
+            if ((layout.isHalfSheet && avgH > avgW * 1.12f) || (!layout.isHalfSheet && avgW > avgH * 1.12f)) {
+                ordered = listOf(ordered[1], ordered[2], ordered[3], ordered[0])
+            }
+            val canonCorners = listOf(
+                PerspectiveMath.Point2D(layout.cornerTL.x * cw, layout.cornerTL.y * ch),
+                PerspectiveMath.Point2D(layout.cornerTR.x * cw, layout.cornerTR.y * ch),
+                PerspectiveMath.Point2D(layout.cornerBR.x * cw, layout.cornerBR.y * ch),
+                PerspectiveMath.Point2D(layout.cornerBL.x * cw, layout.cornerBL.y * ch)
+            )
+            var hMat = PerspectiveMath.solveHomography(canonCorners, ordered) ?: continue
+            var brLum = sampleCircleLuminanceFull(pixels, width, height, hMat, layout.orientationDotBR.x * cw, layout.orientationDotBR.y * ch, layout.orientationDotRadius * cw * 0.75f)
+            var tlLum = sampleCircleLuminanceFull(pixels, width, height, hMat, layout.orientationDotCheckTL.x * cw, layout.orientationDotCheckTL.y * ch, layout.orientationDotRadius * cw * 0.75f)
+            if (tlLum + 25f < brLum && tlLum < 155f) {
+                ordered = listOf(ordered[2], ordered[3], ordered[0], ordered[1])
+                hMat = PerspectiveMath.solveHomography(canonCorners, ordered) ?: continue
+                brLum = sampleCircleLuminanceFull(pixels, width, height, hMat, layout.orientationDotBR.x * cw, layout.orientationDotBR.y * ch, layout.orientationDotRadius * cw * 0.75f)
+                tlLum = sampleCircleLuminanceFull(pixels, width, height, hMat, layout.orientationDotCheckTL.x * cw, layout.orientationDotCheckTL.y * ch, layout.orientationDotRadius * cw * 0.75f)
+            }
+            if (verifyWarpedCorners(pixels, width, height, hMat, layout, cw, ch) >= 3 &&
+                brLum <= min(198f, tlLum * 0.80f) &&
+                (tlLum - brLum) >= 22f
+            ) {
+                verifiedMatch = true
+                break
+            }
+        }
+        if (!verifiedMatch) return emptyList()
+
+        return rawPts.map { pt ->
             NormalizedPoint(
-                x = ((blob.cx / found.downScale) / width.toFloat()).coerceIn(0f, 1f),
-                y = ((blob.cy / found.downScale) / height.toFloat()).coerceIn(0f, 1f)
+                x = (pt.x / width.toFloat()).coerceIn(0f, 1f),
+                y = (pt.y / height.toFloat()).coerceIn(0f, 1f)
             )
         }
     }
@@ -159,7 +218,7 @@ object OmrVisionEngine {
             pixels = pixels,
             width = width,
             height = height,
-            targetShort = 540f,
+            targetShort = 600f,
             expectedHalfSheet = layout.isHalfSheet
         ) ?: return OmrReadResult(
             success = false,
@@ -1053,7 +1112,7 @@ object OmrVisionEngine {
             }
         }
         val moatScore = (ringMeanDarkness * 0.50f + ringDarkCoverage * 0.50f + blueInkRatio * 0.22f).coerceIn(0f, 1f)
-        val combinedScore = (moatScore * 0.78f + coreScore * 0.22f).coerceIn(0f, 1f)
+        val combinedScore = (moatScore * 0.80f + coreScore * 0.20f).coerceIn(0f, 1f)
         return BubbleMetrics(
             moatScore = moatScore,
             coreScore = coreScore,
@@ -1066,7 +1125,7 @@ object OmrVisionEngine {
     }
 
     private fun hasInkBody(m: BubbleMetrics): Boolean =
-        m.moatQuadrantsHit >= 2 || m.coreCoverage >= 0.26f || m.blueInkRatio >= 0.16f
+        m.moatQuadrantsHit >= 2 || (m.moatCoverage >= 0.22f && m.coreCoverage >= 0.38f) || m.blueInkRatio >= 0.15f
 
     private fun readLum(pixels: IntArray, w: Int, h: Int, canonToSrc: DoubleArray?, cx: Float, cy: Float, pt: FloatArray): Float {
         return if (canonToSrc != null) {
@@ -1150,6 +1209,9 @@ object OmrVisionEngine {
         val effMaxY = min(maxShiftY, (avgRPx * 0.65f).roundToInt().coerceAtLeast(4))
         val cxPrior = priorDx.coerceIn(-effMaxX, effMaxX)
         val cyPrior = priorDy.coerceIn(-effMaxY, effMaxY)
+        // Normalize quadratic prior penalty by bubble radius so 1440px Full-HD scans keep exact scale invariance vs 900px
+        val pxScale = (avgRPx / 10f).coerceAtLeast(0.6f)
+        val invPxScaleSq = 1f / (pxScale * pxScale)
 
         val pt = FloatArray(2)
         val cos16 = floatArrayOf(
@@ -1197,7 +1259,7 @@ object OmrVisionEngine {
             for (i in takeFrom until takeTo) sum += slotScores[i]
             val ddx = dx - cxPrior
             val ddy = dy - cyPrior
-            return (sum / n) - priorWeight * (ddx * ddx + ddy * ddy)
+            return (sum / n) - priorWeight * (ddx * ddx + ddy * ddy) * invPxScaleSq
         }
 
         val priorScore = evalShift(cxPrior.toFloat(), cyPrior.toFloat())
@@ -1205,8 +1267,8 @@ object OmrVisionEngine {
         var bestDy = cyPrior
         var bestScore = priorScore
 
-        val spanX = if (priorWeight < 0.24f) min(effMaxX, 8) else effMaxX
-        val spanY = if (priorWeight < 0.24f) min(effMaxY, 5) else effMaxY
+        val spanX = if (priorWeight < 0.24f) min(effMaxX, (avgRPx * 0.85f).roundToInt().coerceAtLeast(8)) else effMaxX
+        val spanY = if (priorWeight < 0.24f) min(effMaxY, (avgRPx * 0.60f).roundToInt().coerceAtLeast(5)) else effMaxY
         var dx = (cxPrior - spanX).coerceAtLeast(-effMaxX)
         val dxMax = (cxPrior + spanX).coerceAtMost(effMaxX)
         while (dx <= dxMax) {
@@ -1260,7 +1322,7 @@ object OmrVisionEngine {
         var filledDigits = 0
 
         val rollSampleSlots = layout.rollColumns.flatMap { listOf(it[0], it[5], it[9]) }
-        val (rDx, rDy) = calibrateSlotGroupOffset(pixels, w, h, canonToSrc, rollSampleSlots, canonW, canonH, maxShiftX = 6, maxShiftY = 6)
+        val (rDx, rDy) = calibrateSlotGroupOffset(pixels, w, h, canonToSrc, rollSampleSlots, canonW, canonH, maxShiftX = 10, maxShiftY = 8)
 
         for (colSlots in layout.rollColumns) {
             val metrics = colSlots.map { sampleBubbleMetrics(pixels, w, h, canonToSrc, it, canonW, canonH, rDx, rDy) }
@@ -1294,15 +1356,19 @@ object OmrVisionEngine {
         canonH: Int
     ): Pair<String, Float> {
         if (layout.setBubbles.isEmpty()) return "A" to 1f
-        val (sDx, sDy) = calibrateSlotGroupOffset(pixels, w, h, canonToSrc, layout.setBubbles, canonW, canonH, maxShiftX = 6, maxShiftY = 6)
+        val (sDx, sDy) = calibrateSlotGroupOffset(
+            pixels, w, h, canonToSrc, layout.setBubbles, canonW, canonH,
+            maxShiftX = 5, maxShiftY = 4, priorWeight = 0.35f
+        )
         val metrics = layout.setBubbles.map { sampleBubbleMetrics(pixels, w, h, canonToSrc, it, canonW, canonH, sDx, sDy) }
         val fills = metrics.map { it.combinedScore }
         val minFill = fills.minOrNull() ?: 0f
         val indexed = fills.mapIndexed { idx, v -> idx to v }.sortedByDescending { it.second }
         val best = indexed[0]
         val second = indexed.getOrNull(1)?.second ?: 0f
-        return if (best.second >= 0.21f && (best.second - minFill) >= 0.13f && hasInkBody(metrics[best.first])) {
-            ('A' + best.first).toString() to ((best.second - second) / 0.3f).coerceIn(0.4f, 1f)
+        val margin = best.second - second
+        return if (best.second >= 0.25f && (best.second - minFill) >= 0.15f && margin >= 0.085f && hasInkBody(metrics[best.first])) {
+            ('A' + best.first).toString() to (margin / 0.3f).coerceIn(0.4f, 1f)
         } else {
             "A" to 0.3f
         }
@@ -1335,7 +1401,7 @@ object OmrVisionEngine {
             }
             val (colDxF, colDyF) = calibrateSlotGroupOffset(
                 pixels, w, h, canonToSrc, colSampleSlots, canonW, canonH,
-                maxShiftX = 14, maxShiftY = 10, priorDx = 0, priorDy = 0, priorWeight = 0.24f
+                maxShiftX = 16, maxShiftY = 12, priorDx = 0, priorDy = 0, priorWeight = 0.24f
             )
             val colDx = colDxF.roundToInt()
             val colDy = colDyF.roundToInt()
@@ -1371,7 +1437,7 @@ object OmrVisionEngine {
                     rawAnchorShifts.add(
                         calibrateSlotGroupOffset(
                             pixels, w, h, canonToSrc, slots, canonW, canonH,
-                            maxShiftX = 14, maxShiftY = 10, priorDx = colDx, priorDy = colDy, priorWeight = 0.18f
+                            maxShiftX = 16, maxShiftY = 12, priorDx = colDx, priorDy = colDy, priorWeight = 0.18f
                         )
                     )
                 }
@@ -1388,22 +1454,37 @@ object OmrVisionEngine {
                     }
                 }
 
+                // Track column curl smoothly all the way to the top/bottom boundary rows with bounded slope extrapolation
+                val colAvgRPx = (colSampleSlots.map { it.radius }.average().toFloat() * canonW).coerceAtLeast(4f)
+                val maxExtrapStep = min(2.8f, colAvgRPx * 0.25f)
+                fun extrapolateEdgeShift(cBase: Float, cNbr: Float, sBase: Pair<Float, Float>, sNbr: Pair<Float, Float>, rf: Float): Pair<Float, Float> {
+                    val t = ((rf - cBase) / (cNbr - cBase).let { if (abs(it) < 1f) (if (it < 0f) -1f else 1f) else it }).coerceIn(-0.45f, 0f)
+                    val stepX = ((sNbr.first - sBase.first) * t).coerceIn(-maxExtrapStep, maxExtrapStep)
+                    val stepY = ((sNbr.second - sBase.second) * t).coerceIn(-maxExtrapStep, maxExtrapStep)
+                    return (sBase.first + stepX) to (sBase.second + stepY)
+                }
                 for (rowIdx in startIdx until endIdx) {
                     val rf = rowIdx.toFloat()
-                    var aIdx = 0
-                    while (aIdx + 1 < anchorCenters.size && rf > anchorCenters[aIdx + 1]) {
-                        aIdx++
-                    }
-                    if (aIdx + 1 < anchorCenters.size) {
-                        val c0 = anchorCenters[aIdx]
-                        val c1 = anchorCenters[aIdx + 1]
-                        val span = (c1 - c0).coerceAtLeast(1f)
-                        val t = ((rf - c0) / span).coerceIn(0f, 1f)
-                        val (dx0, dy0) = anchorShifts[aIdx]
-                        val (dx1, dy1) = anchorShifts[aIdx + 1]
-                        rowOffsets[rowIdx] = (dx0 + (dx1 - dx0) * t) to (dy0 + (dy1 - dy0) * t)
-                    } else {
-                        rowOffsets[rowIdx] = anchorShifts.last()
+                    rowOffsets[rowIdx] = when {
+                        anchorCenters.size >= 2 && rf < anchorCenters.first() ->
+                            extrapolateEdgeShift(anchorCenters[0], anchorCenters[1], anchorShifts[0], anchorShifts[1], rf)
+                        anchorCenters.size >= 2 && rf > anchorCenters.last() -> {
+                            val last = anchorCenters.lastIndex
+                            extrapolateEdgeShift(anchorCenters[last], anchorCenters[last - 1], anchorShifts[last], anchorShifts[last - 1], rf)
+                        }
+                        else -> {
+                            var aIdx = 0
+                            while (aIdx + 1 < anchorCenters.size && rf > anchorCenters[aIdx + 1]) aIdx++
+                            if (aIdx + 1 < anchorCenters.size) {
+                                val span = (anchorCenters[aIdx + 1] - anchorCenters[aIdx]).coerceAtLeast(1f)
+                                val t = ((rf - anchorCenters[aIdx]) / span).coerceIn(0f, 1f)
+                                val (dx0, dy0) = anchorShifts[aIdx]
+                                val (dx1, dy1) = anchorShifts[aIdx + 1]
+                                (dx0 + (dx1 - dx0) * t) to (dy0 + (dy1 - dy0) * t)
+                            } else {
+                                anchorShifts.last()
+                            }
+                        }
                     }
                 }
             }
@@ -1444,9 +1525,16 @@ object OmrVisionEngine {
             val bestDelta = sorted[0].second
             val secondDelta = sorted.getOrNull(1)?.second ?: 0f
 
-            // Physical ink/coverage confirmation prevents thin ring bleed or border specks from triggering FILLED
-            val primaryMarked = metrics.mapIndexedNotNull { idx, m ->
+            // Clear single-winner fallback prevents borderline pen marks from flipping between FILLED and SKIPPED across scans
+            var primaryMarked = metrics.mapIndexedNotNull { idx, m ->
                 if (m.combinedScore >= 0.22f && optionDeltas[idx] >= 0.145f && hasInkBody(m)) idx else null
+            }
+            if (primaryMarked.isEmpty()) {
+                val bestM = metrics[bestIdx]
+                val hasClearCenterOrBlueInk = hasInkBody(bestM) || bestM.coreCoverage >= 0.34f || bestM.blueInkRatio >= 0.14f
+                if (bestM.combinedScore >= 0.21f && bestDelta >= 0.128f && (bestDelta - secondDelta) >= 0.085f && hasClearCenterOrBlueInk) {
+                    primaryMarked = listOf(bestIdx)
+                }
             }
 
             // Secondary multi-mark pass ONLY when row already has a confirmed mark, requiring genuine ink body

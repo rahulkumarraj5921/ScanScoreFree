@@ -257,7 +257,7 @@ fun ScannerScreen(
         try {
             val outcome = withContext(Dispatchers.Default) {
                 try {
-                    val scaled = scaleBitmapDown(bitmap, maxDim = 2400)
+                    val scaled = scaleBitmapDown(bitmap, maxDim = 2560)
                     val w = scaled.width
                     val h = scaled.height
                     val pixels = IntArray(w * h)
@@ -337,7 +337,7 @@ fun ScannerScreen(
                     lastScanWasFromGallery = true
                     isProcessingCapture = true
                     val (bmp, decodeError) = withContext(Dispatchers.IO) {
-                        loadOrientedBitmapWithError(context, uri, maxDim = 2400)
+                        loadOrientedBitmapWithError(context, uri, maxDim = 2560)
                     }
                     if (bmp != null) {
                         try {
@@ -381,7 +381,7 @@ fun ScannerScreen(
                             try {
                                 bmp = withContext(Dispatchers.Default + NonCancellable) {
                                     try {
-                                        imageProxyToRotatedBitmap(image, maxDim = 2400)
+                                        imageProxyToRotatedBitmap(image, maxDim = 2560)
                                     } finally {
                                         runCatching { image.close() }
                                     }
@@ -526,6 +526,7 @@ fun ScannerScreen(
                         analysis.setAnalyzer(guardedAnalysisExecutor) { imageProxy ->
                             val nowFrame = System.currentTimeMillis()
                             if (isDisposed.get() ||
+                                !currentAutoEnabled ||
                                 currentPendingDraft != null ||
                                 currentProcessing ||
                                 captureInFlight.get() ||
@@ -671,8 +672,8 @@ fun ScannerScreen(
             }
         }
 
-        // Live Green Quad + Corner Lock Dots mapped 1:1 into FIT_CENTER camera viewport
-        if (detectedCorners.size == 4 && pendingDraft == null) {
+        // Live Green Quad + Corner Lock Dots (only in Auto mode so Manual viewfinder stays clean)
+        if (autoCaptureEnabled && detectedCorners.size == 4 && pendingDraft == null) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 val canvasAspect = (size.width / size.height.coerceAtLeast(1f)).coerceAtLeast(0.1f)
                 val feedAspect = analysisAspectWOverH.coerceIn(0.3f, 3.0f)
@@ -827,7 +828,7 @@ fun ScannerScreen(
                     val boxH = boxW / ratio
 
                     Box(modifier = Modifier.size(boxW.dp, boxH.dp)) {
-                        val locked = detectedCorners.size == 4
+                        val locked = autoCaptureEnabled && detectedCorners.size == 4
                         val guideColor = if (locked) Color(0xFF22C55E) else Color.White.copy(alpha = 0.85f)
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val arm = size.width * 0.12f
@@ -996,6 +997,7 @@ fun ScannerScreen(
                             Surface(
                                 onClick = {
                                     autoCaptureEnabled = false
+                                    detectedCorners = emptyList()
                                     stableCornerStreak = 0
                                     prevCornersForStability = emptyList()
                                     statusTip = "Manual mode: align sheet & tap shutter"
@@ -1393,7 +1395,7 @@ private fun scaleBitmapDown(bmp: Bitmap, maxDim: Int): Bitmap {
 
 private fun imageProxyToRotatedBitmap(imageProxy: ImageProxy, maxDim: Int): Bitmap? {
     return try {
-        val sampleFloor = min(1920, maxDim)
+        val sampleFloor = min(2048, maxDim)
         val rawBmp: Bitmap? = if (imageProxy.format == ImageFormat.JPEG && imageProxy.planes.isNotEmpty()) {
             val buffer = imageProxy.planes[0].buffer
             buffer.rewind()
@@ -1432,7 +1434,7 @@ private fun imageProxyToRotatedBitmap(imageProxy: ImageProxy, maxDim: Int): Bitm
     }
 }
 
-private fun loadOrientedBitmapWithError(context: Context, uri: Uri, maxDim: Int = 2400): Pair<Bitmap?, String?> {
+private fun loadOrientedBitmapWithError(context: Context, uri: Uri, maxDim: Int = 2560): Pair<Bitmap?, String?> {
     return try {
         val orientation = context.contentResolver.openInputStream(uri)?.use { input ->
             ExifInterface(input).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)
@@ -1448,7 +1450,7 @@ private fun loadOrientedBitmapWithError(context: Context, uri: Uri, maxDim: Int 
         if (minOf(boundsOpts.outWidth, boundsOpts.outHeight) < 120) {
             return null to "Selected photo (${boundsOpts.outWidth}x${boundsOpts.outHeight}) is too small. Pick a clearer OMR sheet photo."
         }
-        val sampleFloor = min(1920, maxDim)
+        val sampleFloor = min(2048, maxDim)
         var sampleSize = 1
         val rawMax = max(boundsOpts.outWidth, boundsOpts.outHeight)
         while (rawMax / (sampleSize * 2) >= sampleFloor) {

@@ -296,8 +296,8 @@ fun ScanTipsScreen(
             summary = "Open Analytics on Home or Results on an exam card.",
             bullets = listOf(
                 "Inspect Class Average, Topper, Question Difficulty Accuracy, and Sort by Score or Roll No.",
-                "Open Report Studio to generate Full-HD Student Report Cards, Class Merit List PDF, or All Students pack with question-by-question response grid.",
-                "Export Excel-ready CSV files or share instant scorecards on WhatsApp."
+                "Tap Download Result PDF or Export PDF to generate Full-HD Student Report Cards, Class Merit List PDF, or All Students pack with question-by-question response grid.",
+                "Export Excel-ready CSV files or share instant Report Card images on WhatsApp."
             ),
             icon = Icons.Rounded.PictureAsPdf,
             accent = Color(0xFF0F766E),

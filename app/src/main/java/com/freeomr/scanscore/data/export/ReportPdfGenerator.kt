@@ -10,6 +10,8 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
 import android.text.TextPaint
 import android.text.TextUtils
 import com.freeomr.scanscore.data.local.JsonCodec
@@ -25,6 +27,7 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 data class ReportOptions(
     val includeOrgBranding: Boolean = true
@@ -117,6 +120,76 @@ object ReportPdfGenerator {
         } finally {
             runCatching { logoBmp?.recycle() }
             runCatching { doc.close() }
+        }
+    }
+
+    /**
+     * Renders Page 1 of the official student Report Card PDF as a crisp 2.2x retina PNG
+     * (1309 x 1852 px) on a solid white background so WhatsApp / Telegram / Share sheets
+     * send a full visual scorecard image instead of plain text.
+     */
+    fun generateStudentScorecardImage(
+        context: Context,
+        exam: ExamConfig,
+        scans: List<ScanResultEntity>,
+        workspace: WorkspaceEntity?,
+        singleScan: ScanResultEntity,
+        answerKeysBySet: Map<String, Map<Int, Int>> = emptyMap()
+    ): File {
+        val pdfFile = generateStudentReportPdf(
+            context = context,
+            exam = exam,
+            scans = scans,
+            workspace = workspace,
+            options = ReportOptions(includeOrgBranding = true),
+            singleScan = singleScan,
+            answerKeysBySet = answerKeysBySet
+        )
+        var pfd: ParcelFileDescriptor? = null
+        var renderer: PdfRenderer? = null
+        var page: PdfRenderer.Page? = null
+        var bitmap: Bitmap? = null
+        return try {
+            pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
+            renderer = PdfRenderer(pfd)
+            if (renderer.pageCount <= 0) {
+                throw IllegalStateException("Rendered report card has no pages")
+            }
+            page = renderer.openPage(0)
+            val outW = (page.width * 2.2f).roundToInt().coerceAtLeast(1080)
+            val outH = (outW.toFloat() * page.height / page.width.coerceAtLeast(1))
+                .roundToInt()
+                .coerceAtLeast(1)
+            val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            bitmap = bmp
+            bmp.eraseColor(Color.WHITE)
+            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+
+            val shareDir = File(context.cacheDir, "share_cards").apply { mkdirs() }
+            pruneOldShareCards(shareDir)
+            val safeRoll = ShareAndExportHelper.sanitizeFilenamePart(singleScan.rollNumber, "Student")
+            val outPng = File(shareDir, "Report_Card_${safeRoll}_${System.currentTimeMillis()}.png")
+            FileOutputStream(outPng).use { out ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            outPng
+        } finally {
+            runCatching { page?.close() }
+            runCatching { renderer?.close() }
+            runCatching { pfd?.close() }
+            runCatching {
+                bitmap?.let { if (!it.isRecycled) it.recycle() }
+            }
+            runCatching { pdfFile.delete() }
+        }
+    }
+
+    private fun pruneOldShareCards(shareDir: File) {
+        val cutoff = System.currentTimeMillis() - 10 * 60 * 1000L
+        shareDir.listFiles()?.forEach { file ->
+            if (file.isFile && file.lastModified() < cutoff) {
+                runCatching { file.delete() }
+            }
         }
     }
 

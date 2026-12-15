@@ -62,11 +62,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.freeomr.scanscore.data.export.ShareAndExportHelper
 import com.freeomr.scanscore.data.local.AnswerKeyEntity
 import com.freeomr.scanscore.data.local.ExamEntity
 import com.freeomr.scanscore.data.local.JsonCodec
@@ -86,11 +84,11 @@ fun ScanResultScreen(
     onClose: () -> Unit,
     onSaveDraft: (() -> Unit)? = null,
     onDownloadPdf: (() -> Unit)? = null,
+    onShareImage: (() -> Unit)? = null,
     onRescan: () -> Unit,
     onNextStudent: () -> Unit,
     onUpdateScan: (rollNumber: String?, setCode: String?, marked: Map<Int, List<Int>>?, studentName: String?) -> Unit
 ) {
-    val context = LocalContext.current
     val exam = remember(examEntity) { examEntity.toDomain() }
     val layout = remember(exam) { OmrTemplateGeometry.computeLayout(exam.toTemplateSpec()) }
     val markedMap = remember(scanEntity.markedOptionsJson) {
@@ -117,7 +115,13 @@ fun ScanResultScreen(
                 runCatching {
                     val f = File(scanEntity.imagePath)
                     if (f.exists()) {
-                        BitmapFactory.decodeFile(f.absolutePath)?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeFile(f.absolutePath, bounds)
+                        var sample = 1
+                        val maxDim = maxOf(bounds.outWidth, bounds.outHeight)
+                        while (maxDim / (sample * 2) >= 1280) sample *= 2
+                        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                        BitmapFactory.decodeFile(f.absolutePath, opts)?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
                     } else null
                 }.getOrNull()
             }
@@ -153,18 +157,10 @@ fun ScanResultScreen(
                     Icon(Icons.Rounded.PictureAsPdf, contentDescription = "Download Result PDF", tint = ScanColors.WrongRed)
                 }
             }
-            IconButton(
-                onClick = {
-                    ShareAndExportHelper.shareStudentWhatsAppScorecard(
-                        context = context,
-                        exam = exam,
-                        scan = scanEntity,
-                        rank = null,
-                        totalStudents = 0
-                    )
+            if (onShareImage != null) {
+                IconButton(onClick = onShareImage) {
+                    Icon(Icons.Rounded.Share, contentDescription = "Share Report Card Image", tint = ScanColors.EmeraldPrimary)
                 }
-            ) {
-                Icon(Icons.Rounded.Share, contentDescription = "Share Result", tint = ScanColors.EmeraldPrimary)
             }
         }
 

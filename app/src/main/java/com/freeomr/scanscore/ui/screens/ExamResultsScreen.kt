@@ -68,12 +68,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.freeomr.scanscore.data.export.ShareAndExportHelper
 import com.freeomr.scanscore.data.local.ExamEntity
 import com.freeomr.scanscore.data.local.ScanResultEntity
 import com.freeomr.scanscore.domain.model.AttendanceStatus
@@ -103,6 +101,7 @@ fun ExamResultsScreen(
     onBack: () -> Unit,
     onOpenReportStudio: (Long?) -> Unit,
     onDownloadStudentPdf: (ScanResultEntity) -> Unit,
+    onShareStudentImage: (ScanResultEntity) -> Unit,
     onOpenScanResult: (Long) -> Unit,
     onScanMore: () -> Unit,
     onExportCsv: () -> Unit,
@@ -110,7 +109,6 @@ fun ExamResultsScreen(
     onToggleCancelQuestion: (Int, CancelMode?) -> Unit,
     onDeleteScan: (ScanResultEntity) -> Unit
 ) {
-    val context = LocalContext.current
     val exam = remember(examEntity) { examEntity.toDomain() }
     var selectedTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
@@ -376,11 +374,7 @@ fun ExamResultsScreen(
                             rank = rank,
                             onInspect = { onOpenScanResult(scan.id) },
                             onViewReport = { onDownloadStudentPdf(scan) },
-                            onWhatsApp = {
-                                ShareAndExportHelper.shareStudentWhatsAppScorecard(
-                                    context, exam, scan, rank, presentScans.size
-                                )
-                            },
+                            onWhatsApp = { onShareStudentImage(scan) },
                             onDelete = { onDeleteScan(scan) }
                         )
                     }

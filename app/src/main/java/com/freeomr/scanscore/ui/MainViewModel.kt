@@ -48,6 +48,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val repository = app.repository
     private val db = app.database
     private val scanMutex = Mutex()
+    private var isSharingScorecard = false
     private val safeHandler = CoroutineExceptionHandler { _, throwable ->
         _statusMessage.value = "Action failed safely: ${throwable.localizedMessage ?: "Unexpected error"}"
     }
@@ -378,6 +379,39 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
             }
             ShareAndExportHelper.openOrPrintPdf(context, file)
+        }
+    }
+
+    fun shareStudentReportCardImage(
+        context: Context,
+        exam: ExamConfig,
+        scans: List<ScanResultEntity>,
+        selectedScan: ScanResultEntity
+    ) {
+        if (isSharingScorecard) return
+        isSharingScorecard = true
+        viewModelScope.launch(safeHandler) {
+            try {
+                val imageFile = withContext(Dispatchers.IO) {
+                    val keysBySet = repository.getAnswerKeysBySet(exam.id)
+                    ReportPdfGenerator.generateStudentScorecardImage(
+                        context = context,
+                        exam = exam,
+                        scans = scans,
+                        workspace = currentWorkspace.value,
+                        singleScan = selectedScan,
+                        answerKeysBySet = keysBySet
+                    )
+                }
+                ShareAndExportHelper.shareStudentReportCardImage(
+                    context = context,
+                    imageFile = imageFile,
+                    studentName = selectedScan.studentNameSnapshot,
+                    rollNumber = selectedScan.rollNumber
+                )
+            } finally {
+                isSharingScorecard = false
+            }
         }
     }
 

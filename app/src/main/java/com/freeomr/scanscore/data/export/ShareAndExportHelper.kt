@@ -1,5 +1,6 @@
 package com.freeomr.scanscore.data.export
 
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
@@ -32,8 +33,12 @@ object ShareAndExportHelper {
         )
     }
 
+    internal fun sanitizeFilenamePart(raw: String, fallback: String): String =
+        raw.replace(Regex("[^A-Za-z0-9_-]"), "_").trim('_').take(28).ifBlank { fallback }
+
     private fun launchChooser(context: Context, intent: Intent, title: String) {
         val chooser = Intent.createChooser(intent, title).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         context.startActivity(chooser)
@@ -45,6 +50,8 @@ object ShareAndExportHelper {
             val intent = Intent(Intent.ACTION_SEND).apply {
                 type = mimeType
                 putExtra(Intent.EXTRA_STREAM, uri)
+                putExtra(Intent.EXTRA_SUBJECT, title)
+                clipData = ClipData.newUri(context.contentResolver, title, uri)
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
             }
             launchChooser(context, intent, title)
@@ -64,29 +71,19 @@ object ShareAndExportHelper {
         }
     }
 
-    fun shareStudentWhatsAppScorecard(
+    fun shareStudentReportCardImage(
         context: Context,
-        exam: ExamConfig,
-        scan: ScanResultEntity,
-        rank: Int?,
-        totalStudents: Int
+        imageFile: File,
+        studentName: String,
+        rollNumber: String
     ) {
-        val rankLine = if (rank != null) "\nRank: #$rank / $totalStudents" else ""
-        val message = buildString {
-            append("*${exam.title}* (${exam.subject})\n")
-            append("Student: *${scan.studentNameSnapshot}*\n")
-            append("Roll No: ${scan.rollNumber} | Set: ${scan.detectedSetCode}\n")
-            append("Score: *${GradingEngine.formatScore(scan.totalScore)} / ${GradingEngine.formatScore(scan.maxScore)}* (${GradingEngine.formatScore(scan.percentage)}% • ${scan.letterGrade})")
-            append(rankLine)
-            append("\n✓ Correct: ${scan.correctCount}  |  ✕ Wrong: ${scan.wrongCount}  |  — Skipped: ${scan.skippedCount}")
-        }
-        runCatching {
-            val intent = Intent(Intent.ACTION_SEND).apply {
-                type = "text/plain"
-                putExtra(Intent.EXTRA_TEXT, message)
-            }
-            launchChooser(context, intent, "Share Scorecard via WhatsApp / Message")
-        }
+        val label = studentName.ifBlank { "Roll $rollNumber" }
+        shareFile(
+            context = context,
+            file = imageFile,
+            mimeType = "image/png",
+            title = "Share Report Card Image ($label)"
+        )
     }
 
     fun exportExamCsv(
@@ -95,7 +92,7 @@ object ShareAndExportHelper {
         scans: List<ScanResultEntity>
     ): File {
         val dir = File(context.filesDir, "exports").apply { mkdirs() }
-        val safeTitle = exam.title.replace(Regex("[^A-Za-z0-9_-]"), "_").take(28).ifBlank { "exam" }
+        val safeTitle = sanitizeFilenamePart(exam.title, "exam")
         val outFile = File(dir, "Results_${safeTitle}_${System.currentTimeMillis()}.csv")
 
         val ranked = scans

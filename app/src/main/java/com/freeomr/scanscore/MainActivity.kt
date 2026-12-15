@@ -462,6 +462,14 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                                     )
                                 }
                             },
+                            onShareImage = {
+                                vm.shareStudentReportCardImage(
+                                    context = context,
+                                    exam = currentExam.toDomain(),
+                                    scans = (allScansForExam + shownScan).distinctBy { it.id },
+                                    selectedScan = shownScan
+                                )
+                            },
                             onRescan = {
                                 if (!isCommitting) {
                                     if (activeSavedId == 0L) {
@@ -529,6 +537,14 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                                     scans = scans,
                                     options = ReportOptions(),
                                     audience = "STUDENT",
+                                    selectedScan = scan
+                                )
+                            },
+                            onShareStudentImage = { scan ->
+                                vm.shareStudentReportCardImage(
+                                    context = context,
+                                    exam = exam.toDomain(),
+                                    scans = scans,
                                     selectedScan = scan
                                 )
                             },

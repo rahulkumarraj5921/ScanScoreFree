@@ -82,6 +82,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.freeomr.scanscore.data.export.ReportOptions
 import com.freeomr.scanscore.data.local.ExamEntity
 import com.freeomr.scanscore.ui.MainViewModel
 import com.freeomr.scanscore.ui.components.BrandSplashScreen
@@ -393,6 +394,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                     var activeSavedId by rememberSaveable { mutableLongStateOf(argScanId) }
                     val examEntity by vm.observeExam(examId).collectAsStateWithLifecycle(initialValue = null)
                     val dbScanEntity by vm.observeScanResult(activeSavedId).collectAsStateWithLifecycle(initialValue = null)
+                    val allScansForExam by vm.observeScanResults(examId).collectAsStateWithLifecycle(initialValue = emptyList())
                     val keys by vm.observeAnswerKeys(examId).collectAsStateWithLifecycle(initialValue = emptyList())
                     val liveScan = if (activeSavedId > 0L) dbScanEntity else pendingPreviewScan
                     var cachedScan by remember { mutableStateOf(liveScan) }
@@ -425,6 +427,41 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                                     }
                                 }
                             } else null,
+                            onDownloadPdf = {
+                                if (activeSavedId == 0L) {
+                                    if (!isCommitting) {
+                                        isCommitting = true
+                                        rootScope.launch(navSafeHandler) {
+                                            try {
+                                                val saved = vm.commitPendingPreviewScan()
+                                                val target = saved ?: shownScan
+                                                if (saved != null) {
+                                                    activeSavedId = saved.id
+                                                }
+                                                vm.generateAndOpenReportPdf(
+                                                    context = context,
+                                                    exam = currentExam.toDomain(),
+                                                    scans = (allScansForExam + target).distinctBy { it.id },
+                                                    options = ReportOptions(),
+                                                    audience = "STUDENT",
+                                                    selectedScan = target
+                                                )
+                                            } finally {
+                                                isCommitting = false
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    vm.generateAndOpenReportPdf(
+                                        context = context,
+                                        exam = currentExam.toDomain(),
+                                        scans = allScansForExam.ifEmpty { listOf(shownScan) },
+                                        options = ReportOptions(),
+                                        audience = "STUDENT",
+                                        selectedScan = shownScan
+                                    )
+                                }
+                            },
                             onRescan = {
                                 if (!isCommitting) {
                                     if (activeSavedId == 0L) {
@@ -485,6 +522,16 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                             onOpenReportStudio = { scanId ->
                                 navController.navigate(Routes.reportStudio(examId, scanId))
                             },
+                            onDownloadStudentPdf = { scan ->
+                                vm.generateAndOpenReportPdf(
+                                    context = context,
+                                    exam = exam.toDomain(),
+                                    scans = scans,
+                                    options = ReportOptions(),
+                                    audience = "STUDENT",
+                                    selectedScan = scan
+                                )
+                            },
                             onOpenScanResult = { scanId ->
                                 navController.navigate(Routes.scanResult(examId, scanId))
                             },
@@ -515,7 +562,6 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                             workspace = currentWorkspace,
                             initialScanId = if (scanIdArg > 0L) scanIdArg else null,
                             onClose = { safePopBackStack() },
-                            onEditOrg = { navController.navigate(Routes.MANAGE_ORG) },
                             onGeneratePdf = { opts, audience, selScan ->
                                 vm.generateAndOpenReportPdf(
                                     context = context,

@@ -31,9 +31,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Email
-import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
@@ -61,6 +59,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -70,6 +69,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.freeomr.scanscore.BuildConfig
+import com.freeomr.scanscore.R
 import com.freeomr.scanscore.data.local.WorkspaceEntity
 import com.freeomr.scanscore.ui.theme.ScanColors
 import kotlinx.coroutines.delay
@@ -78,6 +78,23 @@ import java.io.File
 object DeveloperInfo {
     const val NAME = "Rahul Kumar Raj"
     const val EMAIL = "rahulkumarrajak592@gmail.com"
+}
+
+@Composable
+fun DeveloperAvatar(
+    size: Dp = 44.dp,
+    ringColor: Color = ScanColors.EmeraldPrimary,
+    modifier: Modifier = Modifier
+) {
+    Image(
+        painter = painterResource(R.drawable.developer_avatar),
+        contentDescription = DeveloperInfo.NAME,
+        contentScale = ContentScale.Crop,
+        modifier = modifier
+            .size(size)
+            .clip(CircleShape)
+            .border(1.8.dp, ringColor, CircleShape)
+    )
 }
 
 @Composable
@@ -454,24 +471,13 @@ fun BrandSplashScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 13.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = CircleShape,
-                    color = Color(0xFF16A34A).copy(alpha = 0.22f),
-                    border = BorderStroke(1.dp, Color(0xFF4ADE80).copy(alpha = 0.45f)),
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            Icons.Rounded.Code,
-                            contentDescription = null,
-                            tint = Color(0xFF86EFAC),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
+                DeveloperAvatar(
+                    size = 44.dp,
+                    ringColor = Color(0xFF4ADE80).copy(alpha = 0.75f)
+                )
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -545,20 +551,10 @@ fun DeveloperCreditCard(modifier: Modifier = Modifier) {
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Surface(
-                shape = CircleShape,
-                color = ScanColors.EmeraldSoft,
-                modifier = Modifier.size(40.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        Icons.Rounded.Person,
-                        contentDescription = null,
-                        tint = ScanColors.EmeraldPrimary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
+            DeveloperAvatar(
+                size = 46.dp,
+                ringColor = ScanColors.EmeraldPrimary
+            )
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(

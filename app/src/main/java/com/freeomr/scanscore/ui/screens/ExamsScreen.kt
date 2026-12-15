@@ -201,12 +201,15 @@ fun ExamsScreen(
                 actionButton = {
                     Button(
                         onClick = onCreateExam,
-                        colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ScanColors.EmeraldPrimary,
+                            contentColor = Color.White
+                        ),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null)
+                        Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White)
                         Spacer(Modifier.width(6.dp))
-                        Text("Create First Exam")
+                        Text("Create First Exam", color = Color.White, fontWeight = FontWeight.Bold)
                     }
                 }
             )
@@ -420,21 +423,27 @@ private fun ExamListCard(
                         Button(
                             onClick = onScan,
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ScanColors.EmeraldPrimary,
+                                contentColor = Color.White
+                            )
                         ) {
-                            Icon(Icons.Rounded.DocumentScanner, null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.DocumentScanner, null, tint = Color.White, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Scan", fontWeight = FontWeight.SemiBold)
+                            Text("Scan", color = Color.White, fontWeight = FontWeight.SemiBold)
                         }
                     } else {
                         Button(
                             onClick = onSetKey,
                             shape = RoundedCornerShape(12.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = ScanColors.AmberWarn)
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ScanColors.AmberWarn,
+                                contentColor = Color.White
+                            )
                         ) {
-                            Icon(Icons.Rounded.Key, null, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.Key, null, tint = Color.White, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Set key", fontWeight = FontWeight.SemiBold)
+                            Text("Set key", color = Color.White, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }

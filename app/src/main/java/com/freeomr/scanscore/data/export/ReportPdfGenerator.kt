@@ -26,25 +26,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-enum class ReportTitleType(val title: String) {
-    REPORT_CARD("Report Card"),
-    PROGRESS_CARD("Progress Card"),
-    MARKSHEET("Marksheet")
-}
-
-enum class ReportTemplateStyle(val label: String) {
-    CLASSIC_EMERALD("Classic Emerald"),
-    MINIMAL_ACADEMIC("Minimal Academic"),
-    COMPACT_COMPETITIVE("Competitive Breakdown")
-}
-
 data class ReportOptions(
-    val documentTitle: ReportTitleType = ReportTitleType.REPORT_CARD,
-    val templateStyle: ReportTemplateStyle = ReportTemplateStyle.CLASSIC_EMERALD,
-    val includeOrgBranding: Boolean = true,
-    val includeSubjectMastery: Boolean = true,
-    val includeTopicBreakdown: Boolean = true,
-    val showLetterGrades: Boolean = true
+    val includeOrgBranding: Boolean = true
 )
 
 private data class ReportPalette(
@@ -94,7 +77,7 @@ object ReportPdfGenerator {
         val targetScans = if (singleScan != null) listOf(singleScan) else ranked.take(MAX_BULK_STUDENT_PAGES)
         val doc = PdfDocument()
         val logoBmp = loadLogoBitmap(workspace, options.includeOrgBranding)
-        val palette = resolvePalette(options.templateStyle)
+        val palette = DEFAULT_PALETTE
 
         try {
             var nextPageNo = 1
@@ -128,7 +111,7 @@ object ReportPdfGenerator {
 
             val dir = File(context.filesDir, "exports").apply { mkdirs() }
             val suffix = if (singleScan != null) "Roll_${singleScan.rollNumber}" else "All_Students"
-            val outFile = File(dir, "${options.documentTitle.name}_${suffix}_${System.currentTimeMillis()}.pdf")
+            val outFile = File(dir, "Report_Card_${suffix}_${System.currentTimeMillis()}.pdf")
             FileOutputStream(outFile).use { doc.writeTo(it) }
             return outFile
         } finally {
@@ -147,7 +130,7 @@ object ReportPdfGenerator {
     ): File {
         val doc = PdfDocument()
         val logoBmp = loadLogoBitmap(workspace, options.includeOrgBranding)
-        val palette = resolvePalette(options.templateStyle)
+        val palette = DEFAULT_PALETTE
         try {
             val ranked = scans
                 .filter { it.attendanceStatus != AttendanceStatus.ABSENT.name }
@@ -237,9 +220,7 @@ object ReportPdfGenerator {
                 c.drawText("C / W", MARGIN_X + 332f, topY + 15f, hPaint)
                 c.drawText("Score", MARGIN_X + 388f, topY + 15f, hPaint)
                 c.drawText("%", MARGIN_X + 458f, topY + 15f, hPaint)
-                if (options.showLetterGrades) {
-                    c.drawText("Grade", MARGIN_X + 500f, topY + 15f, hPaint)
-                }
+                c.drawText("Grade", MARGIN_X + 500f, topY + 15f, hPaint)
                 return topY + 26f
             }
 
@@ -290,9 +271,7 @@ object ReportPdfGenerator {
                     color = if (isPass) Color.rgb(22, 163, 74) else Color.rgb(220, 38, 38)
                 }
                 canvas.drawText("${GradingEngine.formatScore(scan.percentage)}%", MARGIN_X + 455f, baselineY, pctPaint)
-                if (options.showLetterGrades) {
-                    canvas.drawText(scan.letterGrade, MARGIN_X + 506f, baselineY, cellBold)
-                }
+                canvas.drawText(scan.letterGrade, MARGIN_X + 506f, baselineY, cellBold)
                 canvas.drawLine(MARGIN_X, rowBot, PAGE_W - MARGIN_X, rowBot, dividerPaint)
                 y = rowBot + 1f
             }
@@ -337,7 +316,7 @@ object ReportPdfGenerator {
             tagline = tagline,
             subtitleLine1 = "${exam.title} (${exam.subject})  •  ${exam.questionCount} Questions",
             subtitleLine2 = "Exam Date: $dateStr  •  Set: ${scan.detectedSetCode}",
-            pillLabel = options.documentTitle.title.uppercase(Locale.getDefault()),
+            pillLabel = "REPORT CARD",
             logoBmp = logoBmp,
             palette = palette
         )
@@ -396,7 +375,7 @@ object ReportPdfGenerator {
         }
         canvas.drawText(scoreStr, heroRect.right - 14f, y + 34f, bigScoreP)
 
-        val gradeSuffix = if (options.showLetterGrades) "  •  Grade ${scan.letterGrade}" else ""
+        val gradeSuffix = "  •  Grade ${scan.letterGrade}"
         val pctP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.rgb(15, 23, 42); textSize = 11f; textAlign = Paint.Align.RIGHT
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -457,7 +436,7 @@ object ReportPdfGenerator {
         val barFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = palette.primary }
         val barBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = palette.softTint }
 
-        if (options.includeSubjectMastery && sections.isNotEmpty()) {
+        if (sections.isNotEmpty()) {
             y = drawSectionHeading(canvas, "Subjects / Sections Mastery", MARGIN_X, y, palette)
             for (sec in sections.take(5)) {
                 val pct = if (sec.maxScore > 0) (sec.score / sec.maxScore).toFloat().coerceIn(0f, 1f) else 0f
@@ -481,7 +460,7 @@ object ReportPdfGenerator {
 
         // Topics Breakdown (Clean 2-Column Pills)
         val topics = JsonCodec.fromTopicScoresJson(scan.topicScoresJson)
-        if (options.includeTopicBreakdown && topics.isNotEmpty() && y < PAGE_H - 125f) {
+        if (topics.isNotEmpty() && y < PAGE_H - 125f) {
             y = drawSectionHeading(canvas, "Topic-Wise Accuracy", MARGIN_X, y, palette)
             val colGap = 10f
             val colW = (CONTENT_W - colGap) * 0.5f
@@ -783,29 +762,13 @@ object ReportPdfGenerator {
         }.getOrNull()
     }
 
-    private fun resolvePalette(style: ReportTemplateStyle): ReportPalette = when (style) {
-        ReportTemplateStyle.CLASSIC_EMERALD -> ReportPalette(
-            primary = Color.rgb(21, 71, 56),
-            dark = Color.rgb(10, 46, 35),
-            softTint = Color.rgb(236, 247, 241),
-            borderTint = Color.rgb(187, 217, 201),
-            subOnPrimary = Color.rgb(216, 243, 228)
-        )
-        ReportTemplateStyle.MINIMAL_ACADEMIC -> ReportPalette(
-            primary = Color.rgb(30, 41, 59),
-            dark = Color.rgb(15, 23, 42),
-            softTint = Color.rgb(241, 245, 249),
-            borderTint = Color.rgb(203, 213, 225),
-            subOnPrimary = Color.rgb(226, 232, 240)
-        )
-        ReportTemplateStyle.COMPACT_COMPETITIVE -> ReportPalette(
-            primary = Color.rgb(11, 61, 120),
-            dark = Color.rgb(7, 39, 80),
-            softTint = Color.rgb(235, 243, 254),
-            borderTint = Color.rgb(186, 212, 248),
-            subOnPrimary = Color.rgb(219, 234, 254)
-        )
-    }
+    private val DEFAULT_PALETTE = ReportPalette(
+        primary = Color.rgb(21, 71, 56),
+        dark = Color.rgb(10, 46, 35),
+        softTint = Color.rgb(236, 247, 241),
+        borderTint = Color.rgb(187, 217, 201),
+        subOnPrimary = Color.rgb(216, 243, 228)
+    )
 
     private fun ScanResultEntity.scoreOrTotal(): Double = totalScore
 }

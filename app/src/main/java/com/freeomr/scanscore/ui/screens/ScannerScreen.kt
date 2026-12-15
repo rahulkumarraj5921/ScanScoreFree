@@ -656,18 +656,24 @@ fun ScannerScreen(
                 Spacer(Modifier.height(14.dp))
                 Button(
                     onClick = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                    colors = ButtonDefaults.buttonColors(containerColor = ScanColors.PassGreen)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ScanColors.PassGreen,
+                        contentColor = Color.White
+                    )
                 ) {
-                    Text("Grant Camera Permission")
+                    Text("Grant Camera Permission", color = Color.White, fontWeight = FontWeight.Bold)
                 }
                 Spacer(Modifier.height(10.dp))
                 Button(
                     onClick = { galleryLauncher.launch("image/*") },
-                    colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ScanColors.EmeraldPrimary,
+                        contentColor = Color.White
+                    )
                 ) {
-                    Icon(Icons.Rounded.PhotoLibrary, null)
+                    Icon(Icons.Rounded.PhotoLibrary, null, tint = Color.White)
                     Spacer(Modifier.width(8.dp))
-                    Text("Import OMR Image from Gallery")
+                    Text("Import OMR Image from Gallery", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -1236,7 +1242,10 @@ fun ScannerScreen(
                                     },
                                     modifier = Modifier.weight(1f).height(48.dp),
                                     shape = RoundedCornerShape(14.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = ScanColors.PassGreen)
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = ScanColors.PassGreen,
+                                        contentColor = Color.White
+                                    )
                                 ) {
                                     Text("Next", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 15.sp)
                                     Spacer(Modifier.width(6.dp))

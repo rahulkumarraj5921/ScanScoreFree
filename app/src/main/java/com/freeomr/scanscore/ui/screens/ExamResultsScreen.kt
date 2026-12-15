@@ -102,6 +102,7 @@ fun ExamResultsScreen(
     analysis: ClassAnalysisSummary?,
     onBack: () -> Unit,
     onOpenReportStudio: (Long?) -> Unit,
+    onDownloadStudentPdf: (ScanResultEntity) -> Unit,
     onOpenScanResult: (Long) -> Unit,
     onScanMore: () -> Unit,
     onExportCsv: () -> Unit,
@@ -188,7 +189,7 @@ fun ExamResultsScreen(
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     Icon(Icons.Rounded.PictureAsPdf, null, tint = ScanColors.WrongRed, modifier = Modifier.size(16.dp))
-                    Text("Reports", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Text("Export PDF", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
                 }
             }
             IconButton(onClick = onExportCsv) {
@@ -357,9 +358,12 @@ fun ExamResultsScreen(
                             actionButton = {
                                 Button(
                                     onClick = onScanMore,
-                                    colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = ScanColors.EmeraldPrimary,
+                                        contentColor = Color.White
+                                    )
                                 ) {
-                                    Text("Scan Sheets Now")
+                                    Text("Scan Sheets Now", color = Color.White, fontWeight = FontWeight.Bold)
                                 }
                             }
                         )
@@ -371,7 +375,7 @@ fun ExamResultsScreen(
                             scan = scan,
                             rank = rank,
                             onInspect = { onOpenScanResult(scan.id) },
-                            onViewReport = { onOpenReportStudio(scan.id) },
+                            onViewReport = { onDownloadStudentPdf(scan) },
                             onWhatsApp = {
                                 ShareAndExportHelper.shareStudentWhatsAppScorecard(
                                     context, exam, scan, rank, presentScans.size
@@ -666,10 +670,13 @@ fun ExamResultsScreen(
                                 absentName = ""
                             }
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ScanColors.EmeraldPrimary,
+                            contentColor = Color.White
+                        ),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text("Mark Roll Absent")
+                        Text("Mark Roll Absent", color = Color.White, fontWeight = FontWeight.Bold)
                     }
                     if (absentScans.isNotEmpty()) {
                         LazyColumn(modifier = Modifier.height(140.dp)) {
@@ -816,7 +823,7 @@ private fun RankedStudentCard(
                 ) {
                     Icon(Icons.Rounded.PictureAsPdf, null, modifier = Modifier.size(15.dp), tint = ScanColors.WrongRed)
                     Spacer(Modifier.width(5.dp))
-                    Text("View Report", fontSize = 12.5.sp, color = ScanColors.InkText, fontWeight = FontWeight.SemiBold)
+                    Text("Result PDF", fontSize = 12.5.sp, color = ScanColors.InkText, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

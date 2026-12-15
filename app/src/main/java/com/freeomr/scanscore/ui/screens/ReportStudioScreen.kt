@@ -1,10 +1,8 @@
 package com.freeomr.scanscore.ui.screens
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,8 +25,6 @@ import androidx.compose.material.icons.rounded.School
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -41,13 +37,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -56,18 +48,17 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.freeomr.scanscore.data.export.ReportOptions
-import com.freeomr.scanscore.data.export.ReportTemplateStyle
-import com.freeomr.scanscore.data.export.ReportTitleType
 import com.freeomr.scanscore.data.local.ExamEntity
 import com.freeomr.scanscore.data.local.ScanResultEntity
 import com.freeomr.scanscore.data.local.WorkspaceEntity
 import com.freeomr.scanscore.domain.model.AttendanceStatus
+import com.freeomr.scanscore.domain.omr.GradingEngine
 import com.freeomr.scanscore.ui.components.ScanCard
-import com.freeomr.scanscore.ui.components.StatusPill
 import com.freeomr.scanscore.ui.theme.ScanColors
 
 /**
- * 2-step Report Studio mirroring ScanScore's report.webp (100% unlocked free).
+ * Clean 1-step PDF Export screen for single Student Report Card, Class Merit List,
+ * or All Students batch PDF without redundant steps or paywalls.
  */
 @Composable
 fun ReportStudioScreen(
@@ -76,25 +67,17 @@ fun ReportStudioScreen(
     workspace: WorkspaceEntity?,
     initialScanId: Long? = null,
     onClose: () -> Unit,
-    onEditOrg: () -> Unit,
     onGeneratePdf: (options: ReportOptions, audience: String, selectedScan: ScanResultEntity?) -> Unit
 ) {
-    val presentScans by produceState(initialValue = emptyList<ScanResultEntity>(), key1 = scans) {
-        value = withContext(Dispatchers.Default) {
-            scans.filter { it.attendanceStatus != AttendanceStatus.ABSENT.name }.sortedByDescending { it.totalScore }
-        }
+    val presentScans = remember(scans) {
+        scans.filter { it.attendanceStatus != AttendanceStatus.ABSENT.name }
+            .sortedByDescending { it.totalScore }
     }
-    var step by remember { mutableIntStateOf(1) }
     var audience by remember { mutableStateOf("STUDENT") } // STUDENT, CLASS, ALL
     var selectedScan by remember(initialScanId, presentScans) {
         mutableStateOf(presentScans.firstOrNull { it.id == initialScanId } ?: presentScans.firstOrNull())
     }
-    var docTitle by remember { mutableStateOf(ReportTitleType.REPORT_CARD) }
-    var templateStyle by remember { mutableStateOf(ReportTemplateStyle.CLASSIC_EMERALD) }
     var includeOrgBranding by remember { mutableStateOf(true) }
-    var includeSubjectsMastery by remember { mutableStateOf(true) }
-    var includeTopicsBreakdown by remember { mutableStateOf(true) }
-    var showLetterGrades by remember { mutableStateOf(true) }
     var showStudentPicker by remember { mutableStateOf(false) }
 
     Column(
@@ -109,10 +92,16 @@ fun ReportStudioScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onClose) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close")
+                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = ScanColors.InkText)
             }
-            Text("Report Studio", fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            StatusPill("$step / 2", ScanColors.EmeraldSoft, ScanColors.EmeraldPrimary)
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Download Result PDF", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ScanColors.InkText)
+                Text(
+                    "${examEntity.title} • ${presentScans.size} graded sheet(s)",
+                    fontSize = 12.sp,
+                    color = ScanColors.MutedText
+                )
+            }
         }
 
         LazyColumn(
@@ -120,214 +109,149 @@ fun ReportStudioScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
-            if (step == 1) {
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Content", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        StatusPill("1 of 2", ScanColors.EmeraldSoft, ScanColors.EmeraldPrimary)
-                    }
+            item {
+                Text("Select PDF Type", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = ScanColors.MutedText)
+                Spacer(Modifier.height(8.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    AudienceOptionRow(
+                        label = "Single Student Result Card",
+                        subtitle = "Detailed marks, rank, accuracy & answer review",
+                        icon = Icons.Rounded.Person,
+                        selected = audience == "STUDENT"
+                    ) { audience = "STUDENT" }
+                    AudienceOptionRow(
+                        label = "Class Merit List PDF",
+                        subtitle = "All students ranked in one clean table",
+                        icon = Icons.Rounded.Groups,
+                        selected = audience == "CLASS"
+                    ) { audience = "CLASS" }
+                    AudienceOptionRow(
+                        label = "All Students Report Cards",
+                        subtitle = "Multi-page PDF with every student's card",
+                        icon = Icons.Rounded.Groups,
+                        selected = audience == "ALL"
+                    ) { audience = "ALL" }
                 }
+            }
 
+            if (audience == "STUDENT") {
                 item {
-                    Text("Report Audience", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = ScanColors.MutedText)
-                    Spacer(Modifier.height(8.dp))
-                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        AudienceOptionRow("Student", Icons.Rounded.Person, audience == "STUDENT") { audience = "STUDENT" }
-                        AudienceOptionRow("Class", Icons.Rounded.Groups, audience == "CLASS") { audience = "CLASS" }
-                        AudienceOptionRow("All Students", Icons.Rounded.Groups, audience == "ALL") { audience = "ALL" }
-                    }
-                }
-
-                if (audience == "STUDENT") {
-                    item {
+                    if (presentScans.isEmpty()) {
+                        ScanCard(containerColor = ScanColors.AmberWarnSoft, borderColor = ScanColors.AmberWarn) {
+                            Text(
+                                "No scanned OMR sheets yet for this exam. Scan a student sheet first to generate a Result PDF.",
+                                fontSize = 13.sp,
+                                color = ScanColors.InkText,
+                                modifier = Modifier.padding(14.dp)
+                            )
+                        }
+                    } else {
                         ScanCard(onClick = { showStudentPicker = true }) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(14.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
+                                    .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Selected Student", fontWeight = FontWeight.Bold)
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(
-                                        selectedScan?.let { "${it.studentNameSnapshot} • Roll ${it.rollNumber}" }
-                                            ?: "No scanned students",
-                                        color = ScanColors.MutedText
-                                    )
-                                    Icon(Icons.Rounded.ChevronRight, null, tint = ScanColors.MutedText)
+                                Text("Student", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, color = ScanColors.InkText)
+                                Spacer(Modifier.weight(1f))
+                                val sel = selectedScan
+                                val summaryText = if (sel != null) {
+                                    val displayName = sel.studentNameSnapshot.takeIf { it.isNotBlank() } ?: "Student"
+                                    "$displayName • Roll ${sel.rollNumber} (${GradingEngine.formatScore(sel.percentage)}%)"
+                                } else {
+                                    "Choose student"
                                 }
+                                Text(summaryText, color = ScanColors.EmeraldPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                                Spacer(Modifier.width(4.dp))
+                                Icon(Icons.Rounded.ChevronRight, null, tint = ScanColors.MutedText)
                             }
                         }
                     }
                 }
+            }
 
+            if (workspace?.isOrganisation == true) {
                 item {
-                    Text("Document Title", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = ScanColors.MutedText)
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ReportTitleType.entries.forEach { t ->
-                            FilterChip(
-                                selected = docTitle == t,
-                                onClick = { docTitle = t },
-                                label = { Text(t.title, fontSize = 12.5.sp) },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = ScanColors.EmeraldSoft,
-                                    selectedLabelColor = ScanColors.EmeraldDark
-                                )
-                            )
-                        }
-                    }
-                }
-
-                // White-label Org Branding Card (100% Free!)
-                item {
-                    ScanCard(containerColor = ScanColors.EmeraldSoft.copy(alpha = 0.7f)) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically
+                    ScanCard(containerColor = ScanColors.SoftSurface) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = ScanColors.CardWhite,
+                                modifier = Modifier.size(40.dp)
                             ) {
-                                Surface(
-                                    shape = RoundedCornerShape(10.dp),
-                                    color = Color.White,
-                                    modifier = Modifier.size(44.dp)
-                                ) {
-                                    Box(contentAlignment = Alignment.Center) {
-                                        Icon(Icons.Rounded.School, null, tint = ScanColors.EmeraldPrimary)
-                                    }
-                                }
-                                Spacer(Modifier.width(12.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        workspace?.takeIf { it.isOrganisation }?.name ?: "My Coaching / School",
-                                        fontWeight = FontWeight.Bold,
-                                        fontSize = 15.sp
-                                    )
-                                    Text("On this report (Free Branding)", fontSize = 12.sp, color = ScanColors.EmeraldPrimary)
-                                }
-                                Switch(
-                                    checked = includeOrgBranding,
-                                    onCheckedChange = { includeOrgBranding = it },
-                                    colors = SwitchDefaults.colors(checkedTrackColor = ScanColors.EmeraldPrimary)
+                                Icon(
+                                    Icons.Rounded.School,
+                                    contentDescription = null,
+                                    tint = ScanColors.EmeraldPrimary,
+                                    modifier = Modifier.padding(8.dp)
                                 )
                             }
-                            Spacer(Modifier.height(8.dp))
-                            Text(
-                                "✎ Edit in organisation settings",
-                                color = ScanColors.EmeraldDark,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 13.sp,
-                                modifier = Modifier.clickable(onClick = onEditOrg)
-                            )
-                        }
-                    }
-                }
-
-                item {
-                    Text("Sections & Mastery", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = ScanColors.MutedText)
-                    Spacer(Modifier.height(6.dp))
-                    ToggleRow("Subjects Mastery", includeSubjectsMastery) { includeSubjectsMastery = it }
-                    ToggleRow("Topics Breakdown", includeTopicsBreakdown) { includeTopicsBreakdown = it }
-                    ToggleRow("Show Letter Grades", showLetterGrades) { showLetterGrades = it }
-                }
-            } else {
-                // STEP 2: Choose Template
-                item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Choose Template", fontSize = 20.sp, fontWeight = FontWeight.Bold)
-                        StatusPill("2 of 2", ScanColors.EmeraldSoft, ScanColors.EmeraldPrimary)
-                    }
-                }
-
-                item {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        ReportTemplateStyle.entries.forEach { style ->
-                            val selected = templateStyle == style
-                            ScanCard(
-                                onClick = { templateStyle = style },
-                                containerColor = if (selected) ScanColors.EmeraldSoft else ScanColors.CardWhite,
-                                borderColor = if (selected) ScanColors.EmeraldPrimary else ScanColors.BorderSage
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(16.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Rounded.PictureAsPdf, null, tint = ScanColors.EmeraldPrimary)
-                                    Spacer(Modifier.width(12.dp))
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(style.label, fontWeight = FontWeight.Bold, fontSize = 15.5.sp)
-                                        Text(
-                                            when (style) {
-                                                ReportTemplateStyle.CLASSIC_EMERALD -> "Full school header, score badge, mastery bars & rank"
-                                                ReportTemplateStyle.MINIMAL_ACADEMIC -> "Clean ink-saving slate layout for fast printing"
-                                                ReportTemplateStyle.COMPACT_COMPETITIVE -> "High-contrast percentile & negative mark breakdown"
-                                            },
-                                            fontSize = 12.5.sp,
-                                            color = ScanColors.MutedText
-                                        )
-                                    }
-                                    RadioButton(
-                                        selected = selected,
-                                        onClick = { templateStyle = style },
-                                        colors = RadioButtonDefaults.colors(selectedColor = ScanColors.EmeraldPrimary)
-                                    )
-                                }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Include Coaching Header & Logo", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, color = ScanColors.InkText)
+                                Text(workspace.name, fontSize = 12.sp, color = ScanColors.MutedText)
                             }
+                            Switch(
+                                checked = includeOrgBranding,
+                                onCheckedChange = { includeOrgBranding = it },
+                                colors = SwitchDefaults.colors(checkedTrackColor = ScanColors.EmeraldPrimary)
+                            )
                         }
                     }
                 }
             }
         }
 
-        // Bottom CTA
-        Surface(
-            color = Color.White,
-            border = BorderStroke(1.dp, ScanColors.BorderSage)
-        ) {
+        Surface(shadowElevation = 8.dp, color = ScanColors.CardWhite) {
+            val canGenerate = presentScans.isNotEmpty() && (audience != "STUDENT" || selectedScan != null)
+            val btnLabel = when {
+                presentScans.isEmpty() -> "Scan a Sheet First"
+                audience == "CLASS" -> "Download Class Merit List PDF"
+                audience == "ALL" -> "Download All Report Cards PDF"
+                else -> "Download Student Result PDF"
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(16.dp),
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                if (step == 2) {
-                    TextButton(onClick = { step = 1 }, modifier = Modifier.height(50.dp)) {
-                        Text("Back", fontWeight = FontWeight.SemiBold)
-                    }
-                }
                 Button(
                     onClick = {
-                        if (step == 1) {
-                            step = 2
-                        } else {
-                            val opts = ReportOptions(
-                                documentTitle = docTitle,
-                                templateStyle = templateStyle,
-                                includeOrgBranding = includeOrgBranding,
-                                includeSubjectMastery = includeSubjectsMastery,
-                                includeTopicBreakdown = includeTopicsBreakdown,
-                                showLetterGrades = showLetterGrades
-                            )
-                            onGeneratePdf(opts, audience, selectedScan)
-                        }
+                        onGeneratePdf(
+                            ReportOptions(includeOrgBranding = includeOrgBranding),
+                            audience,
+                            selectedScan
+                        )
                     },
-                    modifier = Modifier.weight(1f).height(50.dp),
+                    enabled = canGenerate,
+                    modifier = Modifier.fillMaxWidth().height(52.dp),
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ScanColors.EmeraldPrimary,
+                        contentColor = Color.White,
+                        disabledContainerColor = ScanColors.BorderSage,
+                        disabledContentColor = ScanColors.MutedText
+                    )
                 ) {
+                    Icon(
+                        Icons.Rounded.PictureAsPdf,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp),
+                        tint = if (canGenerate) Color.White else ScanColors.MutedText
+                    )
+                    Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (step == 1) "Next: Choose Template" else "Generate & Open PDF (${examEntity.title})",
+                        text = btnLabel,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
+                        fontSize = 15.sp,
+                        color = if (canGenerate) Color.White else ScanColors.MutedText
                     )
                 }
             }
@@ -368,8 +292,16 @@ fun ReportStudioScreen(
                                     .padding(vertical = 10.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("${s.studentNameSnapshot} (Roll ${s.rollNumber})", fontWeight = FontWeight.SemiBold)
-                                Text("${s.percentage}%", color = ScanColors.EmeraldPrimary, fontWeight = FontWeight.Bold)
+                                Text(
+                                    "${s.studentNameSnapshot.ifBlank { "Student" }} (Roll ${s.rollNumber})",
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    "${GradingEngine.formatScore(s.percentage)}%",
+                                    color = ScanColors.EmeraldPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }
@@ -385,6 +317,7 @@ fun ReportStudioScreen(
 @Composable
 private fun AudienceOptionRow(
     label: String,
+    subtitle: String,
     icon: ImageVector,
     selected: Boolean,
     onClick: () -> Unit
@@ -397,41 +330,29 @@ private fun AudienceOptionRow(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Icon(icon, null, tint = if (selected) ScanColors.EmeraldPrimary else ScanColors.MutedText)
             Spacer(Modifier.width(12.dp))
-            Text(
-                label,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = 15.sp,
-                color = if (selected) ScanColors.EmeraldDark else ScanColors.InkText,
-                modifier = Modifier.weight(1f)
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    label,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp,
+                    color = if (selected) ScanColors.EmeraldDark else ScanColors.InkText
+                )
+                Text(
+                    subtitle,
+                    fontSize = 12.sp,
+                    color = ScanColors.MutedText
+                )
+            }
             RadioButton(
                 selected = selected,
                 onClick = onClick,
                 colors = RadioButtonDefaults.colors(selectedColor = ScanColors.EmeraldPrimary)
             )
         }
-    }
-}
-
-@Composable
-private fun ToggleRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(label, fontWeight = FontWeight.SemiBold, fontSize = 15.sp)
-        Switch(
-            checked = checked,
-            onCheckedChange = onChange,
-            colors = SwitchDefaults.colors(checkedTrackColor = ScanColors.EmeraldPrimary)
-        )
     }
 }

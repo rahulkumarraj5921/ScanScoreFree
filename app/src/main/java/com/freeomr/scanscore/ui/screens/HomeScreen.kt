@@ -406,14 +406,18 @@ fun HomeScreen(
                     .padding(horizontal = 16.dp)
                     .height(54.dp),
                 shape = RoundedCornerShape(16.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ScanColors.EmeraldPrimary,
+                    contentColor = Color.White
+                )
             ) {
-                Icon(Icons.Rounded.DocumentScanner, contentDescription = null)
+                Icon(Icons.Rounded.DocumentScanner, contentDescription = null, tint = Color.White)
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = "Scan an answer sheet",
                     fontSize = 16.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White
                 )
             }
         }

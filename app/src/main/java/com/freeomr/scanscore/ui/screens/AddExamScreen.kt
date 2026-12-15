@@ -452,12 +452,16 @@ fun AddExamScreen(
                         .fillMaxWidth()
                         .height(54.dp),
                     shape = RoundedCornerShape(14.dp),
-                    colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ScanColors.EmeraldPrimary,
+                        contentColor = Color.White
+                    )
                 ) {
                     Text(
                         text = if (existingExam == null) "Save Exam & Set Answer Key" else "Save Changes",
                         fontSize = 16.sp,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
                     )
                 }
                 Spacer(Modifier.height(24.dp))

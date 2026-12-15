@@ -241,9 +241,12 @@ fun ManageOrgScreen(
                             },
                             modifier = Modifier.fillMaxWidth().height(50.dp),
                             shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = ScanColors.EmeraldPrimary,
+                                contentColor = Color.White
+                            )
                         ) {
-                            Text("Save Branding & Switch to Org Workspace", fontWeight = FontWeight.Bold)
+                            Text("Save Branding & Switch to Org Workspace", color = Color.White, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

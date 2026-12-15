@@ -137,7 +137,7 @@ fun SettingsScreen(
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Offline Backup & Restore (JSON)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         Text(
-                            "Save a complete copy of all your exams, answer keys, classes, students, and scanned results to your phone or Drive.",
+                            "Save a complete copy of all your exams, answer keys, and scanned results to your phone or Drive.",
                             fontSize = 12.5.sp,
                             color = ScanColors.MutedText
                         )
@@ -146,11 +146,14 @@ fun SettingsScreen(
                                 onClick = onExportBackup,
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(12.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ScanColors.EmeraldPrimary,
+                                    contentColor = Color.White
+                                )
                             ) {
-                                Icon(Icons.Rounded.Backup, null, modifier = Modifier.size(17.dp))
+                                Icon(Icons.Rounded.Backup, null, tint = Color.White, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Export Backup")
+                                Text("Export Backup", color = Color.White, fontWeight = FontWeight.SemiBold)
                             }
                             OutlinedButton(
                                 onClick = { restorePicker.launch(arrayOf("application/json", "*/*")) },
@@ -363,7 +366,7 @@ fun ScanTipsScreen(
         ),
         HelpFaqItem(
             question = "PDF looks cramped or Gallery scan fails?",
-            causeAndFix = "Re-download the OMR PDF from v1.9.4 (2–8 roll digits and 20–200Q layouts are verified overlap-free). For Gallery scans, pick sharp high-resolution uncropped images showing all 4 corners completely.",
+            causeAndFix = "Re-download the OMR PDF from the latest version (2–8 roll digits and 20–200Q layouts are verified overlap-free). For Gallery scans, pick sharp high-resolution uncropped images showing all 4 corners completely.",
             badge = "PDF & Gallery"
         ),
         HelpFaqItem(

@@ -122,11 +122,14 @@ fun AnswerKeyScreen(
             Button(
                 onClick = { onSaveKey(activeSet, answersMap.toMap(), topicMap.toMap()) },
                 shape = RoundedCornerShape(12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
+                colors = ButtonDefaults.buttonColors(
+                    containerColor = ScanColors.EmeraldPrimary,
+                    contentColor = Color.White
+                )
             ) {
-                Icon(Icons.Rounded.Check, null, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Save", fontWeight = FontWeight.SemiBold)
+                Text("Save", color = Color.White, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -294,9 +297,12 @@ fun AnswerKeyScreen(
                         answersMap.putAll(parsed)
                         showBulkPasteDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ScanColors.EmeraldPrimary,
+                        contentColor = Color.White
+                    )
                 ) {
-                    Text("Apply")
+                    Text("Apply", color = Color.White, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {

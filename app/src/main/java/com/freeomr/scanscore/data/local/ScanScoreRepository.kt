@@ -6,10 +6,8 @@ import androidx.room.withTransaction
 import com.freeomr.scanscore.domain.model.AttendanceStatus
 import com.freeomr.scanscore.domain.model.CancelMode
 import com.freeomr.scanscore.domain.model.ExamConfig
-import com.freeomr.scanscore.domain.model.McqQuestion
 import com.freeomr.scanscore.domain.model.OmrReadResult
 import com.freeomr.scanscore.domain.omr.GradingEngine
-import com.freeomr.scanscore.domain.omr.OfflineMcqEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -27,18 +25,11 @@ class ScanScoreRepository(
     val workspaces: Flow<List<WorkspaceEntity>> = db.workspaceDao().observeAll()
     val allExams: Flow<List<ExamEntity>> = db.examDao().observeAll()
     val allAnswerKeys: Flow<List<AnswerKeyEntity>> = db.answerKeyDao().observeAll()
-    val allClasses: Flow<List<SchoolClassEntity>> = db.schoolClassDao().observeAll()
-    val allStudents: Flow<List<StudentEntity>> = db.studentDao().observeAll()
-    val allScanResults: Flow<List<ScanResultEntity>> = db.scanResultDao().observeAll()
     val totalScanCount: Flow<Int> = db.scanResultDao().observeTotalCount()
     val presentScanCountsByExam: Flow<Map<Long, Int>> = db.scanResultDao().observePresentCountsByExam()
         .map { rows -> rows.associate { it.examId to it.count } }
-    val allMcqs: Flow<List<McqItemEntity>> = db.mcqItemDao().observeAll()
 
     fun observeScanCount(examId: Long): Flow<Int> = db.scanResultDao().observeCountForExam(examId)
-
-    fun observeExamsByWorkspace(workspaceId: Long): Flow<List<ExamEntity>> =
-        db.examDao().observeByWorkspace(workspaceId)
 
     fun observeExam(examId: Long): Flow<ExamEntity?> = db.examDao().observeById(examId)
 
@@ -50,18 +41,6 @@ class ScanScoreRepository(
 
     fun observeScanResult(scanId: Long): Flow<ScanResultEntity?> =
         db.scanResultDao().observeById(scanId)
-
-    fun observeClassesByWorkspace(workspaceId: Long): Flow<List<SchoolClassEntity>> =
-        db.schoolClassDao().observeByWorkspace(workspaceId)
-
-    fun observeClass(classId: Long): Flow<SchoolClassEntity?> =
-        db.schoolClassDao().observeById(classId)
-
-    fun observeStudents(classId: Long): Flow<List<StudentEntity>> =
-        db.studentDao().observeByClass(classId)
-
-    fun observeStudentHistory(rollNumber: String): Flow<List<ScanResultEntity>> =
-        db.scanResultDao().observeByRollNumber(rollNumber)
 
     suspend fun ensureSeeded() {
         seedMutex.withLock {
@@ -75,9 +54,6 @@ class ScanScoreRepository(
                             WorkspaceEntity(id = 2L, name = "My Coaching / School", isOrganisation = true, tagline = "Excellence Through Assessment")
                         )
                     }
-                    if (db.mcqItemDao().getAll().isEmpty()) {
-                        db.mcqItemDao().insertAll(OfflineMcqEngine.starterQuestionBank().map { McqItemEntity.fromDomain(it) })
-                    }
                 }
             }
         }
@@ -88,10 +64,6 @@ class ScanScoreRepository(
             db.workspaceDao().update(workspace)
             workspace.id
         }
-    }
-
-    suspend fun deleteWorkspace(workspace: WorkspaceEntity) = withContext(Dispatchers.IO) {
-        if (workspace.id != 1L) db.workspaceDao().delete(workspace)
     }
 
     suspend fun saveExam(config: ExamConfig): Long = withContext(Dispatchers.IO) {
@@ -369,63 +341,6 @@ class ScanScoreRepository(
                 }
             }
         }
-    }
-
-    suspend fun saveClass(schoolClass: SchoolClassEntity): Long = withContext(Dispatchers.IO) {
-        db.schoolClassDao().insert(schoolClass)
-    }
-
-    suspend fun deleteClass(schoolClass: SchoolClassEntity) = withContext(Dispatchers.IO) {
-        db.schoolClassDao().delete(schoolClass)
-    }
-
-    suspend fun saveStudent(student: StudentEntity): Long = withContext(Dispatchers.IO) {
-        db.studentDao().insert(student)
-    }
-
-    suspend fun importStudentsBulk(classId: Long, rawLines: String): Int = withContext(Dispatchers.IO) {
-        val parsed = rawLines.lineSequence()
-            .map { it.trim() }
-            .filter { it.isNotBlank() }
-            .mapNotNull { line ->
-                val parts = line.split(',', '\t', ';', '|').map { it.trim() }.filter { it.isNotBlank() }
-                when {
-                    parts.size >= 2 && parts[0].all { it.isDigit() } -> {
-                        StudentEntity(
-                            classId = classId,
-                            rollNumber = parts[0],
-                            name = parts[1],
-                            parentPhone = parts.getOrElse(2) { "" }
-                        )
-                    }
-                    parts.size >= 2 -> {
-                        StudentEntity(
-                            classId = classId,
-                            name = parts[0],
-                            rollNumber = parts[1],
-                            parentPhone = parts.getOrElse(2) { "" }
-                        )
-                    }
-                    else -> null
-                }
-            }
-            .toList()
-        if (parsed.isNotEmpty()) {
-            db.studentDao().insertAll(parsed)
-        }
-        parsed.size
-    }
-
-    suspend fun deleteStudent(student: StudentEntity) = withContext(Dispatchers.IO) {
-        db.studentDao().delete(student)
-    }
-
-    suspend fun saveMcq(question: McqQuestion): Long = withContext(Dispatchers.IO) {
-        db.mcqItemDao().insert(McqItemEntity.fromDomain(question))
-    }
-
-    suspend fun deleteMcq(item: McqItemEntity) = withContext(Dispatchers.IO) {
-        db.mcqItemDao().delete(item)
     }
 
     private suspend fun findStudentMatchingRoll(roll: String): StudentEntity? {

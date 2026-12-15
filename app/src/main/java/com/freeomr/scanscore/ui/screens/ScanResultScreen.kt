@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
@@ -84,6 +85,7 @@ fun ScanResultScreen(
     answerKeys: List<AnswerKeyEntity>,
     onClose: () -> Unit,
     onSaveDraft: (() -> Unit)? = null,
+    onDownloadPdf: (() -> Unit)? = null,
     onRescan: () -> Unit,
     onNextStudent: () -> Unit,
     onUpdateScan: (rollNumber: String?, setCode: String?, marked: Map<Int, List<Int>>?, studentName: String?) -> Unit
@@ -146,6 +148,11 @@ fun ScanResultScreen(
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
             )
+            if (onDownloadPdf != null) {
+                IconButton(onClick = onDownloadPdf) {
+                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = "Download Result PDF", tint = ScanColors.WrongRed)
+                }
+            }
             IconButton(
                 onClick = {
                     ShareAndExportHelper.shareStudentWhatsAppScorecard(
@@ -437,6 +444,20 @@ fun ScanResultScreen(
                         Spacer(Modifier.width(8.dp))
                         Text("Save result", color = Color.White, fontWeight = FontWeight.Bold)
                     }
+                } else if (onDownloadPdf != null) {
+                    Button(
+                        onClick = onDownloadPdf,
+                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = ScanColors.EmeraldPrimary,
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Icon(Icons.Rounded.PictureAsPdf, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text("Download Result PDF", color = Color.White, fontWeight = FontWeight.Bold)
+                    }
                 }
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -509,8 +530,11 @@ fun ScanResultScreen(
                         onUpdateScan(rollText.trim(), setText.trim().ifBlank { "A" }, null, nameText.trim())
                         showRollEditDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
-                ) { Text("Update") }
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = ScanColors.EmeraldPrimary,
+                        contentColor = Color.White
+                    )
+                ) { Text("Update", color = Color.White, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(onClick = { showRollEditDialog = false }) { Text("Cancel") }

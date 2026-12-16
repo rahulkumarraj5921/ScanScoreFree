@@ -382,6 +382,30 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    fun generateAndOpenLatestExamPdf(
+        context: Context,
+        exam: ExamConfig,
+        audience: String
+    ) {
+        viewModelScope.launch(safeHandler) {
+            val freshScans = withContext(Dispatchers.IO) {
+                db.scanResultDao().getByExam(exam.id)
+            }
+            if (freshScans.isEmpty()) {
+                _statusMessage.value = "No scanned sheets found yet for this exam."
+                return@launch
+            }
+            generateAndOpenReportPdf(
+                context = context,
+                exam = exam,
+                scans = freshScans,
+                options = ReportOptions(),
+                audience = audience,
+                selectedScan = freshScans.firstOrNull()
+            )
+        }
+    }
+
     fun shareStudentReportCardImage(
         context: Context,
         exam: ExamConfig,

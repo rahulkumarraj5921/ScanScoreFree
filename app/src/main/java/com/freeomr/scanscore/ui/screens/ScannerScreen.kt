@@ -79,6 +79,7 @@ import androidx.compose.material.icons.rounded.FlashOff
 import androidx.compose.material.icons.rounded.FlashOn
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.PhotoLibrary
+import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WarningAmber
@@ -131,6 +132,7 @@ import com.freeomr.scanscore.domain.model.NormalizedPoint
 import com.freeomr.scanscore.domain.model.OmrReadResult
 import com.freeomr.scanscore.domain.omr.GradingEngine
 import com.freeomr.scanscore.domain.omr.OmrVisionEngine
+import com.freeomr.scanscore.ui.components.HardwareScannerDialog
 import com.freeomr.scanscore.ui.components.StatusPill
 import com.freeomr.scanscore.ui.theme.ScanColors
 import kotlinx.coroutines.Dispatchers
@@ -161,7 +163,8 @@ fun ScannerScreen(
     onCommitPendingScan: suspend () -> ScanResultEntity?,
     onDiscardPendingScan: () -> Unit,
     onKeyScanned: (Map<Int, Int>) -> Unit = {},
-    onOpenScanResult: (Long) -> Unit
+    onOpenScanResult: (Long) -> Unit,
+    onExportBatchResultPdf: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -208,6 +211,7 @@ fun ScannerScreen(
     var stableCornerStreak by remember { mutableIntStateOf(0) }
     var scanProblemDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
     var lastScanWasFromGallery by remember { mutableStateOf(false) }
+    var showHardwareScannerDialog by remember { mutableStateOf(false) }
 
     val currentPendingDraft by rememberUpdatedState(pendingDraft)
     val currentAutoEnabled by rememberUpdatedState(autoCaptureEnabled)
@@ -1030,6 +1034,34 @@ fun ScannerScreen(
                                     )
                                 }
                             }
+                            Surface(
+                                onClick = {
+                                    if (!isProcessingCapture) {
+                                        showHardwareScannerDialog = true
+                                    }
+                                },
+                                shape = RoundedCornerShape(50),
+                                color = Color.Transparent
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Print,
+                                        null,
+                                        tint = Color(0xFF86EFAC),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        "ADF / Wi-Fi",
+                                        color = Color(0xFF86EFAC),
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
                         }
                     }
                     Text(
@@ -1326,6 +1358,26 @@ fun ScannerScreen(
                     TextButton(onClick = { scanProblemDialog = null }) {
                         Text("Use Camera")
                     }
+                }
+            )
+        }
+        if (showHardwareScannerDialog && !isKeyScanMode) {
+            HardwareScannerDialog(
+                exam = exam,
+                onDismiss = { showHardwareScannerDialog = false },
+                onSaveScan = { read ->
+                    val saved = onSaveBatchScan(read)
+                    if (saved != null) {
+                        recentScans.add(0, saved)
+                        if (recentScans.size > 15) {
+                            recentScans.removeAt(recentScans.lastIndex)
+                        }
+                        playConfirmationBeep()
+                    }
+                    saved
+                },
+                onExportResultPdf = { audience ->
+                    onExportBatchResultPdf(audience)
                 }
             )
         }

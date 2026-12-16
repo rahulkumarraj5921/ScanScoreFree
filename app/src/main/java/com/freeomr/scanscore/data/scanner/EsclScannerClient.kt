@@ -1,0 +1,776 @@
+package com.freeomr.scanscore.data.scanner
+
+import android.content.Context
+import android.net.nsd.NsdManager
+import android.net.nsd.NsdServiceInfo
+import android.os.Build
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import org.w3c.dom.Element
+import org.w3c.dom.Node
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.URI
+import java.net.URL
+import java.util.Locale
+import javax.xml.parsers.DocumentBuilderFactory
+import kotlin.coroutines.coroutineContext
+import kotlin.coroutines.resume
+
+enum class EsclInputSource(val pwgValue: String, val label: String) {
+    ADF("Feeder", "ADF (Paper Feeder)"),
+    PLATEN("Platen", "Flatbed Glass")
+}
+
+data class EsclSourceCapabilities(
+    val minWidthUnits: Int = 0,
+    val maxWidthUnits: Int = 2550,
+    val minHeightUnits: Int = 0,
+    val maxHeightUnits: Int = 3550,
+    val supportedResolutions: List<Int> = listOf(300),
+    val supportedColorModes: List<String> = listOf("RGB24", "Grayscale8"),
+    val supportedFormats: List<String> = listOf("image/jpeg")
+)
+
+data class EsclScannerCapabilities(
+    val makeAndModel: String = "Mopria / eSCL Scanner",
+    val serialNumber: String = "",
+    val platen: EsclSourceCapabilities? = null,
+    val adf: EsclSourceCapabilities? = null,
+    val adfSupportsDuplex: Boolean = false
+)
+
+data class EsclScannerStatus(
+    val state: String = "Idle",
+    val adfState: String = ""
+) {
+    val isAdfEmpty: Boolean
+        get() = adfState.equals("ScannerAdfEmpty", ignoreCase = true)
+
+    val isAdfLoaded: Boolean
+        get() = adfState.equals("ScannerAdfLoaded", ignoreCase = true)
+
+    val hasAdfError: Boolean
+        get() = adfState.contains("Jam", ignoreCase = true) ||
+            adfState.contains("DoorOpen", ignoreCase = true) ||
+            adfState.contains("Error", ignoreCase = true)
+}
+
+data class DiscoveredEsclScanner(
+    val id: String,
+    val name: String,
+    val hostAddress: String,
+    val baseUrl: String,
+    val capabilities: EsclScannerCapabilities,
+    val status: EsclScannerStatus? = null,
+    val isManual: Boolean = false
+)
+
+data class EsclResolvedScanConfig(
+    val inputSource: EsclInputSource,
+    val widthUnits: Int,
+    val heightUnits: Int,
+    val dpi: Int,
+    val colorMode: String,
+    val documentFormat: String
+)
+
+/**
+ * Pure Kotlin/DOM Mopria / AirScan (eSCL / PWG 5100.15) XML parser & request builder.
+ * Works identically on Android devices and JVM unit tests with zero external dependencies.
+ */
+object EsclProtocol {
+
+    private fun newDocumentBuilder(): DocumentBuilderFactory =
+        DocumentBuilderFactory.newInstance().apply {
+            isNamespaceAware = true
+            runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+            runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+            runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+            runCatching { isExpandEntityReferences = false }
+        }
+
+    private fun Node.localNameSafe(): String =
+        (localName ?: nodeName.substringAfter(':')).trim()
+
+    private fun Element.childElements(localName: String? = null): List<Element> {
+        val out = ArrayList<Element>()
+        val children = childNodes
+        for (i in 0 until children.length) {
+            val n = children.item(i)
+            if (n is Element && (localName == null || n.localNameSafe().equals(localName, ignoreCase = true))) {
+                out.add(n)
+            }
+        }
+        return out
+    }
+
+    private fun Element.firstDescendantText(localName: String): String? {
+        val list = getElementsByTagNameNS("*", localName)
+        if (list.length > 0) {
+            return list.item(0)?.textContent?.trim()?.takeIf { it.isNotEmpty() }
+        }
+        val all = getElementsByTagName("*")
+        for (i in 0 until all.length) {
+            val n = all.item(i)
+            if (n is Element && n.localNameSafe().equals(localName, ignoreCase = true)) {
+                return n.textContent?.trim()?.takeIf { it.isNotEmpty() }
+            }
+        }
+        return null
+    }
+
+    private fun Element.allDescendantTexts(localName: String): List<String> {
+        val out = LinkedHashSet<String>()
+        val list = getElementsByTagNameNS("*", localName)
+        for (i in 0 until list.length) {
+            list.item(i)?.textContent?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+        }
+        if (out.isEmpty()) {
+            val all = getElementsByTagName("*")
+            for (i in 0 until all.length) {
+                val n = all.item(i)
+                if (n is Element && n.localNameSafe().equals(localName, ignoreCase = true)) {
+                    n.textContent?.trim()?.takeIf { it.isNotEmpty() }?.let { out.add(it) }
+                }
+            }
+        }
+        return out.toList()
+    }
+
+    fun formatHostForUrl(rawHost: String): String {
+        val cleaned = rawHost.trim().substringBefore('%').removeSurrounding("[", "]")
+        return if (cleaned.contains(':')) "[$cleaned]" else cleaned
+    }
+
+    fun normalizeBaseUrl(
+        hostOrUrl: String,
+        port: Int = 80,
+        rsPath: String = "eSCL",
+        useHttps: Boolean = false
+    ): String {
+        val trimmed = hostOrUrl.trim().trimEnd('/')
+        if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            val parsed = runCatching { URI(trimmed) }.getOrNull()
+            if (parsed != null && !parsed.host.isNullOrBlank()) {
+                val p = parsed.path?.trim('/').orEmpty()
+                val effectivePath = if (p.isEmpty()) rsPath.trim('/') else p
+                val portPart = if (parsed.port > 0) ":${parsed.port}" else ""
+                val hostPart = formatHostForUrl(parsed.host)
+                return "${parsed.scheme.lowercase(Locale.ROOT)}://$hostPart$portPart/$effectivePath"
+            }
+            return trimmed
+        }
+        val scheme = if (useHttps) "https" else "http"
+        val cleanRs = rsPath.trim('/').ifBlank { "eSCL" }
+        // Support "192.168.1.10:8080/eSCL" or "192.168.1.10:8080"
+        val splitSlash = trimmed.split('/', limit = 2)
+        val authority = splitSlash[0]
+        val explicitPath = splitSlash.getOrNull(1)?.trim('/')?.takeIf { it.isNotEmpty() }
+        val effectiveRs = explicitPath ?: cleanRs
+
+        // Check host:port carefully (avoid splitting raw IPv6 without brackets)
+        val hasSingleColon = authority.count { it == ':' } == 1
+        val hostPart: String
+        val portPart: Int
+        if (authority.startsWith("[")) {
+            val closeIdx = authority.indexOf(']')
+            val after = if (closeIdx >= 0 && closeIdx + 1 < authority.length) authority.substring(closeIdx + 1) else ""
+            hostPart = authority.substring(0, (closeIdx + 1).coerceAtLeast(authority.length))
+            portPart = after.removePrefix(":").toIntOrNull() ?: port
+        } else if (hasSingleColon) {
+            val idx = authority.indexOf(':')
+            hostPart = formatHostForUrl(authority.substring(0, idx))
+            portPart = authority.substring(idx + 1).toIntOrNull() ?: port
+        } else {
+            hostPart = formatHostForUrl(authority)
+            portPart = port
+        }
+        val omitPort = (!useHttps && portPart == 80) || (useHttps && portPart == 443)
+        return if (omitPort) {
+            "$scheme://$hostPart/$effectiveRs"
+        } else {
+            "$scheme://$hostPart:$portPart/$effectiveRs"
+        }
+    }
+
+    fun candidateUrlsForManualHost(rawInput: String): List<String> {
+        val trimmed = rawInput.trim().trimEnd('/')
+        if (trimmed.isEmpty()) return emptyList()
+        if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
+            val list = LinkedHashSet<String>()
+            list.add(normalizeBaseUrl(trimmed))
+            val uri = runCatching { URI(trimmed) }.getOrNull()
+            if (uri != null && !uri.host.isNullOrBlank()) {
+                val p = uri.path?.trim('/').orEmpty()
+                if (p.isNotEmpty() && !p.equals("eSCL", ignoreCase = true)) {
+                    list.add(normalizeBaseUrl(trimmed.substringBefore(uri.path) + "/eSCL"))
+                }
+            }
+            return list.toList()
+        }
+        if (trimmed.contains('/')) {
+            return listOf(
+                normalizeBaseUrl("http://$trimmed"),
+                normalizeBaseUrl("https://$trimmed")
+            ).distinct()
+        }
+        val hasExplicitPort = trimmed.count { it == ':' } == 1 || trimmed.contains("]:")
+        return if (hasExplicitPort) {
+            listOf(
+                normalizeBaseUrl(trimmed, rsPath = "eSCL", useHttps = false),
+                normalizeBaseUrl(trimmed, rsPath = "Scan", useHttps = false),
+                normalizeBaseUrl(trimmed, rsPath = "eSCL", useHttps = true)
+            ).distinct()
+        } else {
+            listOf(
+                normalizeBaseUrl(trimmed, port = 80, rsPath = "eSCL", useHttps = false),
+                normalizeBaseUrl(trimmed, port = 8080, rsPath = "eSCL", useHttps = false),
+                normalizeBaseUrl(trimmed, port = 9095, rsPath = "eSCL", useHttps = false),
+                normalizeBaseUrl(trimmed, port = 80, rsPath = "Scan", useHttps = false),
+                normalizeBaseUrl(trimmed, port = 443, rsPath = "eSCL", useHttps = true)
+            ).distinct()
+        }
+    }
+
+    fun resolveJobLocationUrl(scanJobsUrl: String, locationHeader: String): String {
+        val loc = locationHeader.trim()
+        if (loc.startsWith("http://", ignoreCase = true) || loc.startsWith("https://", ignoreCase = true)) {
+            return loc.trimEnd('/')
+        }
+        val baseUri = runCatching { URI(scanJobsUrl.trimEnd('/') + "/") }.getOrNull()
+            ?: return "${scanJobsUrl.trimEnd('/')}/${loc.trimStart('/')}"
+        return runCatching {
+            if (loc.startsWith("/")) {
+                URI(baseUri.scheme, baseUri.userInfo, baseUri.host, baseUri.port, loc, null, null)
+                    .toString()
+                    .trimEnd('/')
+            } else {
+                baseUri.resolve(loc).toString().trimEnd('/')
+            }
+        }.getOrElse {
+            "${scanJobsUrl.trimEnd('/')}/${loc.trimStart('/')}"
+        }
+    }
+
+    fun parseCapabilitiesXml(xml: String): EsclScannerCapabilities {
+        val doc = newDocumentBuilder().newDocumentBuilder()
+            .parse(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)))
+        val root = doc.documentElement
+        val makeAndModel = root.firstDescendantText("MakeAndModel")
+            ?: root.firstDescendantText("ModelName")
+            ?: "Mopria / eSCL Scanner"
+        val serial = root.firstDescendantText("SerialNumber").orEmpty()
+
+        val platenElem = root.childElements("Platen").firstOrNull()
+        val platenCaps = platenElem?.let { elem ->
+            val inputCaps = elem.childElements("PlatenInputCaps").firstOrNull() ?: elem
+            parseInputCaps(inputCaps)
+        }
+
+        val adfElem = root.childElements("Adf").firstOrNull()
+        val adfSimplex = adfElem?.let { elem ->
+            val inputCaps = elem.childElements("AdfSimplexInputCaps").firstOrNull()
+                ?: elem.childElements("AdfInputCaps").firstOrNull()
+                ?: elem
+            parseInputCaps(inputCaps)
+        }
+        val hasDuplex = adfElem?.let { elem ->
+            elem.childElements("AdfDuplexInputCaps").isNotEmpty() ||
+                elem.allDescendantTexts("AdfOption").any { it.equals("Duplex", ignoreCase = true) }
+        } ?: false
+
+        return EsclScannerCapabilities(
+            makeAndModel = makeAndModel,
+            serialNumber = serial,
+            platen = platenCaps,
+            adf = adfSimplex,
+            adfSupportsDuplex = hasDuplex
+        )
+    }
+
+    private fun parseInputCaps(capsElem: Element): EsclSourceCapabilities {
+        val minW = capsElem.firstDescendantText("MinWidth")?.toIntOrNull() ?: 0
+        val maxW = capsElem.firstDescendantText("MaxWidth")?.toIntOrNull()?.takeIf { it > 100 } ?: 2550
+        val minH = capsElem.firstDescendantText("MinHeight")?.toIntOrNull() ?: 0
+        val maxH = capsElem.firstDescendantText("MaxHeight")?.toIntOrNull()?.takeIf { it > 100 } ?: 3550
+
+        val resList = capsElem.allDescendantTexts("XResolution")
+            .mapNotNull { it.toIntOrNull() }
+            .filter { it in 75..1200 }
+            .distinct()
+            .sorted()
+            .ifEmpty { listOf(300) }
+
+        val colorModes = capsElem.allDescendantTexts("ColorMode")
+            .ifEmpty { listOf("RGB24", "Grayscale8") }
+
+        val formats = LinkedHashSet<String>().apply {
+            addAll(capsElem.allDescendantTexts("DocumentFormatExt"))
+            addAll(capsElem.allDescendantTexts("DocumentFormat"))
+        }.toList().ifEmpty { listOf("image/jpeg") }
+
+        return EsclSourceCapabilities(
+            minWidthUnits = minW,
+            maxWidthUnits = maxW,
+            minHeightUnits = minH,
+            maxHeightUnits = maxH,
+            supportedResolutions = resList,
+            supportedColorModes = colorModes,
+            supportedFormats = formats
+        )
+    }
+
+    fun parseStatusXml(xml: String): EsclScannerStatus {
+        val doc = newDocumentBuilder().newDocumentBuilder()
+            .parse(ByteArrayInputStream(xml.toByteArray(Charsets.UTF_8)))
+        val root = doc.documentElement
+        val state = root.firstDescendantText("State") ?: "Idle"
+        val adfState = root.firstDescendantText("AdfState") ?: ""
+        return EsclScannerStatus(state = state, adfState = adfState)
+    }
+
+    fun pickScanConfig(
+        caps: EsclScannerCapabilities,
+        preferredSource: EsclInputSource
+    ): EsclResolvedScanConfig {
+        val actualSource = when {
+            preferredSource == EsclInputSource.ADF && caps.adf != null -> EsclInputSource.ADF
+            preferredSource == EsclInputSource.PLATEN && caps.platen != null -> EsclInputSource.PLATEN
+            caps.adf != null -> EsclInputSource.ADF
+            else -> EsclInputSource.PLATEN
+        }
+        val sourceCaps = when (actualSource) {
+            EsclInputSource.ADF -> caps.adf ?: caps.platen ?: EsclSourceCapabilities()
+            EsclInputSource.PLATEN -> caps.platen ?: caps.adf ?: EsclSourceCapabilities()
+        }
+
+        // Prefer 300 DPI for crisp Full-HD OMR scanning (fall back cleanly to >= 200 or max available)
+        val dpi = when {
+            300 in sourceCaps.supportedResolutions -> 300
+            sourceCaps.supportedResolutions.any { it >= 300 } ->
+                sourceCaps.supportedResolutions.first { it >= 300 }
+            200 in sourceCaps.supportedResolutions -> 200
+            else -> sourceCaps.supportedResolutions.lastOrNull() ?: 300
+        }
+
+        // Preserve RGB chroma for blue ballpoint ink detection when scanner supports it
+        val colorMode = sourceCaps.supportedColorModes.firstOrNull {
+            it.equals("RGB24", ignoreCase = true)
+        } ?: sourceCaps.supportedColorModes.firstOrNull {
+            it.equals("Grayscale8", ignoreCase = true)
+        } ?: sourceCaps.supportedColorModes.firstOrNull() ?: "RGB24"
+
+        val format = sourceCaps.supportedFormats.firstOrNull {
+            it.equals("image/jpeg", ignoreCase = true)
+        } ?: sourceCaps.supportedFormats.firstOrNull {
+            it.equals("image/png", ignoreCase = true)
+        } ?: sourceCaps.supportedFormats.firstOrNull {
+            it.equals("application/pdf", ignoreCase = true)
+        } ?: "image/jpeg"
+
+        // Use full bed/feeder width (capped near A4 2550x3550 in 1/300" units) so cut A5 or A4 never clips corners
+        val widthUnits = sourceCaps.maxWidthUnits.coerceIn(
+            sourceCaps.minWidthUnits.coerceAtLeast(300),
+            maxOf(sourceCaps.minWidthUnits, minOf(sourceCaps.maxWidthUnits, 2550))
+        )
+        val heightUnits = sourceCaps.maxHeightUnits.coerceIn(
+            sourceCaps.minHeightUnits.coerceAtLeast(300),
+            maxOf(sourceCaps.minHeightUnits, minOf(sourceCaps.maxHeightUnits, 3550))
+        )
+
+        return EsclResolvedScanConfig(
+            inputSource = actualSource,
+            widthUnits = widthUnits,
+            heightUnits = heightUnits,
+            dpi = dpi,
+            colorMode = colorMode,
+            documentFormat = format
+        )
+    }
+
+    fun buildScanSettingsXml(config: EsclResolvedScanConfig): String {
+        return """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <scan:ScanSettings xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm" xmlns:scan="http://schemas.hp.com/schemas/imaging/con/eSCL/2014/05">
+              <pwg:Version>2.0</pwg:Version>
+              <pwg:ScanRegions>
+                <pwg:ScanRegion>
+                  <pwg:XOffset>0</pwg:XOffset>
+                  <pwg:YOffset>0</pwg:YOffset>
+                  <pwg:Width>${config.widthUnits}</pwg:Width>
+                  <pwg:Height>${config.heightUnits}</pwg:Height>
+                  <pwg:ContentRegionUnits>escl:ThreeHundredthsOfInches</pwg:ContentRegionUnits>
+                </pwg:ScanRegion>
+              </pwg:ScanRegions>
+              <pwg:InputSource>${config.inputSource.pwgValue}</pwg:InputSource>
+              <scan:Intent>Document</scan:Intent>
+              <scan:ColorMode>${config.colorMode}</scan:ColorMode>
+              <scan:XResolution>${config.dpi}</scan:XResolution>
+              <scan:YResolution>${config.dpi}</scan:YResolution>
+              <pwg:DocumentFormat>${config.documentFormat}</pwg:DocumentFormat>
+              <scan:DocumentFormatExt>${config.documentFormat}</scan:DocumentFormatExt>
+            </scan:ScanSettings>
+        """.trimIndent()
+    }
+}
+
+data class EsclScannedDocument(
+    val pageNumber: Int,
+    val bytes: ByteArray,
+    val mimeType: String
+)
+
+/**
+ * Android Wi-Fi Mopria / AirScan (eSCL) network discovery & ADF feeder / Platen scan client.
+ */
+object EsclNetworkClient {
+
+    private const val SERVICE_HTTP = "_uscan._tcp."
+    private const val SERVICE_HTTPS = "_uscans._tcp."
+
+    suspend fun discoverWifiScanners(
+        context: Context,
+        timeoutMs: Long = 4000L,
+        onScannerFound: (DiscoveredEsclScanner) -> Unit = {}
+    ): List<DiscoveredEsclScanner> = withContext(Dispatchers.IO) {
+        val nsd = context.applicationContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
+            ?: return@withContext emptyList()
+
+        val resolveMutex = Mutex()
+        val listeners = ArrayList<NsdManager.DiscoveryListener>()
+
+        suspend fun resolveSequential(serviceInfo: NsdServiceInfo): NsdServiceInfo? = resolveMutex.withLock {
+            withTimeoutOrNull(2200L) {
+                suspendCancellableCoroutine { cont ->
+                    @Suppress("DEPRECATION")
+                    nsd.resolveService(serviceInfo, object : NsdManager.ResolveListener {
+                        override fun onResolveFailed(si: NsdServiceInfo?, errorCode: Int) {
+                            if (cont.isActive) cont.resume(null)
+                        }
+
+                        override fun onServiceResolved(resolved: NsdServiceInfo?) {
+                            if (cont.isActive) cont.resume(resolved)
+                        }
+                    })
+                }
+            }
+        }
+
+        val pendingQueue = ArrayList<Pair<NsdServiceInfo, Boolean>>()
+        val queueLock = Any()
+
+        fun startDiscovery(serviceType: String, useHttps: Boolean) {
+            val listener = object : NsdManager.DiscoveryListener {
+                override fun onDiscoveryStarted(regType: String?) {}
+                override fun onServiceFound(serviceInfo: NsdServiceInfo?) {
+                    if (serviceInfo != null) {
+                        synchronized(queueLock) {
+                            pendingQueue.add(serviceInfo to useHttps)
+                        }
+                    }
+                }
+                override fun onServiceLost(serviceInfo: NsdServiceInfo?) {}
+                override fun onDiscoveryStopped(serviceType: String?) {}
+                override fun onStartDiscoveryFailed(serviceType: String?, errorCode: Int) {}
+                override fun onStopDiscoveryFailed(serviceType: String?, errorCode: Int) {}
+            }
+            listeners.add(listener)
+            runCatching { nsd.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listener) }
+        }
+
+        startDiscovery(SERVICE_HTTP, false)
+        startDiscovery(SERVICE_HTTPS, true)
+
+        try {
+            val startedAt = System.currentTimeMillis()
+            val processedNames = HashSet<String>()
+            val scanners = LinkedHashMap<String, DiscoveredEsclScanner>()
+            while (System.currentTimeMillis() - startedAt < timeoutMs) {
+                coroutineContext.ensureActive()
+                val batch = synchronized(queueLock) {
+                    val copy = pendingQueue.toList()
+                    pendingQueue.clear()
+                    copy
+                }
+                for ((rawInfo, useHttps) in batch) {
+                    val key = "${rawInfo.serviceName}|$useHttps"
+                    if (!processedNames.add(key)) continue
+                    val resolved = resolveSequential(rawInfo) ?: continue
+                    val hostAddr = pickBestHostAddress(resolved) ?: continue
+                    val rsBytes = resolved.attributes["rs"]
+                    val rsPath = rsBytes?.let { String(it, Charsets.UTF_8) }?.trim()?.ifBlank { "eSCL" } ?: "eSCL"
+                    val baseUrl = EsclProtocol.normalizeBaseUrl(
+                        hostOrUrl = hostAddr,
+                        port = resolved.port.takeIf { it > 0 } ?: if (useHttps) 443 else 80,
+                        rsPath = rsPath,
+                        useHttps = useHttps
+                    )
+                    // Avoid duplicates if the same printer announces both _uscan._tcp and _uscans._tcp
+                    if (scanners.containsKey(hostAddr)) continue
+                    val probed = probeBaseUrl(baseUrl, resolved.serviceName, hostAddr, isManual = false)
+                    val finalScanner = probed ?: if (useHttps) {
+                        val httpFallback = EsclProtocol.normalizeBaseUrl(hostAddr, port = 80, rsPath = rsPath, useHttps = false)
+                        probeBaseUrl(httpFallback, resolved.serviceName, hostAddr, isManual = false)
+                    } else null
+                    if (finalScanner != null) {
+                        scanners[hostAddr] = finalScanner
+                        onScannerFound(finalScanner)
+                    }
+                }
+                delay(200L)
+            }
+            scanners.values.toList()
+        } finally {
+            listeners.forEach { listener ->
+                runCatching { nsd.stopServiceDiscovery(listener) }
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun pickBestHostAddress(info: NsdServiceInfo): String? {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            val addrs = runCatching { info.hostAddresses }.getOrNull().orEmpty()
+            val v4 = addrs.firstOrNull { it is Inet4Address }?.hostAddress
+            if (!v4.isNullOrBlank()) return v4
+            val any = addrs.firstOrNull()?.hostAddress
+            if (!any.isNullOrBlank()) return any.substringBefore('%')
+        }
+        val legacy: InetAddress? = info.host
+        return legacy?.hostAddress?.substringBefore('%')
+    }
+
+    suspend fun connectManual(rawHostOrUrl: String): Result<DiscoveredEsclScanner> = withContext(Dispatchers.IO) {
+        val candidates = EsclProtocol.candidateUrlsForManualHost(rawHostOrUrl)
+        if (candidates.isEmpty()) {
+            return@withContext Result.failure(IllegalArgumentException("Enter a valid Wi-Fi printer IP or eSCL URL (e.g. 192.168.1.45)"))
+        }
+        var lastError: String? = null
+        for (baseUrl in candidates) {
+            coroutineContext.ensureActive()
+            val host = runCatching { URI(baseUrl).host ?: rawHostOrUrl.trim() }.getOrDefault(rawHostOrUrl.trim())
+            val found = probeBaseUrl(baseUrl, "Wi-Fi Scanner ($host)", host, isManual = true)
+            if (found != null) {
+                return@withContext Result.success(found)
+            }
+            lastError = "No eSCL response at $baseUrl"
+        }
+        Result.failure(
+            IllegalStateException(
+                lastError ?: "Could not connect to Mopria / AirScan (eSCL) scanner at '$rawHostOrUrl'. Confirm both phone and printer are on the same Wi-Fi."
+            )
+        )
+    }
+
+    suspend fun refreshStatus(baseUrl: String): EsclScannerStatus? = withContext(Dispatchers.IO) {
+        runCatching {
+            val statusResp = httpGetBytes("$baseUrl/ScannerStatus", timeoutMs = 4500)
+            if (statusResp.first in 200..299) {
+                EsclProtocol.parseStatusXml(String(statusResp.second, Charsets.UTF_8))
+            } else null
+        }.getOrNull()
+    }
+
+    private fun probeBaseUrl(
+        baseUrl: String,
+        fallbackName: String,
+        hostAddr: String,
+        isManual: Boolean
+    ): DiscoveredEsclScanner? {
+        return runCatching {
+            val (code, body) = httpGetBytes("$baseUrl/ScannerCapabilities", timeoutMs = 4200)
+            if (code !in 200..299 || body.isEmpty()) return@runCatching null
+            val xml = String(body, Charsets.UTF_8)
+            val caps = EsclProtocol.parseCapabilitiesXml(xml)
+            val status = runCatching {
+                val (sCode, sBody) = httpGetBytes("$baseUrl/ScannerStatus", timeoutMs = 3000)
+                if (sCode in 200..299) EsclProtocol.parseStatusXml(String(sBody, Charsets.UTF_8)) else null
+            }.getOrNull()
+            DiscoveredEsclScanner(
+                id = baseUrl,
+                name = caps.makeAndModel.ifBlank { fallbackName },
+                hostAddress = hostAddr,
+                baseUrl = baseUrl,
+                capabilities = caps,
+                status = status,
+                isManual = isManual
+            )
+        }.getOrNull()
+    }
+
+    /**
+     * Triggers an ADF / Platen eSCL scan job at 300 DPI and streams every page back one-by-one
+     * until the feeder returns HTTP 404 (empty), cancelling the printer job cleanly on stop.
+     */
+    suspend fun executeScanJob(
+        scanner: DiscoveredEsclScanner,
+        preferredSource: EsclInputSource,
+        onProgressStatus: (String) -> Unit,
+        onDocumentPage: suspend (EsclScannedDocument) -> Unit
+    ): Result<Int> = withContext(Dispatchers.IO) {
+        var jobUrl: String? = null
+        try {
+            val config = EsclProtocol.pickScanConfig(scanner.capabilities, preferredSource)
+            onProgressStatus("Checking scanner status (${config.inputSource.label})...")
+            val currentStatus = refreshStatus(scanner.baseUrl)
+            if (currentStatus != null) {
+                if (currentStatus.hasAdfError && config.inputSource == EsclInputSource.ADF) {
+                    return@withContext Result.failure(IllegalStateException("Printer ADF error: ${currentStatus.adfState}. Clear feeder and retry."))
+                }
+                if (config.inputSource == EsclInputSource.ADF && currentStatus.isAdfEmpty) {
+                    return@withContext Result.failure(IllegalStateException("Feeder tray is empty. Load OMR sheets into the ADF feeder and tap Scan again."))
+                }
+            }
+
+            onProgressStatus("Starting ${config.dpi} DPI scan (${config.inputSource.label})...")
+            val scanJobsEndpoint = "${scanner.baseUrl.trimEnd('/')}/ScanJobs"
+            val requestXml = EsclProtocol.buildScanSettingsXml(config)
+            val (postCode, postLocation, postErrBody) = httpPostXml(scanJobsEndpoint, requestXml, timeoutMs = 15000)
+
+            if (postCode !in 200..299 || postLocation.isNullOrBlank()) {
+                val hint = when (postCode) {
+                    503 -> "Scanner is busy or warming up (HTTP 503). Wait a few seconds and retry."
+                    409 -> "Paper feeder empty or conflict (HTTP 409). Check sheets in feeder."
+                    else -> "Scanner rejected ScanJob (HTTP $postCode${if (postErrBody.isNotBlank()) ": ${postErrBody.take(120)}" else ""})."
+                }
+                return@withContext Result.failure(IllegalStateException(hint))
+            }
+
+            jobUrl = EsclProtocol.resolveJobLocationUrl(scanJobsEndpoint, postLocation)
+            var pageNo = 0
+            var busyRetries = 0
+            val nextDocUrl = "$jobUrl/NextDocument"
+
+            while (true) {
+                coroutineContext.ensureActive()
+                onProgressStatus(
+                    if (pageNo == 0) "Pulling sheet #1 from ${config.inputSource.label}..."
+                    else "Pulling next sheet #${pageNo + 1} (scanned $pageNo)..."
+                )
+                val docResp = httpGetBytesWithContentType(nextDocUrl, timeoutMs = 60000)
+                when (docResp.code) {
+                    in 200..299 -> {
+                        busyRetries = 0
+                        if (docResp.bytes.isNotEmpty()) {
+                            pageNo++
+                            onDocumentPage(
+                                EsclScannedDocument(
+                                    pageNumber = pageNo,
+                                    bytes = docResp.bytes,
+                                    mimeType = docResp.contentType.ifBlank { config.documentFormat }
+                                )
+                            )
+                        } else {
+                            break
+                        }
+                        // For Platen flatbed there is only 1 glass scan page
+                        if (config.inputSource == EsclInputSource.PLATEN) break
+                    }
+                    404 -> {
+                        // Normal eSCL end-of-job marker (ADF feeder finished all pages)
+                        break
+                    }
+                    503 -> {
+                        busyRetries++
+                        if (busyRetries > 24) {
+                            if (pageNo > 0) break
+                            return@withContext Result.failure(IllegalStateException("Scanner timed out waiting for page (HTTP 503)."))
+                        }
+                        delay(900L)
+                    }
+                    else -> {
+                        if (pageNo > 0) break
+                        return@withContext Result.failure(IllegalStateException("Failed to fetch scanned page (HTTP ${docResp.code})."))
+                    }
+                }
+            }
+
+            if (pageNo == 0) {
+                Result.failure(IllegalStateException("Scanner returned 0 pages. Ensure OMR sheet is properly loaded."))
+            } else {
+                Result.success(pageNo)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (t: Throwable) {
+            Result.failure(IllegalStateException(t.localizedMessage ?: "Wi-Fi scanner communication failed"))
+        } finally {
+            val activeJob = jobUrl
+            if (!activeJob.isNullOrBlank()) {
+                runCatching { httpDelete(activeJob) }
+            }
+        }
+    }
+
+    private data class HttpBinaryResponse(val code: Int, val bytes: ByteArray, val contentType: String)
+
+    private fun httpGetBytes(urlStr: String, timeoutMs: Int): Pair<Int, ByteArray> {
+        val r = httpGetBytesWithContentType(urlStr, timeoutMs)
+        return r.code to r.bytes
+    }
+
+    private fun httpGetBytesWithContentType(urlStr: String, timeoutMs: Int): HttpBinaryResponse {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = minOf(timeoutMs, 8000)
+            readTimeout = timeoutMs
+            useCaches = false
+            setRequestProperty("Accept", "image/jpeg, image/png, application/pdf, text/xml, application/xml, */*")
+        }
+        return try {
+            val code = conn.responseCode
+            val cType = conn.contentType.orEmpty().substringBefore(';').trim()
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+            HttpBinaryResponse(code, bytes, cType)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun httpPostXml(urlStr: String, xmlBody: String, timeoutMs: Int): Triple<Int, String?, String> {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            doOutput = true
+            connectTimeout = minOf(timeoutMs, 8000)
+            readTimeout = timeoutMs
+            useCaches = false
+            setRequestProperty("Content-Type", "text/xml; charset=utf-8")
+        }
+        return try {
+            conn.outputStream.use { it.write(xmlBody.toByteArray(Charsets.UTF_8)) }
+            val code = conn.responseCode
+            val location = conn.getHeaderField("Location") ?: conn.getHeaderField("location")
+            val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
+                ?.use { it.readBytes().toString(Charsets.UTF_8) }
+                .orEmpty()
+            Triple(code, location, body)
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    private fun httpDelete(urlStr: String) {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "DELETE"
+            connectTimeout = 2500
+            readTimeout = 2500
+        }
+        try {
+            runCatching { conn.responseCode }
+        } finally {
+            conn.disconnect()
+        }
+    }
+}

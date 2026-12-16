@@ -1,0 +1,270 @@
+package com.freeomr.scanscore.data.scanner
+
+import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.BufferedInputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.concurrent.thread
+
+class EsclProtocolTest {
+
+    @Test
+    fun `parses Mopria eSCL ScannerCapabilities with ADF and Platen cleanly and picks 300 DPI RGB JPEG`() {
+        val sampleXml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <scan:ScannerCapabilities xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm" xmlns:scan="http://schemas.hp.com/schemas/imaging/con/eSCL/2014/05">
+              <pwg:Version>2.62</pwg:Version>
+              <pwg:MakeAndModel>HP LaserJet Pro MFP M428fdw</pwg:MakeAndModel>
+              <pwg:SerialNumber>VNC4K12345</pwg:SerialNumber>
+              <scan:Platen>
+                <scan:PlatenInputCaps>
+                  <scan:MinWidth>16</scan:MinWidth>
+                  <scan:MaxWidth>2550</scan:MaxWidth>
+                  <scan:MinHeight>16</scan:MinHeight>
+                  <scan:MaxHeight>3508</scan:MaxHeight>
+                  <scan:SettingProfiles>
+                    <scan:SettingProfile>
+                      <scan:ColorModes>
+                        <scan:ColorMode>Grayscale8</scan:ColorMode>
+                        <scan:ColorMode>RGB24</scan:ColorMode>
+                      </scan:ColorModes>
+                      <scan:DocumentFormats>
+                        <pwg:DocumentFormat>application/pdf</pwg:DocumentFormat>
+                        <pwg:DocumentFormat>image/jpeg</pwg:DocumentFormat>
+                      </scan:DocumentFormats>
+                      <scan:SupportedResolutions>
+                        <scan:DiscreteResolutions>
+                          <scan:DiscreteResolution>
+                            <scan:XResolution>200</scan:XResolution>
+                            <scan:YResolution>200</scan:YResolution>
+                          </scan:DiscreteResolution>
+                          <scan:DiscreteResolution>
+                            <scan:XResolution>300</scan:XResolution>
+                            <scan:YResolution>300</scan:YResolution>
+                          </scan:DiscreteResolution>
+                        </scan:DiscreteResolutions>
+                      </scan:SupportedResolutions>
+                    </scan:SettingProfile>
+                  </scan:SettingProfiles>
+                </scan:PlatenInputCaps>
+              </scan:Platen>
+              <scan:Adf>
+                <scan:AdfSimplexInputCaps>
+                  <scan:MinWidth>16</scan:MinWidth>
+                  <scan:MaxWidth>2550</scan:MaxWidth>
+                  <scan:MinHeight>16</scan:MinHeight>
+                  <scan:MaxHeight>4200</scan:MaxHeight>
+                  <scan:SettingProfiles>
+                    <scan:SettingProfile>
+                      <scan:ColorModes>
+                        <scan:ColorMode>RGB24</scan:ColorMode>
+                      </scan:ColorModes>
+                      <scan:DocumentFormats>
+                        <pwg:DocumentFormat>image/jpeg</pwg:DocumentFormat>
+                      </scan:DocumentFormats>
+                      <scan:SupportedResolutions>
+                        <scan:DiscreteResolutions>
+                          <scan:DiscreteResolution>
+                            <scan:XResolution>150</scan:XResolution>
+                            <scan:YResolution>150</scan:YResolution>
+                          </scan:DiscreteResolution>
+                          <scan:DiscreteResolution>
+                            <scan:XResolution>300</scan:XResolution>
+                            <scan:YResolution>300</scan:YResolution>
+                          </scan:DiscreteResolution>
+                          <scan:DiscreteResolution>
+                            <scan:XResolution>600</scan:XResolution>
+                            <scan:YResolution>600</scan:YResolution>
+                          </scan:DiscreteResolution>
+                        </scan:DiscreteResolutions>
+                      </scan:SupportedResolutions>
+                    </scan:SettingProfile>
+                  </scan:SettingProfiles>
+                </scan:AdfSimplexInputCaps>
+                <scan:AdfOptions>
+                  <scan:AdfOption>Duplex</scan:AdfOption>
+                </scan:AdfOptions>
+              </scan:Adf>
+            </scan:ScannerCapabilities>
+        """.trimIndent()
+
+        val caps = EsclProtocol.parseCapabilitiesXml(sampleXml)
+        assertEquals("HP LaserJet Pro MFP M428fdw", caps.makeAndModel)
+        assertEquals("VNC4K12345", caps.serialNumber)
+        assertNotNull(caps.platen)
+        assertNotNull(caps.adf)
+        assertTrue(caps.adfSupportsDuplex)
+
+        val adfCfg = EsclProtocol.pickScanConfig(caps, EsclInputSource.ADF)
+        assertEquals(EsclInputSource.ADF, adfCfg.inputSource)
+        assertEquals(300, adfCfg.dpi)
+        assertEquals("RGB24", adfCfg.colorMode)
+        assertEquals("image/jpeg", adfCfg.documentFormat)
+        assertEquals(2550, adfCfg.widthUnits)
+        assertEquals(3550, adfCfg.heightUnits)
+
+        val settingsXml = EsclProtocol.buildScanSettingsXml(adfCfg)
+        assertTrue(settingsXml.contains("<pwg:InputSource>Feeder</pwg:InputSource>"))
+        assertTrue(settingsXml.contains("<scan:XResolution>300</scan:XResolution>"))
+        assertTrue(settingsXml.contains("<scan:ColorMode>RGB24</scan:ColorMode>"))
+    }
+
+    @Test
+    fun `parses ScannerStatus ADF loaded empty and jam states accurately`() {
+        val loaded = EsclProtocol.parseStatusXml(
+            "<scan:ScannerStatus xmlns:pwg=\"http://www.pwg.org/schemas/2010/12/sm\" xmlns:scan=\"http://schemas.hp.com/schemas/imaging/con/eSCL/2014/05\"><pwg:State>Idle</pwg:State><scan:AdfState>ScannerAdfLoaded</scan:AdfState></scan:ScannerStatus>"
+        )
+        assertTrue(loaded.isAdfLoaded)
+        assertFalse(loaded.isAdfEmpty)
+        assertFalse(loaded.hasAdfError)
+
+        val empty = EsclProtocol.parseStatusXml(
+            "<scan:ScannerStatus xmlns:pwg=\"http://www.pwg.org/schemas/2010/12/sm\" xmlns:scan=\"http://schemas.hp.com/schemas/imaging/con/eSCL/2014/05\"><pwg:State>Idle</pwg:State><scan:AdfState>ScannerAdfEmpty</scan:AdfState></scan:ScannerStatus>"
+        )
+        assertTrue(empty.isAdfEmpty)
+
+        val jam = EsclProtocol.parseStatusXml(
+            "<scan:ScannerStatus xmlns:pwg=\"http://www.pwg.org/schemas/2010/12/sm\" xmlns:scan=\"http://schemas.hp.com/schemas/imaging/con/eSCL/2014/05\"><pwg:State>Stopped</pwg:State><scan:AdfState>ScannerAdfJam</scan:AdfState></scan:ScannerStatus>"
+        )
+        assertTrue(jam.hasAdfError)
+    }
+
+    @Test
+    fun `normalizes manual printer IPs ports paths and ScanJob Location headers safely`() {
+        val cands = EsclProtocol.candidateUrlsForManualHost("192.168.1.45")
+        assertEquals("http://192.168.1.45/eSCL", cands.first())
+        assertTrue("http://192.168.1.45:8080/eSCL" in cands)
+        assertTrue("https://192.168.1.45/eSCL" in cands)
+
+        assertEquals(
+            "http://192.168.1.45:8080/eSCL/ScanJobs/42",
+            EsclProtocol.resolveJobLocationUrl("http://192.168.1.45:8080/eSCL/ScanJobs", "/eSCL/ScanJobs/42")
+        )
+        assertEquals(
+            "http://192.168.1.45:8080/eSCL/ScanJobs/42",
+            EsclProtocol.resolveJobLocationUrl("http://192.168.1.45:8080/eSCL/ScanJobs", "42")
+        )
+    }
+
+    @Test
+    fun `executes full multi-page ADF eSCL job over HTTP with 503 warmup retry and 404 completion`() = runBlocking {
+        val page1Bytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x01, 0x02, 0x03)
+        val page2Bytes = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x04, 0x05, 0x06)
+        val docPullCount = AtomicInteger(0)
+        val deleteCalled = AtomicBoolean(false)
+        val running = AtomicBoolean(true)
+
+        val capsXml = """
+            <scan:ScannerCapabilities xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm" xmlns:scan="http://schemas.hp.com/schemas/imaging/con/eSCL/2014/05">
+              <pwg:MakeAndModel>Test Epson ADF Wi-Fi</pwg:MakeAndModel>
+              <scan:Adf><scan:AdfSimplexInputCaps><scan:MaxWidth>2550</scan:MaxWidth><scan:MaxHeight>3508</scan:MaxHeight></scan:AdfSimplexInputCaps></scan:Adf>
+            </scan:ScannerCapabilities>
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val statusXml = """
+            <scan:ScannerStatus xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm" xmlns:scan="http://schemas.hp.com/schemas/imaging/con/eSCL/2014/05">
+              <pwg:State>Idle</pwg:State>
+              <scan:AdfState>ScannerAdfLoaded</scan:AdfState>
+            </scan:ScannerStatus>
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+
+        val serverSocket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+        val serverThread = thread(isDaemon = true) {
+            while (running.get()) {
+                val client = runCatching { serverSocket.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    client.use { sock ->
+                        val input = BufferedInputStream(sock.getInputStream())
+                        val out = sock.getOutputStream()
+                        val headerSb = StringBuilder()
+                        var prev4 = 0
+                        while (true) {
+                            val b = input.read()
+                            if (b == -1) break
+                            headerSb.append(b.toChar())
+                            prev4 = ((prev4 shl 8) or (b and 0xFF))
+                            if (prev4 == 0x0D0A0D0A) break
+                        }
+                        val lines = headerSb.toString().split("\r\n")
+                        val requestLine = lines.firstOrNull().orEmpty().split(' ')
+                        val method = requestLine.getOrElse(0) { "" }
+                        val path = requestLine.getOrElse(1) { "" }
+                        val contentLength = lines.firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
+                            ?.substringAfter(':')?.trim()?.toIntOrNull() ?: 0
+                        if (contentLength > 0) {
+                            val skipped = ByteArray(contentLength)
+                            var read = 0
+                            while (read < contentLength) {
+                                val r = input.read(skipped, read, contentLength - read)
+                                if (r <= 0) break
+                                read += r
+                            }
+                        }
+
+                        fun writeHttp(status: String, headers: String, body: ByteArray) {
+                            val hdr = "HTTP/1.1 $status\r\n${headers}Content-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+                            out.write(hdr.toByteArray(Charsets.US_ASCII))
+                            if (body.isNotEmpty()) out.write(body)
+                            out.flush()
+                        }
+
+                        when {
+                            method == "GET" && path == "/eSCL/ScannerCapabilities" ->
+                                writeHttp("200 OK", "Content-Type: text/xml\r\n", capsXml)
+                            method == "GET" && path == "/eSCL/ScannerStatus" ->
+                                writeHttp("200 OK", "Content-Type: text/xml\r\n", statusXml)
+                            method == "POST" && path == "/eSCL/ScanJobs" ->
+                                writeHttp("201 Created", "Location: /eSCL/ScanJobs/99\r\n", ByteArray(0))
+                            method == "GET" && path == "/eSCL/ScanJobs/99/NextDocument" -> {
+                                when (docPullCount.incrementAndGet()) {
+                                    1 -> writeHttp("503 Service Unavailable", "", ByteArray(0))
+                                    2 -> writeHttp("200 OK", "Content-Type: image/jpeg\r\n", page1Bytes)
+                                    3 -> writeHttp("200 OK", "Content-Type: image/jpeg\r\n", page2Bytes)
+                                    else -> writeHttp("404 Not Found", "", ByteArray(0))
+                                }
+                            }
+                            method == "DELETE" && path.startsWith("/eSCL/ScanJobs/99") -> {
+                                deleteCalled.set(true)
+                                writeHttp("200 OK", "", ByteArray(0))
+                            }
+                            else -> writeHttp("404 Not Found", "", ByteArray(0))
+                        }
+                    }
+                }
+            }
+        }
+
+        try {
+            val port = serverSocket.localPort
+            val connectRes = EsclNetworkClient.connectManual("127.0.0.1:$port")
+            assertTrue("Expected manual connect to mock eSCL server: ${connectRes.exceptionOrNull()}", connectRes.isSuccess)
+            val scanner = connectRes.getOrThrow()
+            assertEquals("Test Epson ADF Wi-Fi", scanner.name)
+            assertTrue(scanner.status?.isAdfLoaded == true)
+
+            val receivedPages = ArrayList<EsclScannedDocument>()
+            val scanRes = EsclNetworkClient.executeScanJob(
+                scanner = scanner,
+                preferredSource = EsclInputSource.ADF,
+                onProgressStatus = {},
+                onDocumentPage = { doc -> receivedPages.add(doc) }
+            )
+            assertTrue("Expected ADF eSCL job to succeed: ${scanRes.exceptionOrNull()}", scanRes.isSuccess)
+            assertEquals(2, scanRes.getOrThrow())
+            assertEquals(2, receivedPages.size)
+            assertEquals(page1Bytes.toList(), receivedPages[0].bytes.toList())
+            assertEquals(page2Bytes.toList(), receivedPages[1].bytes.toList())
+            assertTrue("Cleanup DELETE must run after job", deleteCalled.get())
+        } finally {
+            running.set(false)
+            runCatching { serverSocket.close() }
+            runCatching { serverThread.join(1000) }
+        }
+    }
+}

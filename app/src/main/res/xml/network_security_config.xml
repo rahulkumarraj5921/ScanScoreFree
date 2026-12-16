@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <!-- Allow local LAN HTTP communication required by Mopria / AirScan (_uscan._tcp) printers and scanners -->
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

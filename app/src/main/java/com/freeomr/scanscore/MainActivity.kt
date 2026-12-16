@@ -86,6 +86,7 @@ import com.freeomr.scanscore.data.export.ReportOptions
 import com.freeomr.scanscore.data.local.ExamEntity
 import com.freeomr.scanscore.ui.MainViewModel
 import com.freeomr.scanscore.ui.components.BrandSplashScreen
+import com.freeomr.scanscore.ui.components.HardwareScannerDialog
 import com.freeomr.scanscore.ui.components.StatusPill
 import com.freeomr.scanscore.ui.components.WorkspaceSwitcherPill
 import com.freeomr.scanscore.ui.screens.AddExamScreen
@@ -377,6 +378,9 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                                 navController.navigate(Routes.scanResult(examId, scanId)) {
                                     launchSingleTop = true
                                 }
+                            },
+                            onExportBatchResultPdf = { audience ->
+                                vm.generateAndOpenLatestExamPdf(context, exam.toDomain(), audience)
                             }
                         )
                     }
@@ -522,6 +526,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                         ) {
                             value = vm.buildClassAnalysisAsync(exam.toDomain(), scans)
                         }
+                        var showHardwareScanner by remember { mutableStateOf(false) }
                         ExamResultsScreen(
                             examEntity = exam,
                             scans = scans,
@@ -555,8 +560,19 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                             onExportCsv = { vm.exportCsvResults(context, exam.toDomain(), scans) },
                             onMarkRollAbsent = { roll, name -> vm.markRollAbsent(examId, roll, name) },
                             onToggleCancelQuestion = { qNum, mode -> vm.toggleCancelQuestion(examId, qNum, mode) },
-                            onDeleteScan = { vm.deleteScanResult(it) }
+                            onDeleteScan = { vm.deleteScanResult(it) },
+                            onOpenHardwareScanner = { showHardwareScanner = true }
                         )
+                        if (showHardwareScanner) {
+                            HardwareScannerDialog(
+                                exam = exam.toDomain(),
+                                onDismiss = { showHardwareScanner = false },
+                                onSaveScan = { read -> vm.saveOmrScan(examId, read) },
+                                onExportResultPdf = { audience ->
+                                    vm.generateAndOpenLatestExamPdf(context, exam.toDomain(), audience)
+                                }
+                            )
+                        }
                     }
                 }
 

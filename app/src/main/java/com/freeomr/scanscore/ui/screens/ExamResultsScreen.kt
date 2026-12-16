@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.HowToReg
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
+import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
@@ -107,7 +108,8 @@ fun ExamResultsScreen(
     onExportCsv: () -> Unit,
     onMarkRollAbsent: (rollNumber: String, name: String) -> Unit,
     onToggleCancelQuestion: (Int, CancelMode?) -> Unit,
-    onDeleteScan: (ScanResultEntity) -> Unit
+    onDeleteScan: (ScanResultEntity) -> Unit,
+    onOpenHardwareScanner: (() -> Unit)? = null
 ) {
     val exam = remember(examEntity) { examEntity.toDomain() }
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -192,6 +194,11 @@ fun ExamResultsScreen(
             }
             IconButton(onClick = onExportCsv) {
                 Icon(Icons.Rounded.FileDownload, contentDescription = "Export CSV", tint = ScanColors.EmeraldPrimary)
+            }
+            if (onOpenHardwareScanner != null) {
+                IconButton(onClick = onOpenHardwareScanner) {
+                    Icon(Icons.Rounded.Print, contentDescription = "Wi-Fi / ADF Scanner", tint = ScanColors.EmeraldPrimary)
+                }
             }
         }
 
@@ -362,6 +369,17 @@ fun ExamResultsScreen(
                                     )
                                 ) {
                                     Text("Scan Sheets Now", color = Color.White, fontWeight = FontWeight.Bold)
+                                }
+                                if (onOpenHardwareScanner != null) {
+                                    Spacer(Modifier.height(8.dp))
+                                    OutlinedButton(
+                                        onClick = onOpenHardwareScanner,
+                                        border = BorderStroke(1.dp, ScanColors.EmeraldPrimary)
+                                    ) {
+                                        Icon(Icons.Rounded.Print, null, tint = ScanColors.EmeraldPrimary, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("Wi-Fi Printer / ADF Scanner", color = ScanColors.EmeraldPrimary, fontWeight = FontWeight.SemiBold)
+                                    }
                                 }
                             }
                         )

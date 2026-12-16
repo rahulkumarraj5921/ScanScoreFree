@@ -742,6 +742,105 @@ class OmrVisionEngineTest {
     }
 
     @Test
+    fun `blank and filled curved 50Q half-sheets with 5-row dividers and dim indoor lighting read at 100 percent accuracy`() {
+        val spec = OmrTemplateSpec(questionCount = 50, optionCount = 4, rollDigits = 3, setCount = 2)
+
+        // Scenario 1: Completely blank 50Q sheet with upper vertical paper bow (-13px), dim indoor lighting, bold glyphs, and 5-row divider lines (exact sheet2 reproducer)
+        val (blankPx, blankW, blankH) = renderSyntheticSheet(
+            spec = spec,
+            rollDigitsStr = "",
+            setIndex = -1,
+            answers = emptyMap(),
+            skewX = 8f,
+            skewY = 6f,
+            rotate180 = false,
+            shadowGradient = true,
+            darkPrintMode = true,
+            inkBleedBlur = true,
+            fullHdRes = true,
+            heavyBoldBDLetters = true,
+            drawFiveRowDividers = true,
+            upperBowYNorm = -0.0135f,
+            paperLuminanceScale = 0.78f
+        )
+        val blankRes = OmrVisionEngine.analyze(blankPx, blankW, blankH, spec, produceWarpedImage = false)
+        assertTrue("Curved blank 50Q scan failed: ${blankRes.errorMessage}", blankRes.success)
+        for (q in 1..50) {
+            val read = blankRes.questionReads[q - 1]
+            assertEquals("False mark on blank Q$q (${read.markedOptions})", BubbleState.EMPTY, read.state)
+        }
+
+        // Scenario 2: Filled 50Q sheet under same curved upper bow, dim indoor lighting & 5-row dividers
+        val filledAnswers = (1..50).associateWith { q ->
+            when {
+                q == 5 || q == 23 -> listOf(1, 3) // intentional multi-mark crossing divider rows
+                q == 6 || q == 39 -> emptyList()  // intentional skipped rows right next to 5-row divider
+                else -> listOf((q * 3) % 4)
+            }
+        }
+        val (filledPx, filledW, filledH) = renderSyntheticSheet(
+            spec = spec,
+            rollDigitsStr = "412",
+            setIndex = 1,
+            answers = filledAnswers,
+            skewX = 12f,
+            skewY = 8f,
+            rotate180 = false,
+            shadowGradient = true,
+            bubbleFillColor = 0xFF1D4ED8.toInt(),
+            darkPrintMode = true,
+            inkBleedBlur = true,
+            fullHdRes = true,
+            heavyBoldBDLetters = true,
+            drawFiveRowDividers = true,
+            upperBowYNorm = -0.0135f,
+            paperLuminanceScale = 0.78f
+        )
+        val filledRes = OmrVisionEngine.analyze(filledPx, filledW, filledH, spec, produceWarpedImage = false)
+        assertTrue("Curved filled 50Q scan failed: ${filledRes.errorMessage}", filledRes.success)
+        assertEquals("412", filledRes.rollNumber)
+        assertEquals("B", filledRes.detectedSetCode)
+        for (q in 1..50) {
+            val read = filledRes.questionReads[q - 1]
+            val exp = filledAnswers[q].orEmpty()
+            when {
+                exp.size > 1 -> assertEquals("Q$q should be MULTI", BubbleState.MULTI, read.state)
+                exp.isEmpty() -> assertEquals("Q$q should stay EMPTY", BubbleState.EMPTY, read.state)
+                else -> {
+                    assertEquals("Q$q state mismatch", BubbleState.FILLED, read.state)
+                    assertEquals("Q$q answer mismatch", exp.first(), read.selectedOption)
+                }
+            }
+        }
+
+        // Scenario 3: Blank & filled 100Q A4 sheet with upper vertical bow (-11px), 5-row dividers & dim lighting
+        val spec100 = OmrTemplateSpec(questionCount = 100, optionCount = 4, rollDigits = 3, setCount = 2)
+        val (blank100Px, b100W, b100H) = renderSyntheticSheet(
+            spec = spec100,
+            rollDigitsStr = "",
+            setIndex = -1,
+            answers = emptyMap(),
+            skewX = 10f,
+            skewY = 8f,
+            rotate180 = false,
+            shadowGradient = true,
+            darkPrintMode = true,
+            inkBleedBlur = true,
+            fullHdRes = true,
+            heavyBoldBDLetters = true,
+            drawFiveRowDividers = true,
+            upperBowYNorm = -0.0085f,
+            paperLuminanceScale = 0.78f
+        )
+        val blank100Res = OmrVisionEngine.analyze(blank100Px, b100W, b100H, spec100, produceWarpedImage = false)
+        assertTrue("Curved blank 100Q scan failed: ${blank100Res.errorMessage}", blank100Res.success)
+        for (q in 1..100) {
+            val read = blank100Res.questionReads[q - 1]
+            assertEquals("False mark on blank 100Q Q$q (${read.markedOptions})", BubbleState.EMPTY, read.state)
+        }
+    }
+
+    @Test
     fun `validates full PDF sheet layout bounds across 20Q to 200Q with 2 to 8 roll digits and 1 to 10 sets`() {
         val qCounts = listOf(20, 50, 75, 100, 150, 180, 200)
         val rollDigitsList = listOf(2, 3, 4, 6, 8)
@@ -835,7 +934,10 @@ class OmrVisionEngineTest {
         inkBleedBlur: Boolean = false,
         middlePaperBowXNorm: Float = 0f,
         fullHdRes: Boolean = false,
-        heavyBoldBDLetters: Boolean = false
+        heavyBoldBDLetters: Boolean = false,
+        drawFiveRowDividers: Boolean = false,
+        upperBowYNorm: Float = 0f,
+        paperLuminanceScale: Float = 1.0f
     ): Triple<IntArray, Int, Int> {
         val layout = OmrTemplateGeometry.computeLayout(spec)
         val w = when {
@@ -1014,8 +1116,12 @@ class OmrVisionEngineTest {
             val bowX = if (middlePaperBowXNorm != 0f) {
                 middlePaperBowXNorm * kotlin.math.sin(colFrac * kotlin.math.PI).toFloat()
             } else 0f
+            val bowY = if (upperBowYNorm != 0f) {
+                // Realistic upper-grid paper curl tapering cleanly toward bottom anchor rows
+                upperBowYNorm * ((1f - colFrac) * (1f - colFrac))
+            } else 0f
             row.bubbles.forEachIndexed { optIdx, rawSlot ->
-                val slot = rawSlot.copy(cx = rawSlot.cx + shiftGridXNorm + bowX, cy = rawSlot.cy + shiftGridYNorm)
+                val slot = rawSlot.copy(cx = rawSlot.cx + shiftGridXNorm + bowX, cy = rawSlot.cy + shiftGridYNorm + bowY)
                 drawCircleRing(slot.cx, slot.cy, slot.radius, ringColor)
                 if ((darkPrintMode || heavyBoldBDLetters) && optIdx !in marked) {
                     drawBitmapGlyph(slot.cx, slot.cy, slot.radius, ('A' + optIdx), 0xFF000000.toInt())
@@ -1049,6 +1155,22 @@ class OmrVisionEngineTest {
                     }
                 }
             }
+            if (drawFiveRowDividers && rowInCol % 5 == 4 && rowInCol + 1 < layout.rowsPerColumn && row.questionNumber < spec.questionCount) {
+                val nextRow = layout.questionRows.getOrNull(row.questionNumber)
+                if (nextRow != null) {
+                    val nextColFrac = ((nextRow.questionNumber - 1) % layout.rowsPerColumn).toFloat() / (layout.rowsPerColumn - 1).coerceAtLeast(1)
+                    val nextBowY = if (upperBowYNorm != 0f) upperBowYNorm * ((1f - nextColFrac) * (1f - nextColFrac)) else 0f
+                    val cyCur = (row.bubbles.first().cy + shiftGridYNorm + bowY) * h
+                    val cyNext = (nextRow.bubbles.first().cy + shiftGridYNorm + nextBowY) * h
+                    val divY = ((cyCur + cyNext) * 0.5f).roundToInt()
+                    val colIdx = (row.questionNumber - 1) / layout.rowsPerColumn
+                    val gridStartX = if (layout.isHalfSheet) 0.363f else 0.055f
+                    val gridColW = ((if (layout.isHalfSheet) 0.930f else 0.945f) - gridStartX) / layout.columnCount
+                    val x0 = ((gridStartX + colIdx * gridColW) * w + 4).roundToInt()
+                    val x1 = ((gridStartX + (colIdx + 1) * gridColW) * w - 4).roundToInt()
+                    fillBox(x0, divY - 1, x1, divY, 0xFF475569.toInt())
+                }
+            }
         }
 
         // Simulate real printer ink bleed + optical softness (3x3 box blur weighted)
@@ -1074,11 +1196,11 @@ class OmrVisionEngineTest {
             System.arraycopy(blurred, 0, sheet, 0, sheet.size)
         }
 
-        // Optional shadow gradient to test adaptive paper baseline invariance
-        if (shadowGradient) {
+        // Optional shadow gradient + indoor paper dimming to test adaptive paper baseline invariance
+        if (shadowGradient || paperLuminanceScale < 0.99f) {
             for (y in 0 until h) {
                 for (x in 0 until w) {
-                    val shade = 1f - (x.toFloat() / w) * 0.25f - (y.toFloat() / h) * 0.15f
+                    val shade = (if (shadowGradient) 1f - (x.toFloat() / w) * 0.25f - (y.toFloat() / h) * 0.15f else 1f) * paperLuminanceScale
                     val c = sheet[y * w + x]
                     val r = (((c ushr 16) and 0xFF) * shade).roundToInt().coerceIn(0, 255)
                     val g = (((c ushr 8) and 0xFF) * shade).roundToInt().coerceIn(0, 255)

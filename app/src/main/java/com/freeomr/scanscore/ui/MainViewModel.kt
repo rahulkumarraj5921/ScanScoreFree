@@ -385,23 +385,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun generateAndOpenLatestExamPdf(
         context: Context,
         exam: ExamConfig,
-        audience: String
+        audience: String,
+        scansOverride: List<ScanResultEntity>? = null
     ) {
         viewModelScope.launch(safeHandler) {
-            val freshScans = withContext(Dispatchers.IO) {
+            val targetScans = scansOverride?.takeIf { it.isNotEmpty() } ?: withContext(Dispatchers.IO) {
                 db.scanResultDao().getByExam(exam.id)
             }
-            if (freshScans.isEmpty()) {
+            if (targetScans.isEmpty()) {
                 _statusMessage.value = "No scanned sheets found yet for this exam."
                 return@launch
             }
             generateAndOpenReportPdf(
                 context = context,
                 exam = exam,
-                scans = freshScans,
+                scans = targetScans,
                 options = ReportOptions(),
                 audience = audience,
-                selectedScan = freshScans.firstOrNull()
+                selectedScan = targetScans.firstOrNull()
             )
         }
     }

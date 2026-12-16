@@ -82,7 +82,8 @@ data class EsclResolvedScanConfig(
     val heightUnits: Int,
     val dpi: Int,
     val colorMode: String,
-    val documentFormat: String
+    val documentFormat: String,
+    val duplex: Boolean? = null
 )
 
 /**
@@ -395,11 +396,13 @@ object EsclProtocol {
             heightUnits = heightUnits,
             dpi = dpi,
             colorMode = colorMode,
-            documentFormat = format
+            documentFormat = format,
+            duplex = if (caps.adfSupportsDuplex && actualSource == EsclInputSource.ADF) false else null
         )
     }
 
     fun buildScanSettingsXml(config: EsclResolvedScanConfig): String {
+        val duplexTag = config.duplex?.let { "\n              <scan:Duplex>$it</scan:Duplex>" } ?: ""
         return """
             <?xml version="1.0" encoding="UTF-8"?>
             <scan:ScanSettings xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm" xmlns:scan="http://schemas.hp.com/schemas/imaging/con/eSCL/2014/05">
@@ -413,7 +416,7 @@ object EsclProtocol {
                   <pwg:ContentRegionUnits>escl:ThreeHundredthsOfInches</pwg:ContentRegionUnits>
                 </pwg:ScanRegion>
               </pwg:ScanRegions>
-              <pwg:InputSource>${config.inputSource.pwgValue}</pwg:InputSource>
+              <pwg:InputSource>${config.inputSource.pwgValue}</pwg:InputSource>$duplexTag
               <scan:Intent>Document</scan:Intent>
               <scan:ColorMode>${config.colorMode}</scan:ColorMode>
               <scan:XResolution>${config.dpi}</scan:XResolution>
@@ -677,7 +680,7 @@ object EsclNetworkClient {
                         // For Platen flatbed there is only 1 glass scan page
                         if (config.inputSource == EsclInputSource.PLATEN) break
                     }
-                    404 -> {
+                    204, 404, 410 -> {
                         // Normal eSCL end-of-job marker (ADF feeder finished all pages)
                         break
                     }

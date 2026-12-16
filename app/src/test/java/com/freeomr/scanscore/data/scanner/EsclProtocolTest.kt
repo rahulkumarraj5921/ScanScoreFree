@@ -112,8 +112,13 @@ class EsclProtocolTest {
 
         val settingsXml = EsclProtocol.buildScanSettingsXml(adfCfg)
         assertTrue(settingsXml.contains("<pwg:InputSource>Feeder</pwg:InputSource>"))
+        assertTrue(settingsXml.contains("<scan:Duplex>false</scan:Duplex>"))
         assertTrue(settingsXml.contains("<scan:XResolution>300</scan:XResolution>"))
         assertTrue(settingsXml.contains("<scan:ColorMode>RGB24</scan:ColorMode>"))
+
+        val simplexOnlyCaps = caps.copy(adfSupportsDuplex = false)
+        val simplexCfg = EsclProtocol.pickScanConfig(simplexOnlyCaps, EsclInputSource.ADF)
+        assertFalse(EsclProtocol.buildScanSettingsXml(simplexCfg).contains("Duplex"))
     }
 
     @Test

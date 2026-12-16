@@ -164,7 +164,7 @@ fun ScannerScreen(
     onDiscardPendingScan: () -> Unit,
     onKeyScanned: (Map<Int, Int>) -> Unit = {},
     onOpenScanResult: (Long) -> Unit,
-    onExportBatchResultPdf: (String) -> Unit = {}
+    onExportBatchResultPdf: (String, List<ScanResultEntity>?) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1376,8 +1376,8 @@ fun ScannerScreen(
                     }
                     saved
                 },
-                onExportResultPdf = { audience ->
-                    onExportBatchResultPdf(audience)
+                onExportResultPdf = { audience, batchScans ->
+                    onExportBatchResultPdf(audience, batchScans)
                 }
             )
         }

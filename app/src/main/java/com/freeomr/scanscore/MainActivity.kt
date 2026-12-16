@@ -379,8 +379,8 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                                     launchSingleTop = true
                                 }
                             },
-                            onExportBatchResultPdf = { audience ->
-                                vm.generateAndOpenLatestExamPdf(context, exam.toDomain(), audience)
+                            onExportBatchResultPdf = { audience, batchScans ->
+                                vm.generateAndOpenLatestExamPdf(context, exam.toDomain(), audience, scansOverride = batchScans)
                             }
                         )
                     }
@@ -568,8 +568,8 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                                 exam = exam.toDomain(),
                                 onDismiss = { showHardwareScanner = false },
                                 onSaveScan = { read -> vm.saveOmrScan(examId, read) },
-                                onExportResultPdf = { audience ->
-                                    vm.generateAndOpenLatestExamPdf(context, exam.toDomain(), audience)
+                                onExportResultPdf = { audience, batchScans ->
+                                    vm.generateAndOpenLatestExamPdf(context, exam.toDomain(), audience, scansOverride = batchScans)
                                 }
                             )
                         }

@@ -76,6 +76,7 @@ import com.freeomr.scanscore.data.scanner.EsclInputSource
 import com.freeomr.scanscore.data.scanner.EsclNetworkClient
 import com.freeomr.scanscore.domain.model.ExamConfig
 import com.freeomr.scanscore.domain.model.OmrReadResult
+import com.freeomr.scanscore.domain.omr.GradingEngine
 import com.freeomr.scanscore.ui.theme.ScanColors
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -88,7 +89,7 @@ fun HardwareScannerDialog(
     exam: ExamConfig,
     onDismiss: () -> Unit,
     onSaveScan: suspend (OmrReadResult) -> ScanResultEntity?,
-    onExportResultPdf: (audience: String) -> Unit
+    onExportResultPdf: (audience: String, batchScans: List<ScanResultEntity>?) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -168,9 +169,9 @@ fun HardwareScannerDialog(
     fun finishBatchAndAutoExport(summary: BatchScanSummary) {
         lastSummary = summary
         if (summary.savedCount > 0) {
-            liveStatus = "Completed: ${summary.savedCount} sheet(s) graded at 100% Full-HD accuracy."
+            liveStatus = "This Scan: ${summary.savedCount} sheet(s) graded at Full-HD accuracy."
             if (autoGeneratePdf) {
-                onExportResultPdf(autoPdfAudience)
+                onExportResultPdf(autoPdfAudience, summary.savedScans)
             }
         } else {
             liveErrorText = summary.failedNotes.firstOrNull() ?: "No valid OMR sheets detected in the scanned pages."
@@ -726,26 +727,46 @@ fun HardwareScannerDialog(
                                     }
                                 }
                                 if (summary.savedCount > 0) {
+                                    summary.savedScans.take(5).forEachIndexed { idx, scanItem ->
+                                        Text(
+                                            "✓ #${idx + 1}: Roll ${scanItem.rollNumber.ifBlank { "—" }} • Set ${scanItem.detectedSetCode} • ${GradingEngine.formatScore(scanItem.totalScore)}/${GradingEngine.formatScore(scanItem.maxScore)} (✓${scanItem.correctCount} ✕${scanItem.wrongCount})",
+                                            fontSize = 11.sp,
+                                            color = ScanColors.EmeraldDark
+                                        )
+                                    }
+                                    if (summary.savedScans.size > 5) {
+                                        Text(
+                                            "+${summary.savedScans.size - 5} more sheet(s) in this scan",
+                                            fontSize = 11.sp,
+                                            color = ScanColors.MutedText
+                                        )
+                                    }
                                     Row(
                                         modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         Button(
-                                            onClick = { onExportResultPdf("CLASS") },
+                                            onClick = { onExportResultPdf("CLASS", summary.savedScans) },
                                             modifier = Modifier.weight(1f),
                                             shape = RoundedCornerShape(10.dp),
                                             colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
                                         ) {
-                                            Text("Class PDF", fontSize = 12.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                                            Text("This Scan PDF (${summary.savedCount})", fontSize = 11.5.sp, color = Color.White, fontWeight = FontWeight.Bold)
                                         }
                                         OutlinedButton(
-                                            onClick = { onExportResultPdf("ALL") },
+                                            onClick = { onExportResultPdf("ALL", summary.savedScans) },
                                             modifier = Modifier.weight(1f),
                                             shape = RoundedCornerShape(10.dp),
                                             border = BorderStroke(1.dp, ScanColors.EmeraldPrimary)
                                         ) {
-                                            Text("Scorecards PDF", fontSize = 12.sp, color = ScanColors.EmeraldPrimary, fontWeight = FontWeight.Bold)
+                                            Text("Scorecards (${summary.savedCount})", fontSize = 11.5.sp, color = ScanColors.EmeraldPrimary, fontWeight = FontWeight.Bold)
                                         }
+                                    }
+                                    TextButton(
+                                        onClick = { onExportResultPdf("CLASS", null) },
+                                        modifier = Modifier.align(Alignment.CenterHorizontally)
+                                    ) {
+                                        Text("Or Export Combined Full Exam PDF", fontSize = 11.sp, color = ScanColors.EmeraldDark)
                                     }
                                 }
                             }

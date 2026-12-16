@@ -42,9 +42,9 @@ data class BatchScanSummary(
  */
 object BatchOmrImportEngine {
 
-    private const val MAX_SCAN_DIM = 2800
+    private const val MAX_SCAN_DIM = 3200
     private const val SAMPLE_FLOOR = 2400
-    private const val PDF_LONG_EDGE_PX = 2600
+    private const val PDF_LONG_EDGE_PX = 2800
 
     suspend fun processDocumentBytes(
         context: Context,
@@ -287,6 +287,30 @@ object BatchOmrImportEngine {
             return BatchScanSummary(sourceLabel, 1, 2, saved.size, fails, saved)
         } else {
             analyzeAndPersistSingle(sourceLabel, bitmap, spec, saveScan, saved, fails)
+            // Fallback for a pre-cut 50Q half-sheet scanned inside a portrait A4 flatbed/ADF frame with lid margins
+            if (saved.isEmpty() && !splitTwoPerA4For50Q && spec.questionCount <= 50 && bitmap.height > bitmap.width * 1.15f) {
+                val w = bitmap.width
+                val h = bitmap.height
+                val topH = (h * 0.55f).roundToInt().coerceIn(120, h)
+                val botStartY = (h * 0.45f).roundToInt().coerceIn(0, max(0, h - 120))
+                val botH = (h - botStartY).coerceAtLeast(120)
+                val probeFails = ArrayList<String>(2)
+                for ((tag, startY, cropH) in listOf(
+                    Triple("$sourceLabel (Top Half)", 0, topH),
+                    Triple("$sourceLabel (Bottom Half)", botStartY, botH)
+                )) {
+                    coroutineContext.ensureActive()
+                    var cropped: Bitmap? = null
+                    try {
+                        cropped = Bitmap.createBitmap(bitmap, 0, startY, w, cropH)
+                        analyzeAndPersistSingle(tag, cropped, spec, saveScan, saved, probeFails)
+                        if (saved.isNotEmpty()) break
+                    } finally {
+                        cropped?.let { if (!it.isRecycled) it.recycle() }
+                    }
+                }
+                if (saved.isNotEmpty()) fails.clear()
+            }
             return BatchScanSummary(sourceLabel, 1, 1, saved.size, fails, saved)
         }
     }

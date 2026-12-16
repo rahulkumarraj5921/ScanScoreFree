@@ -363,7 +363,7 @@ class ScanScoreRepository(
             val createdBmp = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
             bmp = createdBmp
             FileOutputStream(file).use { out ->
-                createdBmp.compress(Bitmap.CompressFormat.JPEG, 92, out)
+                createdBmp.compress(Bitmap.CompressFormat.JPEG, 95, out)
             }
             file.absolutePath
         }.getOrDefault("").also {

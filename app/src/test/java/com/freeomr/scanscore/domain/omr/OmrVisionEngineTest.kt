@@ -841,6 +841,69 @@ class OmrVisionEngineTest {
     }
 
     @Test
+    fun `rejects missing cropped TR corner instead of misgrading and keeps Full-HD 50Q blank Q22 and Q45 clean`() {
+        val spec = OmrTemplateSpec(questionCount = 50, optionCount = 4, rollDigits = 3, setCount = 2)
+        // Part A: Full-HD 1920+ blank 50Q half-sheet with strong upper bow (-18px) and 5-row dividers
+        val (cleanPx, cleanW, cleanH) = renderSyntheticSheet(
+            spec = spec,
+            rollDigitsStr = "",
+            setIndex = -1,
+            answers = emptyMap(),
+            skewX = 16f,
+            skewY = 10f,
+            rotate180 = false,
+            shadowGradient = true,
+            darkPrintMode = true,
+            inkBleedBlur = true,
+            fullHdRes = true,
+            heavyBoldBDLetters = true,
+            drawFiveRowDividers = true,
+            upperBowYNorm = -0.0155f,
+            paperLuminanceScale = 0.78f
+        )
+        val cleanRes = OmrVisionEngine.analyze(cleanPx, cleanW, cleanH, spec, produceWarpedImage = true)
+        assertTrue("Full-HD 50Q half-sheet scan failed: ${cleanRes.errorMessage}", cleanRes.success)
+        assertEquals(1920, cleanRes.warpedWidth)
+        assertEquals(1358, cleanRes.warpedHeight)
+        for (q in 1..50) {
+            val read = cleanRes.questionReads[q - 1]
+            assertEquals("Blank 50Q Q$q should be EMPTY (got ${read.state} ${read.markedOptions})", BubbleState.EMPTY, read.state)
+        }
+
+        // Part B: If TR corner square is physically occluded/cropped out of photo (reproducing clipped handheld TR corner),
+        // engine must reject rather than silently locking MARKS bar & misgrading Q22/Q45
+        val occludedPx = cleanPx.copyOf()
+        for (y in 0 until (cleanH * 0.22f).toInt()) {
+            val row = y * cleanW
+            for (x in (cleanW * 0.86f).toInt() until cleanW) {
+                occludedPx[row + x] = 0xFFCBD5E1.toInt()
+            }
+        }
+        assertTrue("detectCornersOnly must refuse incomplete 3-corner crop", OmrVisionEngine.detectCornersOnly(occludedPx, cleanW, cleanH, true).isEmpty())
+        val occludedRes = OmrVisionEngine.analyze(occludedPx, cleanW, cleanH, spec, produceWarpedImage = false)
+        assertTrue("analyze must refuse incomplete 3-corner crop instead of false-grading", !occludedRes.success)
+
+        // Part C: Heavy localized shadow over TR corner while still visible -> multi-pass / corner relock recovers 4/4 corners cleanly
+        val shadowedTrPx = cleanPx.copyOf()
+        for (y in 0 until (cleanH * 0.20f).toInt()) {
+            val row = y * cleanW
+            for (x in (cleanW * 0.85f).toInt() until cleanW) {
+                val c = shadowedTrPx[row + x]
+                val r = (((c ushr 16) and 0xFF) * 0.62f).toInt()
+                val g = (((c ushr 8) and 0xFF) * 0.62f).toInt()
+                val b = ((c and 0xFF) * 0.62f).toInt()
+                shadowedTrPx[row + x] = (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        val shadowedRes = OmrVisionEngine.analyze(shadowedTrPx, cleanW, cleanH, spec, produceWarpedImage = false)
+        assertTrue("Shadowed TR Full-HD 50Q recovery failed: ${shadowedRes.errorMessage}", shadowedRes.success)
+        for (q in 1..50) {
+            val read = shadowedRes.questionReads[q - 1]
+            assertEquals("Shadowed TR blank 50Q Q$q should stay EMPTY", BubbleState.EMPTY, read.state)
+        }
+    }
+
+    @Test
     fun `validates full PDF sheet layout bounds across 20Q to 200Q with 2 to 8 roll digits and 1 to 10 sets`() {
         val qCounts = listOf(20, 50, 75, 100, 150, 180, 200)
         val rollDigitsList = listOf(2, 3, 4, 6, 8)

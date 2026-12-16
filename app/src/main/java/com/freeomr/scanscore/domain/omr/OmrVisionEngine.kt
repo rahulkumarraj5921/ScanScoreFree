@@ -22,8 +22,8 @@ object OmrVisionEngine {
 
     const val WARPED_WIDTH = 1440
     const val WARPED_HEIGHT = 2038 // 1440 * 842 / 595
-    const val HALF_WARPED_WIDTH = 1440
-    const val HALF_WARPED_HEIGHT = 1019 // 1440 * 421 / 595
+    const val HALF_WARPED_WIDTH = 1920
+    const val HALF_WARPED_HEIGHT = 1358 // 1920 * 421 / 595
 
     private data class BubbleMetrics(
         val moatScore: Float,
@@ -64,15 +64,8 @@ object OmrVisionEngine {
         expectedHalfSheet: Boolean? = null
     ): List<NormalizedPoint> {
         if (width < 120 || height < 120 || pixels.size.toLong() < width.toLong() * height) return emptyList()
-        val found = findCornerQuad(pixels, width, height, targetShort = 320f, expectedHalfSheet = expectedHalfSheet)
-            ?: return emptyList()
-        val rawPts = found.quad.map { blob ->
-            PerspectiveMath.Point2D(blob.cx / found.downScale, blob.cy / found.downScale)
-        }
-        // Reject ~45-degree diamond locks that cannot be a real horizontally/vertically framed sheet
-        val edx = abs(rawPts[1].x - rawPts[0].x)
-        val edy = abs(rawPts[1].y - rawPts[0].y)
-        if (min(edx, edy) > max(edx, edy) * 0.62f) return emptyList()
+        val candidateQuads = findCornerQuadCandidates(pixels, width, height, targetShort = 320f, expectedHalfSheet = expectedHalfSheet)
+        if (candidateQuads.isEmpty()) return emptyList()
 
         val layoutsToCheck = when (expectedHalfSheet) {
             true -> listOf(OmrTemplateGeometry.computeLayout(OmrTemplateSpec(questionCount = 50)))
@@ -83,61 +76,67 @@ object OmrVisionEngine {
             )
         }
 
-        val topLen = hypot(rawPts[1].x - rawPts[0].x, rawPts[1].y - rawPts[0].y)
-        val botLen = hypot(rawPts[2].x - rawPts[3].x, rawPts[2].y - rawPts[3].y)
-        val leftLen = hypot(rawPts[3].x - rawPts[0].x, rawPts[3].y - rawPts[0].y)
-        val rightLen = hypot(rawPts[2].x - rawPts[1].x, rawPts[2].y - rawPts[1].y)
-        val avgW = (topLen + botLen) * 0.5f
-        val avgH = (leftLen + rightLen) * 0.5f
+        for (found in candidateQuads) {
+            val rawPts = found.quad.map { blob ->
+                PerspectiveMath.Point2D(blob.cx / found.downScale, blob.cy / found.downScale)
+            }
+            // Reject ~45-degree diamond locks that cannot be a real horizontally/vertically framed sheet
+            val edx = abs(rawPts[1].x - rawPts[0].x)
+            val edy = abs(rawPts[1].y - rawPts[0].y)
+            if (min(edx, edy) > max(edx, edy) * 0.62f) continue
 
-        var verifiedMatch = false
-        for (layout in layoutsToCheck) {
-            val cw = if (layout.isHalfSheet) HALF_WARPED_WIDTH else WARPED_WIDTH
-            val ch = if (layout.isHalfSheet) HALF_WARPED_HEIGHT else WARPED_HEIGHT
-            var ordered = rawPts
-            if ((layout.isHalfSheet && avgH > avgW * 1.12f) || (!layout.isHalfSheet && avgW > avgH * 1.12f)) {
-                ordered = listOf(ordered[1], ordered[2], ordered[3], ordered[0])
-            }
-            val canonCorners = listOf(
-                PerspectiveMath.Point2D(layout.cornerTL.x * cw, layout.cornerTL.y * ch),
-                PerspectiveMath.Point2D(layout.cornerTR.x * cw, layout.cornerTR.y * ch),
-                PerspectiveMath.Point2D(layout.cornerBR.x * cw, layout.cornerBR.y * ch),
-                PerspectiveMath.Point2D(layout.cornerBL.x * cw, layout.cornerBL.y * ch)
-            )
-            var hMat = PerspectiveMath.solveHomography(canonCorners, ordered) ?: continue
-            var brLum = sampleCircleLuminanceFull(pixels, width, height, hMat, layout.orientationDotBR.x * cw, layout.orientationDotBR.y * ch, layout.orientationDotRadius * cw * 0.75f)
-            var tlLum = sampleCircleLuminanceFull(pixels, width, height, hMat, layout.orientationDotCheckTL.x * cw, layout.orientationDotCheckTL.y * ch, layout.orientationDotRadius * cw * 0.75f)
-            if (tlLum + 25f < brLum && tlLum < 155f) {
-                ordered = listOf(ordered[2], ordered[3], ordered[0], ordered[1])
-                hMat = PerspectiveMath.solveHomography(canonCorners, ordered) ?: continue
-                brLum = sampleCircleLuminanceFull(pixels, width, height, hMat, layout.orientationDotBR.x * cw, layout.orientationDotBR.y * ch, layout.orientationDotRadius * cw * 0.75f)
-                tlLum = sampleCircleLuminanceFull(pixels, width, height, hMat, layout.orientationDotCheckTL.x * cw, layout.orientationDotCheckTL.y * ch, layout.orientationDotRadius * cw * 0.75f)
-            }
-            if (verifyWarpedCorners(pixels, width, height, hMat, layout, cw, ch) >= 3 &&
-                brLum <= min(198f, tlLum * 0.80f) &&
-                (tlLum - brLum) >= 22f
-            ) {
-                verifiedMatch = true
-                break
+            val topLen = hypot(rawPts[1].x - rawPts[0].x, rawPts[1].y - rawPts[0].y)
+            val botLen = hypot(rawPts[2].x - rawPts[3].x, rawPts[2].y - rawPts[3].y)
+            val leftLen = hypot(rawPts[3].x - rawPts[0].x, rawPts[3].y - rawPts[0].y)
+            val rightLen = hypot(rawPts[2].x - rawPts[1].x, rawPts[2].y - rawPts[1].y)
+            val avgW = (topLen + botLen) * 0.5f
+            val avgH = (leftLen + rightLen) * 0.5f
+
+            for (layout in layoutsToCheck) {
+                val cw = if (layout.isHalfSheet) HALF_WARPED_WIDTH else WARPED_WIDTH
+                val ch = if (layout.isHalfSheet) HALF_WARPED_HEIGHT else WARPED_HEIGHT
+                var ordered = rawPts
+                if ((layout.isHalfSheet && avgH > avgW * 1.12f) || (!layout.isHalfSheet && avgW > avgH * 1.12f)) {
+                    ordered = listOf(ordered[1], ordered[2], ordered[3], ordered[0])
+                }
+                val canonCorners = listOf(
+                    PerspectiveMath.Point2D(layout.cornerTL.x * cw, layout.cornerTL.y * ch),
+                    PerspectiveMath.Point2D(layout.cornerTR.x * cw, layout.cornerTR.y * ch),
+                    PerspectiveMath.Point2D(layout.cornerBR.x * cw, layout.cornerBR.y * ch),
+                    PerspectiveMath.Point2D(layout.cornerBL.x * cw, layout.cornerBL.y * ch)
+                )
+                var hMat = PerspectiveMath.solveHomography(canonCorners, ordered) ?: continue
+                var brLum = sampleCircleLuminanceFull(pixels, width, height, hMat, layout.orientationDotBR.x * cw, layout.orientationDotBR.y * ch, layout.orientationDotRadius * cw * 0.75f)
+                var tlLum = sampleCircleLuminanceFull(pixels, width, height, hMat, layout.orientationDotCheckTL.x * cw, layout.orientationDotCheckTL.y * ch, layout.orientationDotRadius * cw * 0.75f)
+                if (tlLum + 25f < brLum && tlLum < 155f) {
+                    ordered = listOf(ordered[2], ordered[3], ordered[0], ordered[1])
+                    hMat = PerspectiveMath.solveHomography(canonCorners, ordered) ?: continue
+                    brLum = sampleCircleLuminanceFull(pixels, width, height, hMat, layout.orientationDotBR.x * cw, layout.orientationDotBR.y * ch, layout.orientationDotRadius * cw * 0.75f)
+                    tlLum = sampleCircleLuminanceFull(pixels, width, height, hMat, layout.orientationDotCheckTL.x * cw, layout.orientationDotCheckTL.y * ch, layout.orientationDotRadius * cw * 0.75f)
+                }
+                if (verifyWarpedCorners(pixels, width, height, hMat, layout, cw, ch).count { it } == 4 &&
+                    brLum <= min(198f, tlLum * 0.80f) &&
+                    (tlLum - brLum) >= 22f
+                ) {
+                    return rawPts.map { pt ->
+                        NormalizedPoint(
+                            x = (pt.x / width.toFloat()).coerceIn(0f, 1f),
+                            y = (pt.y / height.toFloat()).coerceIn(0f, 1f)
+                        )
+                    }
+                }
             }
         }
-        if (!verifiedMatch) return emptyList()
-
-        return rawPts.map { pt ->
-            NormalizedPoint(
-                x = (pt.x / width.toFloat()).coerceIn(0f, 1f),
-                y = (pt.y / height.toFloat()).coerceIn(0f, 1f)
-            )
-        }
+        return emptyList()
     }
 
-    private fun findCornerQuad(
+    private fun findCornerQuadCandidates(
         pixels: IntArray,
         width: Int,
         height: Int,
         targetShort: Float,
         expectedHalfSheet: Boolean? = null
-    ): QuadDetection? {
+    ): List<QuadDetection> {
         val shortDim = min(width, height).toFloat()
         val downScale = if (shortDim > targetShort) targetShort / shortDim else 1f
         val dw = max(120, (width * downScale).roundToInt())
@@ -160,44 +159,156 @@ object OmrVisionEngine {
 
         val integral = buildIntegral(gray, dw, dh)
         val binary = adaptiveThreshold(gray, integral, dw, dh, thresholdMul = 0.77f, minDelta = 16f, maxLum = 185)
+        val visited = BooleanArray(dw * dh)
+        val queue = IntArray(dw * dh)
+        val results = ArrayList<QuadDetection>(4)
+
+        fun addIfNovel(quad: List<CandidateBlob>?) {
+            if (quad == null) return
+            val isDuplicate = results.any { existing ->
+                existing.quad.zip(quad).all { (a, b) ->
+                    hypot(a.cx - b.cx, a.cy - b.cy) < 4f
+                }
+            }
+            if (!isDuplicate) results.add(QuadDetection(quad, downScale))
+        }
 
         // Pass 1: Crisp solid squares (strictest shape & area match)
-        var blobs = findCornerCandidates(binary, gray, dw, dh, minFill = 0.56f, minContrast = 35f, maxAspect = 1.48f)
-        var quadDown = selectBestCornerQuad(blobs, dw, dh, expectedHalfSheet, areaFactor = 0.34f)
+        addIfNovel(
+            selectBestCornerQuad(
+                findCornerCandidates(binary, gray, dw, dh, minFill = 0.56f, minContrast = 35f, maxAspect = 1.48f, visited = visited, queue = queue),
+                dw, dh, expectedHalfSheet, areaFactor = 0.34f
+            )
+        )
 
         // Pass 2: Cross-erosion severs thin 1-2px border lines accidentally bridging corner squares
-        if (quadDown == null) {
-            val eroded = erodeCross3(binary, dw, dh)
-            blobs = findCornerCandidates(
-                eroded, gray, dw, dh,
-                minFill = 0.52f, minContrast = 28f, maxAspect = 1.52f,
-                minSideOverride = max(3, (min(dw, dh) * 0.008f).toInt())
+        val eroded = erodeCross3(binary, dw, dh)
+        addIfNovel(
+            selectBestCornerQuad(
+                findCornerCandidates(
+                    eroded, gray, dw, dh,
+                    minFill = 0.52f, minContrast = 28f, maxAspect = 1.54f,
+                    minSideOverride = max(4, (min(dw, dh) * 0.009f).toInt()),
+                    visited = visited, queue = queue
+                ),
+                dw, dh, expectedHalfSheet, areaFactor = 0.18f
             )
-            quadDown = selectBestCornerQuad(blobs, dw, dh, expectedHalfSheet, areaFactor = 0.18f)
-        }
+        )
 
-        // Pass 3: Slightly relaxed fill/contrast without erosion
-        if (quadDown == null) {
-            blobs = findCornerCandidates(binary, gray, dw, dh, minFill = 0.45f, minContrast = 24f, maxAspect = 1.55f)
-            quadDown = selectBestCornerQuad(blobs, dw, dh, expectedHalfSheet, areaFactor = 0.30f)
-        }
+        // Pass 3: Relaxed fill/contrast & perspective aspect tolerance
+        addIfNovel(
+            selectBestCornerQuad(
+                findCornerCandidates(binary, gray, dw, dh, minFill = 0.45f, minContrast = 24f, maxAspect = 1.65f, visited = visited, queue = queue),
+                dw, dh, expectedHalfSheet, areaFactor = 0.28f
+            )
+        )
 
-        // Pass 4: Soft adaptive threshold + erosion fallback for dim indoor lighting
-        if (quadDown == null) {
+        // Pass 4: Soft adaptive threshold + erosion fallback for dim indoor lighting & oblique foreshortening
+        if (results.isEmpty() || targetShort >= 500f) {
             val softBinary = adaptiveThreshold(gray, integral, dw, dh, thresholdMul = 0.85f, minDelta = 10f, maxLum = 205)
-            blobs = findCornerCandidates(softBinary, gray, dw, dh, minFill = 0.44f, minContrast = 18f, maxAspect = 1.55f)
-            quadDown = selectBestCornerQuad(blobs, dw, dh, expectedHalfSheet, areaFactor = 0.28f)
-            if (quadDown == null) {
-                val erodedSoft = erodeCross3(softBinary, dw, dh)
-                blobs = findCornerCandidates(
-                    erodedSoft, gray, dw, dh,
-                    minFill = 0.48f, minContrast = 22f, maxAspect = 1.55f,
-                    minSideOverride = max(3, (min(dw, dh) * 0.008f).toInt())
+            addIfNovel(
+                selectBestCornerQuad(
+                    findCornerCandidates(softBinary, gray, dw, dh, minFill = 0.44f, minContrast = 18f, maxAspect = 1.68f, visited = visited, queue = queue),
+                    dw, dh, expectedHalfSheet, areaFactor = 0.26f
                 )
-                quadDown = selectBestCornerQuad(blobs, dw, dh, expectedHalfSheet, areaFactor = 0.16f)
+            )
+            if (results.isEmpty()) {
+                val erodedSoft = erodeCross3(softBinary, dw, dh)
+                addIfNovel(
+                    selectBestCornerQuad(
+                        findCornerCandidates(
+                            erodedSoft, gray, dw, dh,
+                            minFill = 0.48f, minContrast = 22f, maxAspect = 1.68f,
+                            minSideOverride = max(4, (min(dw, dh) * 0.009f).toInt()),
+                            visited = visited, queue = queue
+                        ),
+                        dw, dh, expectedHalfSheet, areaFactor = 0.16f
+                    )
+                )
             }
         }
-        return quadDown?.let { QuadDetection(it, downScale) }
+        return results
+    }
+
+    private data class ResolvedHomography(
+        val ordered: List<PerspectiveMath.Point2D>,
+        val canonToSrc: DoubleArray,
+        val rotated180: Boolean,
+        val validCornerCount: Int,
+        val avgContrast: Float,
+        val ringFitScore: Float
+    )
+
+    private fun relocateSingleMissingCorner(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        ordered: List<PerspectiveMath.Point2D>,
+        missIdx: Int,
+        layout: OmrTemplateLayout
+    ): List<PerspectiveMath.Point2D>? {
+        val adj1 = ordered[(missIdx + 1) % 4]
+        val opp = ordered[(missIdx + 2) % 4]
+        val adj2 = ordered[(missIdx + 3) % 4]
+        val predX = adj1.x + adj2.x - opp.x
+        val predY = adj1.y + adj2.y - opp.y
+
+        val spanW = max(hypot(adj1.x - predX, adj1.y - predY), hypot(adj2.x - opp.x, adj2.y - opp.y))
+        val spanH = max(hypot(adj2.x - predX, adj2.y - predY), hypot(adj1.x - opp.x, adj1.y - opp.y))
+        val estSidePx = (layout.cornerSize * if (layout.isHalfSheet) max(spanW, spanH) else min(spanW, spanH)).coerceIn(10f, 120f)
+        val searchRad = (max(spanW, spanH) * 0.12f).coerceIn(28f, max(width, height) * 0.15f)
+        val step = max(2.5f, estSidePx * 0.24f)
+        val cRad = (estSidePx * 0.30f).coerceAtLeast(2.5f)
+        val qOff = (estSidePx * 0.88f).coerceAtLeast(5f)
+
+        var bestX = predX
+        var bestY = predY
+        var bestScore = -999f
+        var sy = predY - searchRad
+        while (sy <= predY + searchRad) {
+            if (sy in cRad..(height - 1f - cRad)) {
+                var sx = predX - searchRad
+                while (sx <= predX + searchRad) {
+                    if (sx in cRad..(width - 1f - cRad)) {
+                        val centerL = (
+                            samplePixelLuminanceBilinear(pixels, width, height, sx, sy) +
+                                samplePixelLuminanceBilinear(pixels, width, height, sx - cRad, sy - cRad) +
+                                samplePixelLuminanceBilinear(pixels, width, height, sx + cRad, sy - cRad) +
+                                samplePixelLuminanceBilinear(pixels, width, height, sx - cRad, sy + cRad) +
+                                samplePixelLuminanceBilinear(pixels, width, height, sx + cRad, sy + cRad)
+                            ) * 0.2f
+                        if (centerL < 155f) {
+                            val qs = floatArrayOf(
+                                samplePixelLuminanceBilinear(pixels, width, height, sx + qOff, sy),
+                                samplePixelLuminanceBilinear(pixels, width, height, sx - qOff, sy),
+                                samplePixelLuminanceBilinear(pixels, width, height, sx, sy + qOff),
+                                samplePixelLuminanceBilinear(pixels, width, height, sx, sy - qOff)
+                            )
+                            qs.sort()
+                            val contrast = qs[1] - centerL
+                            if (contrast >= 22f && qs[1] >= centerL * 1.35f && qs[3] >= 72f) {
+                                val distPen = hypot(sx - predX, sy - predY) * 0.12f
+                                val sc = contrast - distPen
+                                if (sc > bestScore) {
+                                    bestScore = sc
+                                    bestX = sx
+                                    bestY = sy
+                                }
+                            }
+                        }
+                    }
+                    sx += step
+                }
+            }
+            sy += step
+        }
+        if (bestScore < 15f) return null
+        val refined = refineCornerCenter(
+            pixels, width, height,
+            approxX = bestX, approxY = bestY,
+            radius = max(6, (estSidePx * 0.72f).roundToInt())
+        )
+        return ordered.mapIndexed { idx, pt -> if (idx == missIdx) refined else pt }
     }
 
     fun analyze(
@@ -215,50 +326,24 @@ object OmrVisionEngine {
         }
 
         val layout = OmrTemplateGeometry.computeLayout(spec)
-        val detected = findCornerQuad(
+        val candidates = findCornerQuadCandidates(
             pixels = pixels,
             width = width,
             height = height,
-            targetShort = 600f,
+            targetShort = 800f,
             expectedHalfSheet = layout.isHalfSheet
-        ) ?: return OmrReadResult(
-            success = false,
-            errorMessage = "Could not find all 4 black corner squares. Keep the entire ${
-                if (layout.isHalfSheet) "${spec.questionCount}Q cut half-sheet" else "A4 OMR sheet"
-            } flat, bright, and uncropped inside the frame."
         )
-        val quadDown = detected.quad
-        val downScale = detected.downScale
-
-        // Map corners back to original full-resolution pixel coordinates and refine sub-pixel centroid
-        val fullGrayWindowRadius = max(6, ((quadDown.firstOrNull()?.width ?: 12) / downScale * 0.75f).roundToInt())
-        val cornersFull = quadDown.map { blob ->
-            refineCornerCenter(
-                pixels = pixels,
-                width = width,
-                height = height,
-                approxX = blob.cx / downScale,
-                approxY = blob.cy / downScale,
-                radius = fullGrayWindowRadius
+        if (candidates.isEmpty()) {
+            return OmrReadResult(
+                success = false,
+                errorMessage = "Could not find all 4 black corner squares. Keep the entire ${
+                    if (layout.isHalfSheet) "${spec.questionCount}Q cut half-sheet" else "A4 OMR sheet"
+                } flat, bright, and uncropped inside the frame."
             )
         }
 
         val canonW = if (layout.isHalfSheet) HALF_WARPED_WIDTH else WARPED_WIDTH
         val canonH = if (layout.isHalfSheet) HALF_WARPED_HEIGHT else WARPED_HEIGHT
-
-        var ordered = cornersFull // [TL, TR, BR, BL]
-        val topLen = hypot(ordered[1].x - ordered[0].x, ordered[1].y - ordered[0].y)
-        val botLen = hypot(ordered[2].x - ordered[3].x, ordered[2].y - ordered[3].y)
-        val leftLen = hypot(ordered[3].x - ordered[0].x, ordered[3].y - ordered[0].y)
-        val rightLen = hypot(ordered[2].x - ordered[1].x, ordered[2].y - ordered[1].y)
-        val avgW = (topLen + botLen) * 0.5f
-        val avgH = (leftLen + rightLen) * 0.5f
-
-        // Auto-rotate 90°/270° if a landscape half-sheet was placed vertically (or vice versa)
-        if ((layout.isHalfSheet && avgH > avgW * 1.12f) || (!layout.isHalfSheet && avgW > avgH * 1.12f)) {
-            ordered = listOf(ordered[1], ordered[2], ordered[3], ordered[0])
-        }
-
         val canonicalCorners = listOf(
             PerspectiveMath.Point2D(layout.cornerTL.x * canonW, layout.cornerTL.y * canonH),
             PerspectiveMath.Point2D(layout.cornerTR.x * canonW, layout.cornerTR.y * canonH),
@@ -266,69 +351,127 @@ object OmrVisionEngine {
             PerspectiveMath.Point2D(layout.cornerBL.x * canonW, layout.cornerBL.y * canonH)
         )
 
-        // Solve canonical-pixel -> full-source-pixel homography
-        var canonToSrc = PerspectiveMath.solveHomography(canonicalCorners, ordered)
-            ?: return OmrReadResult(success = false, errorMessage = "Unable to compute perspective transform")
+        var bestResolved: ResolvedHomography? = null
+        var bestValidCount = 0
+        var orientationFailed = false
 
-        // Check orientation marker (BR vs TL) to detect 180-degree rotated sheet
-        val brLum = sampleCircleLuminanceFull(
-            pixels, width, height, canonToSrc,
-            layout.orientationDotBR.x * canonW,
-            layout.orientationDotBR.y * canonH,
-            layout.orientationDotRadius * canonW * 0.75f
-        )
-        val tlLum = sampleCircleLuminanceFull(
-            pixels, width, height, canonToSrc,
-            layout.orientationDotCheckTL.x * canonW,
-            layout.orientationDotCheckTL.y * canonH,
-            layout.orientationDotRadius * canonW * 0.75f
-        )
+        for (detected in candidates) {
+            val quadDown = detected.quad
+            val downScale = detected.downScale
+            val fullGrayWindowRadius = max(6, ((quadDown.firstOrNull()?.width ?: 12) / downScale * 0.75f).roundToInt())
+            val cornersFull = quadDown.map { blob ->
+                refineCornerCenter(
+                    pixels = pixels,
+                    width = width,
+                    height = height,
+                    approxX = blob.cx / downScale,
+                    approxY = blob.cy / downScale,
+                    radius = fullGrayWindowRadius
+                )
+            }
 
-        var rotated180 = false
-        if (tlLum + 25f < brLum && tlLum < 155f) {
-            rotated180 = true
-            ordered = listOf(ordered[2], ordered[3], ordered[0], ordered[1])
-            canonToSrc = PerspectiveMath.solveHomography(canonicalCorners, ordered)
-                ?: return OmrReadResult(success = false, errorMessage = "Unable to solve rotated transform")
-        }
+            var ordered = cornersFull // [TL, TR, BR, BL]
+            val topLen = hypot(ordered[1].x - ordered[0].x, ordered[1].y - ordered[0].y)
+            val botLen = hypot(ordered[2].x - ordered[3].x, ordered[2].y - ordered[3].y)
+            val leftLen = hypot(ordered[3].x - ordered[0].x, ordered[3].y - ordered[0].y)
+            val rightLen = hypot(ordered[2].x - ordered[1].x, ordered[2].y - ordered[1].y)
+            val avgW = (topLen + botLen) * 0.5f
+            val avgH = (leftLen + rightLen) * 0.5f
 
-        // Post-homography sanity check: verify warped corners & orientation dot match the expected sheet layout
-        val validCornerCount = verifyWarpedCorners(pixels, width, height, canonToSrc, layout, canonW, canonH)
-        if (validCornerCount < 3) {
-            return OmrReadResult(
-                success = false,
-                errorMessage = "Corner marks could not be aligned cleanly ($validCornerCount/4 verified). Ensure this photo matches a ${spec.questionCount}Q OMR sheet and all 4 corners are clearly visible."
-            )
-        }
-        val finalBrLum = if (rotated180) {
-            sampleCircleLuminanceFull(
-                pixels, width, height, canonToSrc,
+            if ((layout.isHalfSheet && avgH > avgW * 1.12f) || (!layout.isHalfSheet && avgW > avgH * 1.12f)) {
+                ordered = listOf(ordered[1], ordered[2], ordered[3], ordered[0])
+            }
+
+            var canonToSrcCandidate = PerspectiveMath.solveHomography(canonicalCorners, ordered) ?: continue
+            val brLum = sampleCircleLuminanceFull(
+                pixels, width, height, canonToSrcCandidate,
                 layout.orientationDotBR.x * canonW,
                 layout.orientationDotBR.y * canonH,
                 layout.orientationDotRadius * canonW * 0.75f
             )
-        } else brLum
-        val finalTlLum = if (rotated180) {
-            sampleCircleLuminanceFull(
-                pixels, width, height, canonToSrc,
+            val tlLum = sampleCircleLuminanceFull(
+                pixels, width, height, canonToSrcCandidate,
                 layout.orientationDotCheckTL.x * canonW,
                 layout.orientationDotCheckTL.y * canonH,
                 layout.orientationDotRadius * canonW * 0.75f
             )
-        } else tlLum
-        if (finalBrLum > min(200f, finalTlLum * 0.80f) || (finalTlLum - finalBrLum) < 22f) {
+
+            var rotated180 = false
+            if (tlLum + 25f < brLum && tlLum < 155f) {
+                rotated180 = true
+                ordered = listOf(ordered[2], ordered[3], ordered[0], ordered[1])
+                canonToSrcCandidate = PerspectiveMath.solveHomography(canonicalCorners, ordered) ?: continue
+            }
+
+            var flags = verifyWarpedCorners(pixels, width, height, canonToSrcCandidate, layout, canonW, canonH)
+            var validCount = flags.count { it }
+            if (validCount == 3) {
+                val missIdx = flags.indexOfFirst { !it }
+                val relocated = relocateSingleMissingCorner(pixels, width, height, ordered, missIdx, layout)
+                if (relocated != null) {
+                    val relH = PerspectiveMath.solveHomography(canonicalCorners, relocated)
+                    if (relH != null) {
+                        val relFlags = verifyWarpedCorners(pixels, width, height, relH, layout, canonW, canonH)
+                        if (relFlags.count { it } == 4) {
+                            ordered = relocated
+                            canonToSrcCandidate = relH
+                            flags = relFlags
+                            validCount = 4
+                        }
+                    }
+                }
+            }
+            if (validCount > bestValidCount) bestValidCount = validCount
+            if (validCount < 4) continue
+
+            val finalBrLum = sampleCircleLuminanceFull(
+                pixels, width, height, canonToSrcCandidate,
+                layout.orientationDotBR.x * canonW,
+                layout.orientationDotBR.y * canonH,
+                layout.orientationDotRadius * canonW * 0.75f
+            )
+            val finalTlLum = sampleCircleLuminanceFull(
+                pixels, width, height, canonToSrcCandidate,
+                layout.orientationDotCheckTL.x * canonW,
+                layout.orientationDotCheckTL.y * canonH,
+                layout.orientationDotRadius * canonW * 0.75f
+            )
+            if (finalBrLum > min(200f, finalTlLum * 0.80f) || (finalTlLum - finalBrLum) < 22f) {
+                orientationFailed = true
+                continue
+            }
+
+            val ringFit = scoreLayoutRingFit(pixels, width, height, canonToSrcCandidate, layout, canonW, canonH)
+            val resolved = ResolvedHomography(
+                ordered = ordered,
+                canonToSrc = canonToSrcCandidate,
+                rotated180 = rotated180,
+                validCornerCount = validCount,
+                avgContrast = quadDown.map { it.contrast }.average().toFloat(),
+                ringFitScore = ringFit
+            )
+            if (bestResolved == null || resolved.ringFitScore > bestResolved.ringFitScore) {
+                bestResolved = resolved
+            }
+            // Fast-path: strict 4/4 corners + crisp hollow bubble ring match found on Pass 1
+            if (ringFit >= 24f) break
+        }
+
+        if (bestResolved == null) {
             return OmrReadResult(
                 success = false,
-                errorMessage = if (layout.isHalfSheet) {
-                    "This image does not match a cut 50Q half-sheet layout. If you printed 2 sheets on 1 A4 page, cut along the dotted line first (or check the selected exam matches the printed sheet)."
-                } else {
-                    "Template mismatch or blurry sheet: orientation marker not found. Check that the selected exam (${spec.questionCount}Q) matches the printed OMR sheet."
+                errorMessage = when {
+                    bestValidCount < 4 -> "Corner marks could not be aligned cleanly ($bestValidCount/4 verified). Ensure this photo matches a ${spec.questionCount}Q OMR sheet and all 4 black corner squares are clearly visible."
+                    orientationFailed && layout.isHalfSheet -> "This image does not match a cut 50Q half-sheet layout. If you printed 2 sheets on 1 A4 page, cut along the dotted line first (or check the selected exam matches the printed sheet)."
+                    else -> "Template mismatch or blurry sheet: orientation marker not found. Check that the selected exam (${spec.questionCount}Q) matches the printed OMR sheet."
                 }
             )
         }
 
-        // Compute image quality score from corner contrast & aspect sanity
-        val avgContrast = quadDown.map { it.contrast }.average().toFloat()
+        var ordered = bestResolved.ordered
+        var canonToSrc = bestResolved.canonToSrc
+        val rotated180 = bestResolved.rotated180
+        val avgContrast = bestResolved.avgContrast
         val qualityScore = (avgContrast / 150f).coerceIn(0.15f, 1.0f)
 
         val warpedPixels = if (produceWarpedImage) {
@@ -502,11 +645,19 @@ object OmrVisionEngine {
         layout: OmrTemplateLayout,
         canonW: Int,
         canonH: Int
-    ): Int {
+    ): BooleanArray {
         val corners = listOf(layout.cornerTL, layout.cornerTR, layout.cornerBR, layout.cornerBL)
         val pt = FloatArray(2)
-        val cRad = (layout.cornerSize * canonW * 0.28f).coerceAtLeast(2.2f)
-        val stepPx = layout.cornerSize * canonW * 0.90f
+        val halfSide = layout.cornerSize * canonW * 0.5f
+        val cRad = (halfSide * 0.55f).coerceAtLeast(2.2f)
+        val innerOff = (halfSide * 0.44f).coerceAtLeast(2.0f)
+        val innerOffsets = arrayOf(
+            floatArrayOf(-innerOff, -innerOff),
+            floatArrayOf(innerOff, -innerOff),
+            floatArrayOf(-innerOff, innerOff),
+            floatArrayOf(innerOff, innerOff)
+        )
+        val stepPx = layout.cornerSize * canonW * 0.88f
         val quietOffsets = arrayOf(
             floatArrayOf(stepPx, 0f),
             floatArrayOf(-stepPx, 0f),
@@ -514,22 +665,26 @@ object OmrVisionEngine {
             floatArrayOf(0f, -stepPx)
         )
         val quietSamples = FloatArray(4)
-        var verified = 0
-        corners.forEach { corner ->
+        return BooleanArray(4) { idx ->
+            val corner = corners[idx]
             val cx = corner.x * canonW
             val cy = corner.y * canonH
             val coreLum = sampleCircleLuminanceFull(pixels, width, height, canonToSrc, cx, cy, cRad)
+            var darkInnerCorners = 0
+            for (q in 0 until 4) {
+                PerspectiveMath.project(canonToSrc, cx + innerOffsets[q][0], cy + innerOffsets[q][1], pt)
+                val iqLum = samplePixelLuminanceBilinear(pixels, width, height, pt[0], pt[1])
+                if (iqLum < 175f && iqLum <= coreLum + 42f) darkInnerCorners++
+            }
             for (k in 0 until 4) {
                 PerspectiveMath.project(canonToSrc, cx + quietOffsets[k][0], cy + quietOffsets[k][1], pt)
                 quietSamples[k] = samplePixelLuminanceBilinear(pixels, width, height, pt[0], pt[1])
             }
             quietSamples.sort()
-            // At least 3 of the 4 cardinal sides around an isolated black fiducial square must be bright white quiet zone
-            if (coreLum < 165f && (quietSamples[1] - coreLum) >= 22f && quietSamples[3] >= 100f) {
-                verified++
-            }
+            // Solid 4-corner fiducial square (at least 3/4 dark interior corners, rejecting L-brackets/text) + bright quiet zone
+            coreLum < 162f && darkInnerCorners >= 3 && (quietSamples[1] - coreLum) >= 22f &&
+                quietSamples[1] >= coreLum * 1.35f && quietSamples[3] >= 72f
         }
-        return verified
     }
 
     private fun findCornerCandidates(
@@ -540,10 +695,11 @@ object OmrVisionEngine {
         minFill: Float,
         minContrast: Float,
         maxAspect: Float = 1.62f,
-        minSideOverride: Int? = null
+        minSideOverride: Int? = null,
+        visited: BooleanArray = BooleanArray(w * h),
+        queue: IntArray = IntArray(w * h)
     ): List<CandidateBlob> {
-        val visited = BooleanArray(w * h)
-        val queue = IntArray(w * h)
+        visited.fill(false)
         val minDim = min(w, h)
         val minSide = minSideOverride ?: max(4, (minDim * 0.011f).toInt())
         val maxSide = max(16, (minDim * 0.095f).toInt())
@@ -628,7 +784,7 @@ object OmrVisionEngine {
                 val outerMean = ringSum.toFloat() / ringCount
                 val innerMean = lumSum.toFloat() / area
                 val contrast = outerMean - innerMean
-                if (contrast < minContrast || outerMean < 85f) continue
+                if (contrast < minContrast || outerMean < if (minContrast < 30f) 68f else 82f) continue
 
                 val squareness = 1f - ((aspect - 1f) / 0.7f).coerceIn(0f, 1f)
                 val score = fillRatio * 0.45f + squareness * 0.35f + (contrast / 180f).coerceAtMost(1f) * 0.20f
@@ -1121,7 +1277,10 @@ object OmrVisionEngine {
         val botCov = (qDark[2] + qDark[3]).toFloat() / max(1, qTotal[2] + qTotal[3])
         val leftCov = (qDark[0] + qDark[2]).toFloat() / max(1, qTotal[0] + qTotal[2])
         val rightCov = (qDark[1] + qDark[3]).toFloat() / max(1, qTotal[1] + qTotal[3])
-        val hasOppositeSpan = min(topCov, botCov) >= 0.14f || min(leftCov, rightCov) >= 0.14f
+        val hasFullAxisSpan = min(topCov, botCov) >= 0.10f && min(leftCov, rightCov) >= 0.10f
+        val hasHalfFillSpan = (min(topCov, botCov) >= 0.32f && max(leftCov, rightCov) >= 0.48f) ||
+            (min(leftCov, rightCov) >= 0.32f && max(topCov, botCov) >= 0.48f)
+        val hasOppositeSpan = hasFullAxisSpan || hasHalfFillSpan
         val moatScore = (ringMeanDarkness * 0.50f + ringDarkCoverage * 0.50f + blueInkRatio * 0.22f).coerceIn(0f, 1f)
         val combinedScore = (moatScore * 0.80f + coreScore * 0.20f).coerceIn(0f, 1f)
         return BubbleMetrics(
@@ -1347,9 +1506,12 @@ object OmrVisionEngine {
         var filledDigits = 0
 
         val rollSampleSlots = layout.rollColumns.flatMap { listOf(it[0], it[5], it[9]) }
+        val rollAvgRPx = (rollSampleSlots.map { it.radius }.average().toFloat() * canonW).coerceAtLeast(4f)
         val (rDx, rDy) = calibrateSlotGroupOffset(
             pixels, w, h, canonToSrc, rollSampleSlots, canonW, canonH,
-            maxShiftX = 14, maxShiftY = 12, priorWeight = 0.14f
+            maxShiftX = (rollAvgRPx * 1.30f).roundToInt().coerceIn(14, 24),
+            maxShiftY = (rollAvgRPx * 1.15f).roundToInt().coerceIn(12, 22),
+            priorWeight = 0.14f
         )
 
         for (colSlots in layout.rollColumns) {
@@ -1384,9 +1546,12 @@ object OmrVisionEngine {
         canonH: Int
     ): Pair<String, Float> {
         if (layout.setBubbles.isEmpty()) return "A" to 1f
+        val setAvgRPx = (layout.setBubbles.map { it.radius }.average().toFloat() * canonW).coerceAtLeast(4f)
         val (sDx, sDy) = calibrateSlotGroupOffset(
             pixels, w, h, canonToSrc, layout.setBubbles, canonW, canonH,
-            maxShiftX = 7, maxShiftY = 6, priorWeight = 0.22f
+            maxShiftX = (setAvgRPx * 0.90f).roundToInt().coerceIn(7, 14),
+            maxShiftY = (setAvgRPx * 0.80f).roundToInt().coerceIn(6, 12),
+            priorWeight = 0.22f
         )
         val metrics = layout.setBubbles.map { sampleBubbleMetrics(pixels, w, h, canonToSrc, it, canonW, canonH, sDx, sDy) }
         val fills = metrics.map { it.combinedScore }
@@ -1417,7 +1582,7 @@ object OmrVisionEngine {
         val baseRowStepPx = if (layout.rowsPerColumn >= 2 && layout.questionRows.size >= 2) {
             abs(layout.questionRows[1].bubbles.first().cy - layout.questionRows[0].bubbles.first().cy) * canonH
         } else 28f
-        val segMaxShiftY = (baseRowStepPx * 0.44f).roundToInt().coerceIn(8, 20)
+        val segMaxShiftY = (baseRowStepPx * 0.44f).roundToInt().coerceIn(8, 28)
         for (colIdx in 0 until layout.columnCount) {
             val startIdx = colIdx * layout.rowsPerColumn
             val endIdx = min(layout.questionRows.size, (colIdx + 1) * layout.rowsPerColumn)
@@ -1431,9 +1596,11 @@ object OmrVisionEngine {
                 colSampleSlots.addAll(layout.questionRows[cr].bubbles)
                 cr += colSampleStep
             }
+            val colAvgRPx = (colSampleSlots.map { it.radius }.average().toFloat() * canonW).coerceAtLeast(4f)
+            val colMaxShiftX = (colAvgRPx * 1.40f).roundToInt().coerceIn(16, 30)
             val (colDxF, colDyF) = calibrateSlotGroupOffset(
                 pixels, w, h, canonToSrc, colSampleSlots, canonW, canonH,
-                maxShiftX = 18, maxShiftY = segMaxShiftY, priorDx = 0, priorDy = 0, priorWeight = 0.14f
+                maxShiftX = colMaxShiftX, maxShiftY = segMaxShiftY, priorDx = 0, priorDy = 0, priorWeight = 0.14f
             )
             val colDx = colDxF.roundToInt()
             val colDy = colDyF.roundToInt()
@@ -1455,7 +1622,6 @@ object OmrVisionEngine {
                     segStarts.add(tailStart to endIdx)
                 }
 
-                val colAvgRPx = (colSampleSlots.map { it.radius }.average().toFloat() * canonW).coerceAtLeast(4f)
                 val segPriorWeight = if (colAvgRPx < 11.8f) 0.18f else 0.09f
                 val segMinImprove = if (colAvgRPx < 11.8f) 5.2f else 3.4f
                 val anchorCenters = ArrayList<Float>(segStarts.size)
@@ -1472,7 +1638,7 @@ object OmrVisionEngine {
                     rawAnchorShifts.add(
                         calibrateSlotGroupOffset(
                             pixels, w, h, canonToSrc, slots, canonW, canonH,
-                            maxShiftX = 18, maxShiftY = segMaxShiftY,
+                            maxShiftX = colMaxShiftX, maxShiftY = segMaxShiftY,
                             priorDx = colDx, priorDy = colDy, priorWeight = segPriorWeight,
                             minImprovement = segMinImprove
                         )
@@ -1492,7 +1658,7 @@ object OmrVisionEngine {
                 }
 
                 // Track column curl smoothly all the way to the top/bottom boundary rows with bounded slope extrapolation
-                val maxExtrapStep = min(4.2f, colAvgRPx * 0.35f)
+                val maxExtrapStep = min(4.2f * (colAvgRPx / 15f), colAvgRPx * 0.35f)
                 fun extrapolateEdgeShift(cBase: Float, cNbr: Float, sBase: Pair<Float, Float>, sNbr: Pair<Float, Float>, rf: Float): Pair<Float, Float> {
                     val t = ((rf - cBase) / (cNbr - cBase).let { if (abs(it) < 1f) (if (it < 0f) -1f else 1f) else it }).coerceIn(-0.65f, 0f)
                     val stepX = ((sNbr.first - sBase.first) * t).coerceIn(-maxExtrapStep, maxExtrapStep)
@@ -1522,8 +1688,9 @@ object OmrVisionEngine {
                             }
                         }
                     }
-                    // Fine +-2px per-row micro-alignment on 50Q/100Q sheets eliminates residual local paper buckle
+                    // Fine per-row micro-alignment on 50Q/100Q sheets eliminates residual local paper buckle
                     // while skipping high-density 150Q/200Q tiny bubbles where 4-row anchors already stay exact.
+                    val fineRad = if (colAvgRPx >= 18f) 3 else 2
                     rowOffsets[rowIdx] = if (colAvgRPx >= 11.8f) {
                         calibrateSlotGroupOffset(
                             pixels = pixels,
@@ -1533,14 +1700,14 @@ object OmrVisionEngine {
                             slots = layout.questionRows[rowIdx].bubbles,
                             canonW = canonW,
                             canonH = canonH,
-                            maxShiftX = max(abs(baseShift.first.roundToInt()) + 2, 6).coerceAtMost(22),
-                            maxShiftY = min(segMaxShiftY, abs(baseShift.second.roundToInt()) + 2).coerceAtLeast(6),
+                            maxShiftX = max(abs(baseShift.first.roundToInt()) + fineRad, 6).coerceAtMost(colMaxShiftX + fineRad),
+                            maxShiftY = min(segMaxShiftY, abs(baseShift.second.roundToInt()) + fineRad).coerceAtLeast(6),
                             priorDx = baseShift.first.roundToInt(),
                             priorDy = baseShift.second.roundToInt(),
                             priorWeight = 0.08f,
                             stepSize = 1,
-                            searchRadiusX = 2,
-                            searchRadiusY = 2,
+                            searchRadiusX = fineRad,
+                            searchRadiusY = fineRad,
                             minImprovement = 5.5f
                         )
                     } else {

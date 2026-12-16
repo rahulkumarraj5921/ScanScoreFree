@@ -577,7 +577,7 @@ fun ScannerScreen(
                                                 }
                                             } else 1f
                                             prevCornersForStability = corners
-                                            if (maxMove < 0.020f) {
+                                            if (maxMove < 0.014f) {
                                                 stableCornerStreak++
                                             } else {
                                                 stableCornerStreak = 1
@@ -586,8 +586,8 @@ fun ScannerScreen(
                                             if (currentAutoEnabled &&
                                                 !captureInFlight.get() &&
                                                 currentScanProblemDialog == null &&
-                                                (now - lastFocusTapMs) > 450L &&
-                                                stableCornerStreak >= 3 &&
+                                                (now - lastFocusTapMs) > 650L &&
+                                                stableCornerStreak >= 4 &&
                                                 (now - lastAutoCaptureMs) > 2200L
                                             ) {
                                                 lastAutoCaptureMs = now
@@ -1404,7 +1404,7 @@ private fun scaleBitmapDown(bmp: Bitmap, maxDim: Int): Bitmap {
 
 private fun imageProxyToRotatedBitmap(imageProxy: ImageProxy, maxDim: Int): Bitmap? {
     return try {
-        val sampleFloor = min(2048, maxDim)
+        val sampleFloor = min(2240, maxDim)
         val rawBmp: Bitmap? = if (imageProxy.format == ImageFormat.JPEG && imageProxy.planes.isNotEmpty()) {
             val buffer = imageProxy.planes[0].buffer
             buffer.rewind()
@@ -1417,11 +1417,22 @@ private fun imageProxyToRotatedBitmap(imageProxy: ImageProxy, maxDim: Int): Bitm
             while (rawMax > 0 && rawMax / (sampleSize * 2) >= sampleFloor) {
                 sampleSize *= 2
             }
-            val decodeOpts = BitmapFactory.Options().apply {
-                inSampleSize = sampleSize
-                inPreferredConfig = Bitmap.Config.ARGB_8888
+            var decoded: Bitmap? = null
+            var attempt = 0
+            while (decoded == null && attempt < 3) {
+                try {
+                    val decodeOpts = BitmapFactory.Options().apply {
+                        inSampleSize = sampleSize
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                    }
+                    decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+                } catch (_: OutOfMemoryError) {
+                    System.gc()
+                    sampleSize *= 2
+                }
+                attempt++
             }
-            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+            decoded
         } else {
             imageProxy.toBitmap()
         }

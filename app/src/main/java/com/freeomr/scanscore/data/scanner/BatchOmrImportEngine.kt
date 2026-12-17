@@ -6,6 +6,8 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Paint
+import android.graphics.Rect
 import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
@@ -36,9 +38,25 @@ data class BatchScanSummary(
 )
 
 /**
+ * Pure Kotlin helpers for 50Q half-sheet crop center mapping and overlap deduplication.
+ */
+object BatchHalfSheetHelper {
+    fun computeMappedCenterY(read: OmrReadResult, cropTopFrac: Float, cropHeightFrac: Float): Float? {
+        val corners = read.detectedCornersNormalized
+        if (corners.size < 4) return null
+        val localAvgY = corners.map { it.y }.average().toFloat()
+        return (cropTopFrac + localAvgY * cropHeightFrac).coerceIn(0f, 1f)
+    }
+
+    fun isDuplicateHalfSheetCenter(existingCentersY: List<Float>, candidateCenterY: Float?): Boolean {
+        if (candidateCenterY == null || existingCentersY.isEmpty()) return false
+        return existingCentersY.any { kotlin.math.abs(it - candidateCenterY) < 0.22f }
+    }
+}
+
+/**
  * Full-HD batch OMR processor for Wi-Fi Mopria (eSCL) ADF streams, multi-page scanned PDFs,
- * and multi-photo gallery imports. Delegates 100% of recognition directly to [OmrVisionEngine.analyze]
- * without altering single-sheet grading precision or resolution.
+ * and multi-photo gallery imports.
  */
 object BatchOmrImportEngine {
 
@@ -58,7 +76,7 @@ object BatchOmrImportEngine {
     ): BatchScanSummary {
         return if (mimeType.contains("pdf", ignoreCase = true) || looksLikePdf(bytes)) {
             val tempFile = withContext(Dispatchers.IO) {
-                File(context.cacheDir, "escl_scan_${System.currentTimeMillis()}.pdf").apply {
+                File.createTempFile("escl_scan_", ".pdf", context.cacheDir).apply {
                     FileOutputStream(this).use { it.write(bytes) }
                 }
             }
@@ -112,7 +130,7 @@ object BatchOmrImportEngine {
         onStatus: (String) -> Unit = {}
     ): BatchScanSummary {
         val tempFile = withContext(Dispatchers.IO) {
-            val f = File(context.cacheDir, "batch_import_${System.currentTimeMillis()}.pdf")
+            val f = File.createTempFile("batch_import_", ".pdf", context.cacheDir)
             context.contentResolver.openInputStream(uri)?.use { input ->
                 FileOutputStream(f).use { output -> input.copyTo(output) }
             } ?: throw IllegalStateException("Cannot read selected PDF file")
@@ -259,59 +277,73 @@ object BatchOmrImportEngine {
     ): BatchScanSummary {
         val saved = ArrayList<ScanResultEntity>(2)
         val fails = ArrayList<String>(2)
+        val detectedCentersY = ArrayList<Float>(2)
 
-        val shouldSplit = splitTwoPerA4For50Q &&
-            spec.questionCount <= 50 &&
-            bitmap.height > bitmap.width * 1.15f
+        val isTallPortraitHalfCandidate = spec.questionCount <= 50 && bitmap.height > bitmap.width * 1.15f
+        val shouldSplitExplicit = splitTwoPerA4For50Q && isTallPortraitHalfCandidate
 
-        if (shouldSplit) {
+        suspend fun runCropRange(label: String, topFrac: Float, botFrac: Float): Boolean {
             val w = bitmap.width
             val h = bitmap.height
-            val topH = (h * 0.525f).roundToInt().coerceIn(120, h)
-            val botStartY = (h * 0.475f).roundToInt().coerceIn(0, max(0, h - 120))
-            val botH = (h - botStartY).coerceAtLeast(120)
-
-            listOf(
-                Triple("$sourceLabel (Top 1/2)", 0, topH),
-                Triple("$sourceLabel (Bottom 2/2)", botStartY, botH)
-            ).forEach { (partLabel, startY, cropH) ->
-                coroutineContext.ensureActive()
-                var cropped: Bitmap? = null
-                try {
-                    cropped = Bitmap.createBitmap(bitmap, 0, startY, w, cropH)
-                    analyzeAndPersistSingle(partLabel, cropped, spec, saveScan, saved, fails)
-                } finally {
-                    cropped?.let { if (!it.isRecycled) it.recycle() }
-                }
-            }
-            return BatchScanSummary(sourceLabel, 1, 2, saved.size, fails, saved)
-        } else {
-            analyzeAndPersistSingle(sourceLabel, bitmap, spec, saveScan, saved, fails)
-            // Fallback for a pre-cut 50Q half-sheet scanned inside a portrait A4 flatbed/ADF frame with lid margins
-            if (saved.isEmpty() && !splitTwoPerA4For50Q && spec.questionCount <= 50 && bitmap.height > bitmap.width * 1.15f) {
-                val w = bitmap.width
-                val h = bitmap.height
-                val topH = (h * 0.55f).roundToInt().coerceIn(120, h)
-                val botStartY = (h * 0.45f).roundToInt().coerceIn(0, max(0, h - 120))
-                val botH = (h - botStartY).coerceAtLeast(120)
-                val probeFails = ArrayList<String>(2)
-                for ((tag, startY, cropH) in listOf(
-                    Triple("$sourceLabel (Top Half)", 0, topH),
-                    Triple("$sourceLabel (Bottom Half)", botStartY, botH)
-                )) {
-                    coroutineContext.ensureActive()
-                    var cropped: Bitmap? = null
-                    try {
-                        cropped = Bitmap.createBitmap(bitmap, 0, startY, w, cropH)
-                        analyzeAndPersistSingle(tag, cropped, spec, saveScan, saved, probeFails)
-                        if (saved.isNotEmpty()) break
-                    } finally {
-                        cropped?.let { if (!it.isRecycled) it.recycle() }
+            val startY = (h * topFrac).roundToInt().coerceIn(0, max(0, h - 120))
+            val cropH = ((h * botFrac).roundToInt() - startY).coerceIn(120, h - startY)
+            var cropped: Bitmap? = null
+            return try {
+                cropped = Bitmap.createBitmap(bitmap, 0, startY, w, cropH)
+                val readResult = analyzeWithPrinterFallbacks(label, cropped, spec)
+                if (readResult.success) {
+                    val mappedY = BatchHalfSheetHelper.computeMappedCenterY(
+                        read = readResult,
+                        cropTopFrac = startY.toFloat() / h.toFloat(),
+                        cropHeightFrac = cropH.toFloat() / h.toFloat()
+                    )
+                    if (!BatchHalfSheetHelper.isDuplicateHalfSheetCenter(detectedCentersY, mappedY)) {
+                        val savedEntity = saveScan(readResult)
+                        if (savedEntity != null) {
+                            saved.add(savedEntity)
+                            if (mappedY != null) detectedCentersY.add(mappedY)
+                            true
+                        } else {
+                            fails.add("$label: Graded sheet could not be saved")
+                            false
+                        }
+                    } else {
+                        false
                     }
+                } else {
+                    fails.add("$label: ${readResult.errorMessage ?: "Corners not aligned"}")
+                    false
+                }
+            } finally {
+                cropped?.let { if (!it.isRecycled) it.recycle() }
+            }
+        }
+
+        if (shouldSplitExplicit) {
+            runCropRange("$sourceLabel (Top 1/2)", 0f, 0.545f)
+            runCropRange("$sourceLabel (Bottom 2/2)", 0.455f, 1.0f)
+            // Rescue a cut single 50Q slip fed off-center/landscape even when Split toggle was left ON
+            if (saved.isEmpty()) {
+                val probeFails = ArrayList<String>(2)
+                if (!runCropRange("$sourceLabel (Middle)", 0.20f, 0.80f)) {
+                    analyzeAndPersistSingle(sourceLabel, bitmap, spec, saveScan, saved, probeFails)
                 }
                 if (saved.isNotEmpty()) fails.clear()
             }
-            return BatchScanSummary(sourceLabel, 1, 1, saved.size, fails, saved)
+            val expectedEval = maxOf(2, saved.size)
+            return BatchScanSummary(sourceLabel, 1, expectedEval, saved.size, fails, saved)
+        } else {
+            analyzeAndPersistSingle(sourceLabel, bitmap, spec, saveScan, saved, fails)
+            // Fallback for 50Q cut or uncut slips scanned inside a portrait A4 ADF/flatbed frame
+            if (saved.isEmpty() && isTallPortraitHalfCandidate) {
+                runCropRange("$sourceLabel (Top Half)", 0f, 0.55f)
+                runCropRange("$sourceLabel (Bottom Half)", 0.45f, 1.0f)
+                if (saved.isEmpty()) {
+                    runCropRange("$sourceLabel (Center Half)", 0.20f, 0.80f)
+                }
+                if (saved.isNotEmpty()) fails.clear()
+            }
+            return BatchScanSummary(sourceLabel, 1, maxOf(1, saved.size), saved.size, fails, saved)
         }
     }
 
@@ -323,20 +355,7 @@ object BatchOmrImportEngine {
         savedOut: MutableList<ScanResultEntity>,
         failsOut: MutableList<String>
     ) {
-        val readResult = withContext(Dispatchers.Default) {
-            try {
-                val w = bmp.width
-                val h = bmp.height
-                val pixels = IntArray(w * h)
-                bmp.getPixels(pixels, 0, w, 0, 0, w, h)
-                OmrVisionEngine.analyze(pixels, w, h, spec, produceWarpedImage = true)
-            } catch (oom: OutOfMemoryError) {
-                System.gc()
-                OmrReadResult(success = false, errorMessage = "Low memory while analyzing $label")
-            } catch (t: Throwable) {
-                OmrReadResult(success = false, errorMessage = t.localizedMessage ?: "Scan analysis error")
-            }
-        }
+        val readResult = analyzeWithPrinterFallbacks(label, bmp, spec)
         if (readResult.success) {
             val savedEntity = saveScan(readResult)
             if (savedEntity != null) {
@@ -347,6 +366,83 @@ object BatchOmrImportEngine {
         } else {
             failsOut.add("$label: ${readResult.errorMessage ?: "Corners not aligned"}")
         }
+    }
+
+    private suspend fun analyzeWithPrinterFallbacks(
+        label: String,
+        bmp: Bitmap,
+        spec: OmrTemplateSpec
+    ): OmrReadResult {
+        val primary = runVisionOnBitmap(label, bmp, spec)
+        if (primary.success) return primary
+
+        // Retry 1: Add crisp white quiet-zone padding around clipped/tight printer ADF margins
+        var paddedBmp: Bitmap? = null
+        try {
+            paddedBmp = withContext(Dispatchers.Default) { createWhitePaddedBitmap(bmp, padPx = 40) }
+            val padRes = runVisionOnBitmap(label, paddedBmp, spec)
+            if (padRes.success) return padRes
+        } finally {
+            paddedBmp?.let { if (!it.isRecycled) it.recycle() }
+        }
+
+        // Retry 2: Trim dark 1.8% ADF feeder edge stripes bridging outer L-brackets, then pad cleanly
+        var trimmedPadBmp: Bitmap? = null
+        try {
+            trimmedPadBmp = withContext(Dispatchers.Default) {
+                createTrimmedAndPaddedBitmap(bmp, trimFrac = 0.018f, padPx = 40)
+            }
+            if (trimmedPadBmp != null) {
+                val trimRes = runVisionOnBitmap(label, trimmedPadBmp, spec)
+                if (trimRes.success) return trimRes
+            }
+        } finally {
+            trimmedPadBmp?.let { if (!it.isRecycled) it.recycle() }
+        }
+
+        return primary
+    }
+
+    private suspend fun runVisionOnBitmap(
+        label: String,
+        bmp: Bitmap,
+        spec: OmrTemplateSpec
+    ): OmrReadResult = withContext(Dispatchers.Default) {
+        try {
+            val w = bmp.width
+            val h = bmp.height
+            val pixels = IntArray(w * h)
+            bmp.getPixels(pixels, 0, w, 0, 0, w, h)
+            OmrVisionEngine.analyze(pixels, w, h, spec, produceWarpedImage = true)
+        } catch (oom: OutOfMemoryError) {
+            System.gc()
+            OmrReadResult(success = false, errorMessage = "Low memory while analyzing $label")
+        } catch (t: Throwable) {
+            OmrReadResult(success = false, errorMessage = t.localizedMessage ?: "Scan analysis error")
+        }
+    }
+
+    private fun createWhitePaddedBitmap(src: Bitmap, padPx: Int): Bitmap {
+        val out = Bitmap.createBitmap(src.width + padPx * 2, src.height + padPx * 2, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        c.drawColor(Color.WHITE)
+        c.drawBitmap(src, padPx.toFloat(), padPx.toFloat(), null)
+        return out
+    }
+
+    private fun createTrimmedAndPaddedBitmap(src: Bitmap, trimFrac: Float, padPx: Int): Bitmap? {
+        val dx = (src.width * trimFrac).roundToInt()
+        val dy = (src.height * trimFrac).roundToInt()
+        val cropW = src.width - dx * 2
+        val cropH = src.height - dy * 2
+        if (cropW < 180 || cropH < 180) return null
+        val out = Bitmap.createBitmap(cropW + padPx * 2, cropH + padPx * 2, Bitmap.Config.ARGB_8888)
+        val c = Canvas(out)
+        c.drawColor(Color.WHITE)
+        val srcRect = Rect(dx, dy, dx + cropW, dy + cropH)
+        val dstRect = Rect(padPx, padPx, padPx + cropW, padPx + cropH)
+        c.drawBitmap(src, srcRect, dstRect, Paint(Paint.FILTER_BITMAP_FLAG))
+        return out
     }
 
     private fun looksLikePdf(bytes: ByteArray): Boolean {

@@ -978,6 +978,95 @@ class OmrVisionEngineTest {
         }
     }
 
+    @Test
+    fun `printer ADF edge-cropped grayscale sheet with light desaturated ink reads at 100 percent accuracy`() {
+        listOf(50, 100).forEach { qCount ->
+            val spec = OmrTemplateSpec(questionCount = qCount, optionCount = 4, rollDigits = 3, setCount = 4)
+            val expectedRoll = if (qCount == 50) "027" else "314"
+            val expectedSet = 1 // B
+            val expectedAnswers = (1..qCount).associateWith { listOf((it * 3 + 1) % 4) }
+
+            // Printer Grayscale8 / washed blue ballpoint pen (zero blue chroma, lum ~ 142) + heavy black printed B/D glyphs
+            val (rawPx, rawW, rawH) = renderSyntheticSheet(
+                spec = spec,
+                rollDigitsStr = expectedRoll,
+                setIndex = expectedSet,
+                answers = expectedAnswers,
+                skewX = 0f,
+                skewY = 0f,
+                rotate180 = false,
+                shadowGradient = false,
+                bubbleFillColor = 0xFF8C8C8C.toInt(),
+                darkPrintMode = true,
+                heavyBoldBDLetters = true,
+                drawFiveRowDividers = true,
+                fullHdRes = true
+            )
+
+            // Simulate tight printer ADF trim (~1.6% trimmed off edges + 6px dark scanner roller border touching edge)
+            val trimX = (rawW * 0.016f).roundToInt()
+            val trimY = (rawH * 0.016f).roundToInt()
+            val w = rawW - trimX * 2
+            val h = rawH - trimY * 2
+            val printerPixels = IntArray(w * h)
+            for (y in 0 until h) {
+                for (x in 0 until w) {
+                    val isRollerEdge = x < 6 || y < 6 || x >= w - 6 || y >= h - 6
+                    printerPixels[y * w + x] = if (isRollerEdge) 0xFF1F2937.toInt() else rawPx[(y + trimY) * rawW + (x + trimX)]
+                }
+            }
+
+            val res = OmrVisionEngine.analyze(printerPixels, w, h, spec, produceWarpedImage = false)
+            assertTrue("Printer ${qCount}Q sheet should not be dropped: ${res.errorMessage}", res.success)
+            assertEquals("Printer ${qCount}Q roll mismatch", expectedRoll, res.rollNumber)
+            assertEquals("Printer ${qCount}Q set mismatch", "B", res.detectedSetCode)
+            for (q in 1..qCount) {
+                val read = res.questionReads[q - 1]
+                assertEquals("Printer ${qCount}Q Q$q mismatch (state=${read.state})", expectedAnswers[q]!!.first(), read.selectedOption)
+            }
+        }
+    }
+
+    @Test
+    fun `printer desaturated light grayscale pen and dark ADF bottom backing on 50Q half-sheet remain accurate`() {
+        val spec = OmrTemplateSpec(questionCount = 50, optionCount = 4, rollDigits = 3, setCount = 2)
+        val expectedRoll = "108"
+        val expectedAnswers = (1..50).associateWith { listOf((it + 1) % 4) }
+
+        // Desaturated printer scan of lighter blue pen (#9CA3AF -> lum ~157, blueInkRatio = 0)
+        val (slipPx, slipW, slipH) = renderSyntheticSheet(
+            spec = spec,
+            rollDigitsStr = expectedRoll,
+            setIndex = 1,
+            answers = expectedAnswers,
+            skewX = 0f,
+            skewY = 0f,
+            rotate180 = false,
+            shadowGradient = false,
+            bubbleFillColor = 0xFF9CA3AF.toInt(),
+            darkPrintMode = true,
+            heavyBoldBDLetters = true,
+            drawFiveRowDividers = true,
+            fullHdRes = true
+        )
+
+        // Mount cut 50Q slip at top half of portrait A4 ADF frame with dark black scanner backing below
+        val a4W = slipW
+        val a4H = (slipW * 1.415f).roundToInt()
+        val fullPage = IntArray(a4W * a4H) { 0xFF1A1F26.toInt() }
+        for (y in 0 until minOf(slipH, a4H)) {
+            System.arraycopy(slipPx, y * slipW, fullPage, y * a4W, slipW)
+        }
+
+        val res = OmrVisionEngine.analyze(fullPage, a4W, a4H, spec, produceWarpedImage = false)
+        assertTrue("Full A4 ADF image with cut 50Q + black backing must not fail: ${res.errorMessage}", res.success)
+        assertEquals(expectedRoll, res.rollNumber)
+        for (q in 1..50) {
+            val read = res.questionReads[q - 1]
+            assertEquals("Light grayscale printer Q$q mismatch (state=${read.state})", expectedAnswers[q]!!.first(), read.selectedOption)
+        }
+    }
+
     private fun renderSyntheticSheet(
         spec: OmrTemplateSpec,
         rollDigitsStr: String,

@@ -1,5 +1,8 @@
 package com.freeomr.scanscore.data.scanner
 
+import com.freeomr.scanscore.domain.model.NormalizedPoint
+import com.freeomr.scanscore.domain.model.OmrReadResult
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -9,6 +12,8 @@ import org.junit.Test
 import java.io.BufferedInputStream
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.nio.file.Files
+import java.util.Collections
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.concurrent.thread
@@ -271,5 +276,174 @@ class EsclProtocolTest {
             runCatching { serverSocket.close() }
             runCatching { serverThread.join(1000) }
         }
+    }
+
+    @Test
+    fun `prefers Photo intent when allowed and automatically retries 400 with Document intent and buffered disk queue`() = runBlocking {
+        val postedXmlBodies = Collections.synchronizedList(ArrayList<String>())
+        val totalPagesToSend = 5
+        val docPullCount = AtomicInteger(0)
+        val running = AtomicBoolean(true)
+
+        val capsXml = """
+            <scan:ScannerCapabilities xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm" xmlns:scan="http://schemas.hp.com/schemas/imaging/con/eSCL/2014/05">
+              <pwg:MakeAndModel>Canon ADF Photo/Doc</pwg:MakeAndModel>
+              <scan:Adf>
+                <scan:AdfSimplexInputCaps>
+                  <scan:MaxWidth>2550</scan:MaxWidth>
+                  <scan:MaxHeight>3508</scan:MaxHeight>
+                  <scan:SupportedIntents>
+                    <scan:Intent>Document</scan:Intent>
+                    <scan:Intent>Photo</scan:Intent>
+                  </scan:SupportedIntents>
+                </scan:AdfSimplexInputCaps>
+                <scan:AdfOptions>
+                  <scan:AdfOption>Duplex</scan:AdfOption>
+                </scan:AdfOptions>
+              </scan:Adf>
+            </scan:ScannerCapabilities>
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        val statusXml = """
+            <scan:ScannerStatus xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm" xmlns:scan="http://schemas.hp.com/schemas/imaging/con/eSCL/2014/05">
+              <pwg:State>Idle</pwg:State>
+              <scan:AdfState>ScannerAdfLoaded</scan:AdfState>
+            </scan:ScannerStatus>
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+
+        val serverSocket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+        val serverThread = thread(isDaemon = true) {
+            while (running.get()) {
+                val client = runCatching { serverSocket.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    client.use { sock ->
+                        val input = BufferedInputStream(sock.getInputStream())
+                        val out = sock.getOutputStream()
+                        val headerSb = StringBuilder()
+                        var prev4 = 0
+                        while (true) {
+                            val b = input.read()
+                            if (b == -1) break
+                            headerSb.append(b.toChar())
+                            prev4 = ((prev4 shl 8) or (b and 0xFF))
+                            if (prev4 == 0x0D0A0D0A) break
+                        }
+                        val lines = headerSb.toString().split("\r\n")
+                        val requestLine = lines.firstOrNull().orEmpty().split(' ')
+                        val method = requestLine.getOrElse(0) { "" }
+                        val path = requestLine.getOrElse(1) { "" }
+                        val contentLength = lines.firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
+                            ?.substringAfter(':')?.trim()?.toIntOrNull() ?: 0
+                        val bodyBytes = ByteArray(contentLength)
+                        var read = 0
+                        while (read < contentLength) {
+                            val r = input.read(bodyBytes, read, contentLength - read)
+                            if (r <= 0) break
+                            read += r
+                        }
+                        val bodyStr = String(bodyBytes, Charsets.UTF_8)
+
+                        fun writeHttp(status: String, headers: String, body: ByteArray) {
+                            val hdr = "HTTP/1.1 $status\r\n${headers}Content-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+                            out.write(hdr.toByteArray(Charsets.US_ASCII))
+                            if (body.isNotEmpty()) out.write(body)
+                            out.flush()
+                        }
+
+                        when {
+                            method == "GET" && path == "/eSCL/ScannerCapabilities" ->
+                                writeHttp("200 OK", "Content-Type: text/xml\r\n", capsXml)
+                            method == "GET" && path == "/eSCL/ScannerStatus" ->
+                                writeHttp("200 OK", "Content-Type: text/xml\r\n", statusXml)
+                            method == "POST" && path == "/eSCL/ScanJobs" -> {
+                                postedXmlBodies.add(bodyStr)
+                                if (bodyStr.contains("<scan:Intent>Photo</scan:Intent>")) {
+                                    writeHttp("400 Bad Request", "", "Unsupported intent".toByteArray(Charsets.UTF_8))
+                                } else {
+                                    writeHttp("201 Created", "Location: /eSCL/ScanJobs/101\r\n", ByteArray(0))
+                                }
+                            }
+                            method == "GET" && path == "/eSCL/ScanJobs/101/NextDocument" -> {
+                                val n = docPullCount.incrementAndGet()
+                                if (n <= totalPagesToSend) {
+                                    writeHttp("200 OK", "Content-Type: image/jpeg\r\n", byteArrayOf(0xFF.toByte(), 0xD8.toByte(), n.toByte()))
+                                } else {
+                                    writeHttp("404 Not Found", "", ByteArray(0))
+                                }
+                            }
+                            method == "DELETE" && path.startsWith("/eSCL/ScanJobs/101") ->
+                                writeHttp("200 OK", "", ByteArray(0))
+                            else -> writeHttp("404 Not Found", "", ByteArray(0))
+                        }
+                    }
+                }
+            }
+        }
+
+        val tempCacheDir = Files.createTempDirectory("escl_queue_test").toFile()
+        try {
+            val scanner = EsclNetworkClient.connectManual("127.0.0.1:${serverSocket.localPort}").getOrThrow()
+            val cfg = EsclProtocol.pickScanConfig(scanner.capabilities, EsclInputSource.ADF)
+            assertEquals("Photo", cfg.intent)
+
+            val received = ArrayList<EsclScannedDocument>()
+            val res = EsclNetworkClient.executeScanJob(
+                scanner = scanner,
+                preferredSource = EsclInputSource.ADF,
+                cacheDir = tempCacheDir,
+                onProgressStatus = {},
+                onDocumentPage = { doc ->
+                    delay(15)
+                    received.add(doc)
+                }
+            )
+            assertTrue("Expected fallback job to succeed: ${res.exceptionOrNull()}", res.isSuccess)
+            assertEquals(totalPagesToSend, res.getOrThrow())
+            assertEquals(totalPagesToSend, received.size)
+            assertEquals(listOf(1, 2, 3, 4, 5), received.map { it.pageNumber })
+            assertEquals(listOf(1.toByte(), 2.toByte(), 3.toByte(), 4.toByte(), 5.toByte()), received.map { it.bytes[2] })
+            assertTrue("First attempt should try Photo", postedXmlBodies.first().contains("<scan:Intent>Photo</scan:Intent>"))
+            assertTrue("Fallback attempt should use Document", postedXmlBodies.last().contains("<scan:Intent>Document</scan:Intent>"))
+            val leftover = tempCacheDir.listFiles().orEmpty().filter { it.name.startsWith("escl_q_") }
+            assertTrue("All temporary disk queue files must be deleted cleanly", leftover.isEmpty())
+        } finally {
+            running.set(false)
+            runCatching { serverSocket.close() }
+            runCatching { serverThread.join(1000) }
+            tempCacheDir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `BatchHalfSheetHelper distinguishes Top vs Bottom half-sheets and deduplicates Middle overlap`() {
+        fun makeRead(minY: Float, maxY: Float) = OmrReadResult(
+            success = true,
+            detectedCornersNormalized = listOf(
+                NormalizedPoint(0.1f, minY),
+                NormalizedPoint(0.9f, minY),
+                NormalizedPoint(0.9f, maxY),
+                NormalizedPoint(0.1f, maxY)
+            )
+        )
+
+        val topCenter = BatchHalfSheetHelper.computeMappedCenterY(makeRead(0.10f, 0.90f), 0f, 0.50f)
+        val bottomCenter = BatchHalfSheetHelper.computeMappedCenterY(makeRead(0.10f, 0.90f), 0.50f, 0.50f)
+        val overlappingMidCenter = BatchHalfSheetHelper.computeMappedCenterY(makeRead(0.05f, 0.45f), 0.24f, 0.52f)
+
+        assertNotNull(topCenter)
+        assertNotNull(bottomCenter)
+        assertNotNull(overlappingMidCenter)
+
+        assertEquals(0.25f, topCenter!!, 0.01f)
+        assertEquals(0.75f, bottomCenter!!, 0.01f)
+
+        val accepted = listOf(topCenter)
+        assertFalse(
+            "Top (0.25) and Bottom (0.75) are distinct half-sheets and must both be saved",
+            BatchHalfSheetHelper.isDuplicateHalfSheetCenter(accepted, bottomCenter)
+        )
+        assertTrue(
+            "Middle crop overlapping the same Top half-sheet (~0.37 vs 0.25) must be deduplicated",
+            BatchHalfSheetHelper.isDuplicateHalfSheetCenter(accepted, overlappingMidCenter)
+        )
     }
 }

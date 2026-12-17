@@ -312,6 +312,7 @@ object HardwareScanCoordinator {
 
     @Volatile
     private var activeJob: Job? = null
+    private val jobStartLock = Any()
 
     @Volatile
     private var liveSheetSavedListener: ((ScanResultEntity) -> Unit)? = null
@@ -455,16 +456,13 @@ object HardwareScanCoordinator {
         exam: ExamConfig,
         scanner: DiscoveredEsclScanner
     ) {
-        if (_state.value.isScanningJob) return
         val appCtx = context.applicationContext
-        val preferredSource = _state.value.selectedSource
-        val splitTwoPerA4 = _state.value.splitTwoPerA4
-        val spec = exam.toTemplateSpec()
-
-        activeJob = scope.launch {
-            val lockGuard = ScanPowerLockGuard(appCtx)
-            lockGuard.acquire("CoordinatorEscl")
-            PrinterScanForegroundService.start(appCtx, "Connecting to ${scanner.name}...")
+        val preferredSource: EsclInputSource
+        val splitTwoPerA4: Boolean
+        synchronized(jobStartLock) {
+            if (_state.value.isScanningJob || activeJob?.isActive == true) return
+            preferredSource = _state.value.selectedSource
+            splitTwoPerA4 = _state.value.splitTwoPerA4
             _state.update {
                 it.copy(
                     activeExamId = exam.id,
@@ -476,6 +474,13 @@ object HardwareScanCoordinator {
                     liveStatus = "Starting Wi-Fi scan on ${scanner.name}..."
                 )
             }
+        }
+        val spec = exam.toTemplateSpec()
+
+        activeJob = scope.launch {
+            val lockGuard = ScanPowerLockGuard(appCtx)
+            lockGuard.acquire("CoordinatorEscl")
+            PrinterScanForegroundService.start(appCtx, "Connecting to ${scanner.name}...")
 
             val allSaved = ArrayList<ScanResultEntity>()
             val allFails = ArrayList<String>()
@@ -496,12 +501,12 @@ object HardwareScanCoordinator {
                 val jobResult = EsclNetworkClient.executeScanJob(
                     scanner = scanner,
                     preferredSource = preferredSource,
+                    cacheDir = appCtx.cacheDir,
                     onProgressStatus = { msg ->
                         _state.update { it.copy(liveStatus = msg) }
                         PrinterScanForegroundService.updateProgress(appCtx, msg)
                     },
                     onDocumentPage = { doc ->
-                        pulledPages = doc.pageNumber
                         val pageSummary = BatchOmrImportEngine.processDocumentBytes(
                             context = appCtx,
                             pageLabel = "Sheet #${doc.pageNumber}",
@@ -515,13 +520,14 @@ object HardwareScanCoordinator {
                                 PrinterScanForegroundService.updateProgress(appCtx, msg)
                             }
                         )
+                        pulledPages += maxOf(1, pageSummary.totalInputPages)
                         evalTotal += pageSummary.evaluatedSheets
                         allSaved.addAll(pageSummary.savedScans)
                         allFails.addAll(pageSummary.failedNotes)
                         _state.update { it.copy(liveGradedCount = allSaved.size) }
                         PrinterScanForegroundService.updateProgress(
                             appCtx,
-                            "Graded ${allSaved.size} sheet(s) (Sheet #${doc.pageNumber})..."
+                            "Graded ${allSaved.size} sheet(s) from $pulledPages page(s)..."
                         )
                     }
                 )
@@ -588,15 +594,11 @@ object HardwareScanCoordinator {
     }
 
     fun startPdfBatchScan(context: Context, exam: ExamConfig, uri: Uri) {
-        if (_state.value.isScanningJob) return
         val appCtx = context.applicationContext
-        val splitTwoPerA4 = _state.value.splitTwoPerA4
-        val spec = exam.toTemplateSpec()
-
-        activeJob = scope.launch {
-            val lockGuard = ScanPowerLockGuard(appCtx)
-            lockGuard.acquire("CoordinatorPdf")
-            PrinterScanForegroundService.start(appCtx, "Processing scanner PDF batch...")
+        val splitTwoPerA4: Boolean
+        synchronized(jobStartLock) {
+            if (_state.value.isScanningJob || activeJob?.isActive == true) return
+            splitTwoPerA4 = _state.value.splitTwoPerA4
             _state.update {
                 it.copy(
                     activeExamId = exam.id,
@@ -608,6 +610,13 @@ object HardwareScanCoordinator {
                     liveStatus = "Opening multi-page scanner PDF..."
                 )
             }
+        }
+        val spec = exam.toTemplateSpec()
+
+        activeJob = scope.launch {
+            val lockGuard = ScanPowerLockGuard(appCtx)
+            lockGuard.acquire("CoordinatorPdf")
+            PrinterScanForegroundService.start(appCtx, "Processing scanner PDF batch...")
             val saveScanFn: suspend (com.freeomr.scanscore.domain.model.OmrReadResult) -> ScanResultEntity? = { read ->
                 val saved = withContext(NonCancellable) {
                     (appCtx as ScanScoreApp).repository.saveScanFromOmr(exam.id, read)
@@ -643,15 +652,12 @@ object HardwareScanCoordinator {
     }
 
     fun startImageBatchScan(context: Context, exam: ExamConfig, uris: List<Uri>) {
-        if (uris.isEmpty() || _state.value.isScanningJob) return
+        if (uris.isEmpty()) return
         val appCtx = context.applicationContext
-        val splitTwoPerA4 = _state.value.splitTwoPerA4
-        val spec = exam.toTemplateSpec()
-
-        activeJob = scope.launch {
-            val lockGuard = ScanPowerLockGuard(appCtx)
-            lockGuard.acquire("CoordinatorImages")
-            PrinterScanForegroundService.start(appCtx, "Processing ${uris.size} scanned photo(s)...")
+        val splitTwoPerA4: Boolean
+        synchronized(jobStartLock) {
+            if (_state.value.isScanningJob || activeJob?.isActive == true) return
+            splitTwoPerA4 = _state.value.splitTwoPerA4
             _state.update {
                 it.copy(
                     activeExamId = exam.id,
@@ -663,6 +669,13 @@ object HardwareScanCoordinator {
                     liveStatus = "Starting batch scan of ${uris.size} photo(s)..."
                 )
             }
+        }
+        val spec = exam.toTemplateSpec()
+
+        activeJob = scope.launch {
+            val lockGuard = ScanPowerLockGuard(appCtx)
+            lockGuard.acquire("CoordinatorImages")
+            PrinterScanForegroundService.start(appCtx, "Processing ${uris.size} scanned photo(s)...")
             val saveScanFn: suspend (com.freeomr.scanscore.domain.model.OmrReadResult) -> ScanResultEntity? = { read ->
                 val saved = withContext(NonCancellable) {
                     (appCtx as ScanScoreApp).repository.saveScanFromOmr(exam.id, read)

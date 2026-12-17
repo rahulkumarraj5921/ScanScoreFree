@@ -522,7 +522,26 @@ fun HardwareScannerDialog(
                                 Text(err, fontSize = 11.5.sp, color = ScanColors.WrongRed)
                             }
                             lastSummary?.let { summary ->
-                                if (summary.failedNotes.isNotEmpty()) {
+                                val hasSkipped = summary.failedNotes.isNotEmpty()
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = if (hasSkipped) Color(0xFFFFFBEB) else Color.White,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (hasSkipped) ScanColors.AmberWarn else ScanColors.BorderSage
+                                    )
+                                ) {
+                                    Text(
+                                        text = "Printer Pages: ${summary.totalInputPages}  •  Graded: ${summary.savedCount}  •  Skipped: ${summary.failedNotes.size}",
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (hasSkipped) ScanColors.AmberWarn else ScanColors.EmeraldDark,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    )
+                                }
+                                if (hasSkipped) {
                                     summary.failedNotes.take(4).forEach { note ->
                                         Text("• $note", fontSize = 11.sp, color = ScanColors.AmberWarn)
                                     }
@@ -570,7 +589,7 @@ fun HardwareScannerDialog(
                                         onClick = { onExportResultPdf("CLASS", null) },
                                         modifier = Modifier.align(Alignment.CenterHorizontally)
                                     ) {
-                                        Text("Or Export Combined Full Exam PDF", fontSize = 11.sp, color = ScanColors.EmeraldDark)
+                                        Text("Or Export All Exam Scans PDF (Batch + History)", fontSize = 11.sp, color = ScanColors.EmeraldDark)
                                     }
                                 }
                             }

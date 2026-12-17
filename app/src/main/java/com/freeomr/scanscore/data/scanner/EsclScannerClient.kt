@@ -6,8 +6,11 @@ import android.net.nsd.NsdServiceInfo
 import android.os.Build
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -16,6 +19,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.Inet4Address
@@ -23,6 +28,8 @@ import java.net.InetAddress
 import java.net.URI
 import java.net.URL
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.coroutines.coroutineContext
 import kotlin.coroutines.resume
@@ -39,7 +46,8 @@ data class EsclSourceCapabilities(
     val maxHeightUnits: Int = 3550,
     val supportedResolutions: List<Int> = listOf(300),
     val supportedColorModes: List<String> = listOf("RGB24", "Grayscale8"),
-    val supportedFormats: List<String> = listOf("image/jpeg")
+    val supportedFormats: List<String> = listOf("image/jpeg"),
+    val supportedIntents: List<String> = emptyList()
 )
 
 data class EsclScannerCapabilities(
@@ -83,7 +91,8 @@ data class EsclResolvedScanConfig(
     val dpi: Int,
     val colorMode: String,
     val documentFormat: String,
-    val duplex: Boolean? = null
+    val duplex: Boolean? = null,
+    val intent: String = "Photo"
 )
 
 /**
@@ -288,7 +297,7 @@ object EsclProtocol {
         }
         val hasDuplex = adfElem?.let { elem ->
             elem.childElements("AdfDuplexInputCaps").isNotEmpty() ||
-                elem.allDescendantTexts("AdfOption").any { it.equals("Duplex", ignoreCase = true) }
+                elem.allDescendantTexts("AdfOption").any { it.contains("Duplex", ignoreCase = true) }
         } ?: false
 
         return EsclScannerCapabilities(
@@ -321,6 +330,8 @@ object EsclProtocol {
             addAll(capsElem.allDescendantTexts("DocumentFormat"))
         }.toList().ifEmpty { listOf("image/jpeg") }
 
+        val intents = capsElem.allDescendantTexts("Intent").distinct()
+
         return EsclSourceCapabilities(
             minWidthUnits = minW,
             maxWidthUnits = maxW,
@@ -328,7 +339,8 @@ object EsclProtocol {
             maxHeightUnits = maxH,
             supportedResolutions = resList,
             supportedColorModes = colorModes,
-            supportedFormats = formats
+            supportedFormats = formats,
+            supportedIntents = intents
         )
     }
 
@@ -380,6 +392,16 @@ object EsclProtocol {
             it.equals("application/pdf", ignoreCase = true)
         } ?: "image/jpeg"
 
+        // Prefer Photo / TextAndGraphic over Document to prevent firmware sharpening & blue-ink bleaching
+        val intent = when {
+            sourceCaps.supportedIntents.isEmpty() -> "Photo"
+            sourceCaps.supportedIntents.any { it.equals("Photo", ignoreCase = true) } ->
+                sourceCaps.supportedIntents.first { it.equals("Photo", ignoreCase = true) }
+            sourceCaps.supportedIntents.any { it.equals("TextAndGraphic", ignoreCase = true) } ->
+                sourceCaps.supportedIntents.first { it.equals("TextAndGraphic", ignoreCase = true) }
+            else -> sourceCaps.supportedIntents.firstOrNull() ?: "Document"
+        }
+
         // Use full bed/feeder width (capped near A4 2550x3550 in 1/300" units) so cut A5 or A4 never clips corners
         val widthUnits = sourceCaps.maxWidthUnits.coerceIn(
             sourceCaps.minWidthUnits.coerceAtLeast(300),
@@ -397,7 +419,8 @@ object EsclProtocol {
             dpi = dpi,
             colorMode = colorMode,
             documentFormat = format,
-            duplex = if (caps.adfSupportsDuplex && actualSource == EsclInputSource.ADF) false else null
+            duplex = if (caps.adfSupportsDuplex && actualSource == EsclInputSource.ADF) false else null,
+            intent = intent
         )
     }
 
@@ -417,7 +440,7 @@ object EsclProtocol {
                 </pwg:ScanRegion>
               </pwg:ScanRegions>
               <pwg:InputSource>${config.inputSource.pwgValue}</pwg:InputSource>$duplexTag
-              <scan:Intent>Document</scan:Intent>
+              <scan:Intent>${config.intent}</scan:Intent>
               <scan:ColorMode>${config.colorMode}</scan:ColorMode>
               <scan:XResolution>${config.dpi}</scan:XResolution>
               <scan:YResolution>${config.dpi}</scan:YResolution>
@@ -612,34 +635,52 @@ object EsclNetworkClient {
         }.getOrNull()
     }
 
+    private data class QueuedScanPage(
+        val pageNumber: Int,
+        val bytes: ByteArray?,
+        val tempFile: File?,
+        val mimeType: String
+    )
+
     /**
-     * Triggers an ADF / Platen eSCL scan job at 300 DPI and streams every page back one-by-one
-     * until the feeder returns HTTP 404 (empty), cancelling the printer job cleanly on stop.
+     * Triggers an ADF / Platen eSCL scan job at 300 DPI and pipelines page pulls into a bounded buffer
+     * so printer RAM never stalls or times out while the phone grades previous sheets.
      */
     suspend fun executeScanJob(
         scanner: DiscoveredEsclScanner,
         preferredSource: EsclInputSource,
+        cacheDir: File? = null,
         onProgressStatus: (String) -> Unit,
         onDocumentPage: suspend (EsclScannedDocument) -> Unit
     ): Result<Int> = withContext(Dispatchers.IO) {
         var jobUrl: String? = null
         try {
-            val config = EsclProtocol.pickScanConfig(scanner.capabilities, preferredSource)
-            onProgressStatus("Checking scanner status (${config.inputSource.label})...")
+            val baseConfig = EsclProtocol.pickScanConfig(scanner.capabilities, preferredSource)
+            onProgressStatus("Checking scanner status (${baseConfig.inputSource.label})...")
             val currentStatus = refreshStatus(scanner.baseUrl)
             if (currentStatus != null) {
-                if (currentStatus.hasAdfError && config.inputSource == EsclInputSource.ADF) {
+                if (currentStatus.hasAdfError && baseConfig.inputSource == EsclInputSource.ADF) {
                     return@withContext Result.failure(IllegalStateException("Printer ADF error: ${currentStatus.adfState}. Clear feeder and retry."))
                 }
-                if (config.inputSource == EsclInputSource.ADF && currentStatus.isAdfEmpty) {
+                if (baseConfig.inputSource == EsclInputSource.ADF && currentStatus.isAdfEmpty) {
                     return@withContext Result.failure(IllegalStateException("Feeder tray is empty. Load OMR sheets into the ADF feeder and tap Scan again."))
                 }
             }
 
-            onProgressStatus("Starting ${config.dpi} DPI scan (${config.inputSource.label})...")
+            onProgressStatus("Starting ${baseConfig.dpi} DPI scan (${baseConfig.inputSource.label})...")
             val scanJobsEndpoint = "${scanner.baseUrl.trimEnd('/')}/ScanJobs"
-            val requestXml = EsclProtocol.buildScanSettingsXml(config)
-            val (postCode, postLocation, postErrBody) = httpPostXml(scanJobsEndpoint, requestXml, timeoutMs = 15000)
+            var activeConfig = baseConfig
+            var postResult = httpPostXml(scanJobsEndpoint, EsclProtocol.buildScanSettingsXml(activeConfig), timeoutMs = 15000)
+            // Fallback cleanly if strict scanner firmware rejects Photo intent or explicit Duplex tag
+            if ((postResult.first == 400 || postResult.first == 422) && activeConfig.intent != "Document") {
+                activeConfig = activeConfig.copy(intent = "Document")
+                postResult = httpPostXml(scanJobsEndpoint, EsclProtocol.buildScanSettingsXml(activeConfig), timeoutMs = 15000)
+                if ((postResult.first == 400 || postResult.first == 422) && activeConfig.duplex != null) {
+                    activeConfig = activeConfig.copy(duplex = null)
+                    postResult = httpPostXml(scanJobsEndpoint, EsclProtocol.buildScanSettingsXml(activeConfig), timeoutMs = 15000)
+                }
+            }
+            val (postCode, postLocation, postErrBody) = postResult
 
             if (postCode !in 200..299 || postLocation.isNullOrBlank()) {
                 val hint = when (postCode) {
@@ -651,58 +692,130 @@ object EsclNetworkClient {
             }
 
             jobUrl = EsclProtocol.resolveJobLocationUrl(scanJobsEndpoint, postLocation)
-            var pageNo = 0
-            var busyRetries = 0
             val nextDocUrl = "$jobUrl/NextDocument"
+            val pulledPageNo = AtomicInteger(0)
+            val processedPageNo = AtomicInteger(0)
+            val pullError = AtomicReference<Throwable?>(null)
 
-            while (true) {
-                coroutineContext.ensureActive()
-                onProgressStatus(
-                    if (pageNo == 0) "Pulling sheet #1 from ${config.inputSource.label}..."
-                    else "Pulling next sheet #${pageNo + 1} (scanned $pageNo)..."
-                )
-                val docResp = httpGetBytesWithContentType(nextDocUrl, timeoutMs = 60000)
-                when (docResp.code) {
-                    in 200..299 -> {
-                        busyRetries = 0
-                        if (docResp.bytes.isNotEmpty()) {
-                            pageNo++
-                            onDocumentPage(
-                                EsclScannedDocument(
-                                    pageNumber = pageNo,
-                                    bytes = docResp.bytes,
-                                    mimeType = docResp.contentType.ifBlank { config.documentFormat }
+            val pageChannel = Channel<QueuedScanPage>(capacity = 4)
+            coroutineScope {
+                val producer = launch(Dispatchers.IO) {
+                    var busyRetries = 0
+                    try {
+                        while (true) {
+                            coroutineContext.ensureActive()
+                            val curPulled = pulledPageNo.get()
+                            if (curPulled == processedPageNo.get()) {
+                                onProgressStatus(
+                                    if (curPulled == 0) "Pulling sheet #1 from ${activeConfig.inputSource.label}..."
+                                    else "Pulling sheet #${curPulled + 1} (received $curPulled)..."
                                 )
-                            )
-                        } else {
-                            break
+                            }
+                            val docResp = httpGetBytesWithContentType(nextDocUrl, timeoutMs = 120000)
+                            when (docResp.code) {
+                                in 200..299 -> {
+                                    busyRetries = 0
+                                    if (docResp.bytes.isNotEmpty()) {
+                                        val nextNo = pulledPageNo.incrementAndGet()
+                                        val mime = docResp.contentType.ifBlank { activeConfig.documentFormat }
+                                        val tmp = cacheDir?.let { dir ->
+                                            File.createTempFile("escl_q_", ".bin", dir).apply {
+                                                FileOutputStream(this).use { it.write(docResp.bytes) }
+                                            }
+                                        }
+                                        val queued = QueuedScanPage(
+                                            pageNumber = nextNo,
+                                            bytes = if (tmp == null) docResp.bytes else null,
+                                            tempFile = tmp,
+                                            mimeType = mime
+                                        )
+                                        try {
+                                            pageChannel.send(queued)
+                                        } catch (ce: CancellationException) {
+                                            runCatching { tmp?.delete() }
+                                            throw ce
+                                        }
+                                        if (activeConfig.inputSource == EsclInputSource.PLATEN) break
+                                    } else {
+                                        break
+                                    }
+                                }
+                                204, 404, 410 -> break
+                                503 -> {
+                                    busyRetries++
+                                    if (busyRetries > 60) {
+                                        if (pulledPageNo.get() == 0) {
+                                            pullError.compareAndSet(
+                                                null,
+                                                IllegalStateException("Scanner timed out waiting for page (HTTP 503).")
+                                            )
+                                        }
+                                        break
+                                    }
+                                    delay(900L)
+                                }
+                                else -> {
+                                    val failedAt = pulledPageNo.get() + 1
+                                    pullError.compareAndSet(
+                                        null,
+                                        IllegalStateException("Failed to fetch scanned page #$failedAt (HTTP ${docResp.code}).")
+                                    )
+                                    break
+                                }
+                            }
                         }
-                        // For Platen flatbed there is only 1 glass scan page
-                        if (config.inputSource == EsclInputSource.PLATEN) break
+                    } catch (ce: CancellationException) {
+                        throw ce
+                    } catch (t: Throwable) {
+                        pullError.compareAndSet(null, t)
+                    } finally {
+                        pageChannel.close()
                     }
-                    204, 404, 410 -> {
-                        // Normal eSCL end-of-job marker (ADF feeder finished all pages)
-                        break
-                    }
-                    503 -> {
-                        busyRetries++
-                        if (busyRetries > 40) {
-                            if (pageNo > 0) break
-                            return@withContext Result.failure(IllegalStateException("Scanner timed out waiting for page (HTTP 503)."))
+                }
+
+                try {
+                    for (item in pageChannel) {
+                        coroutineContext.ensureActive()
+                        try {
+                            val bytes = item.tempFile?.let { file ->
+                                file.readBytes()
+                            } ?: item.bytes ?: ByteArray(0)
+                            if (bytes.isNotEmpty()) {
+                                onDocumentPage(
+                                    EsclScannedDocument(
+                                        pageNumber = item.pageNumber,
+                                        bytes = bytes,
+                                        mimeType = item.mimeType
+                                    )
+                                )
+                                processedPageNo.set(item.pageNumber)
+                            }
+                        } finally {
+                            runCatching { item.tempFile?.delete() }
                         }
-                        delay(900L)
                     }
-                    else -> {
-                        if (pageNo > 0) break
-                        return@withContext Result.failure(IllegalStateException("Failed to fetch scanned page (HTTP ${docResp.code})."))
+                    producer.join()
+                } catch (ce: CancellationException) {
+                    producer.cancel(ce)
+                    while (true) {
+                        val leftover = pageChannel.tryReceive().getOrNull() ?: break
+                        runCatching { leftover.tempFile?.delete() }
                     }
+                    throw ce
                 }
             }
 
-            if (pageNo == 0) {
-                Result.failure(IllegalStateException("Scanner returned 0 pages. Ensure OMR sheet is properly loaded."))
-            } else {
-                Result.success(pageNo)
+            val finalProcessed = processedPageNo.get()
+            val err = pullError.get()
+            when {
+                finalProcessed == 0 && err != null ->
+                    Result.failure(IllegalStateException(err.localizedMessage ?: "Wi-Fi scanner communication failed"))
+                finalProcessed == 0 ->
+                    Result.failure(IllegalStateException("Scanner returned 0 pages. Ensure OMR sheet is properly loaded."))
+                err != null ->
+                    Result.failure(IllegalStateException("Stopped after $finalProcessed page(s): ${err.localizedMessage ?: "Connection reset"}"))
+                else ->
+                    Result.success(finalProcessed)
             }
         } catch (ce: CancellationException) {
             throw ce

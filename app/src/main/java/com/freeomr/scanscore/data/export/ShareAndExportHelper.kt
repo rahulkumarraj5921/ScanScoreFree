@@ -20,6 +20,7 @@ import com.freeomr.scanscore.data.local.StudentEntity
 import com.freeomr.scanscore.data.local.WorkspaceEntity
 import com.freeomr.scanscore.domain.model.AttendanceStatus
 import com.freeomr.scanscore.domain.model.ExamConfig
+import com.freeomr.scanscore.domain.model.StudentRosterParser
 import com.freeomr.scanscore.domain.omr.GradingEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -205,6 +206,13 @@ object ShareAndExportHelper {
                 writer.write('\n'.code)
             }
         }
+        return outFile
+    }
+
+    fun exportSampleStudentCsv(context: Context): File {
+        val dir = File(context.filesDir, "exports").apply { mkdirs() }
+        val outFile = File(dir, "ScanScore_Student_List_Template.csv")
+        outFile.writeText(StudentRosterParser.buildSampleCsvContent(), Charsets.UTF_8)
         return outFile
     }
 }

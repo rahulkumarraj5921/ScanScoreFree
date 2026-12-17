@@ -35,6 +35,7 @@ import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.Fingerprint
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Lock
@@ -80,6 +81,8 @@ import com.freeomr.scanscore.ui.theme.ScanColors
 fun SettingsScreen(
     examsCount: Int,
     scansCount: Int,
+    classesCount: Int,
+    studentsCount: Int,
     lockConfig: AppLockConfig,
     biometricAvailable: Boolean,
     isSessionUnlocked: Boolean,
@@ -91,6 +94,7 @@ fun SettingsScreen(
     onSelectTimeoutMinutes: (Int) -> Unit,
     onLockNow: () -> Unit,
     onManageOrg: () -> Unit,
+    onOpenStudents: () -> Unit,
     onExportBackup: () -> Unit,
     onRequestRestore: (launchPicker: () -> Unit) -> Unit,
     onRestoreBackup: (Uri) -> Unit,
@@ -146,6 +150,23 @@ fun SettingsScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Text("Organisation & White-Label Branding", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                             Text("Set school/coaching name, tagline & logo on PDFs", fontSize = 12.5.sp, color = ScanColors.MutedText)
+                        }
+                    }
+                }
+            }
+
+            item {
+                ScanCard(onClick = onOpenStudents) {
+                    Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.Groups, null, tint = ScanColors.EmeraldPrimary)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Class & Student Roll List (CSV / Paste)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            Text(
+                                "$classesCount classes • $studentsCount students • Auto-fill student names by Roll No",
+                                fontSize = 12.5.sp,
+                                color = ScanColors.MutedText
+                            )
                         }
                     }
                 }
@@ -452,20 +473,33 @@ fun ScanTipsScreen(
         ),
         GuideStepItem(
             stepNo = "2",
+            title = "Add Class & Student Roll List (Optional Auto-Naming)",
+            summary = "Open Home -> Class & Student Roll List (or Settings) to upload your batch list.",
+            bullets = listOf(
+                "Create Classes / Batches (e.g. Class 10, NEET Batch A) and upload CSV / Excel file or paste 'Roll No, Name' lines.",
+                "Pick the same Class / Batch name inside Add Exam so scans match strictly from that class's Roll No directory.",
+                "Live Auto, Manual, Gallery, PDF batch & Wi-Fi ADF scans automatically fill Student Names and let you export PDF lists sorted by Merit Rank, Roll No, or Name (A–Z)."
+            ),
+            icon = Icons.Rounded.Groups,
+            accent = Color(0xFF059669),
+            bgTint = Color(0xFFD1FAE5)
+        ),
+        GuideStepItem(
+            stepNo = "3",
             title = "Create Exam & Choose Pattern",
             summary = "Tap Add Exam on Home or + New Exam on the Exams tab.",
             bullets = listOf(
                 "Choose Questions (1–200): 1–50 Q generates compact 2-per-A4 Half Sheets; 51–200 Q generates adaptive Full-A4 sheets.",
                 "Select Options per question (4 or 5) and Set codes (A only, or up to Sets A–J).",
                 "Select Roll Number Digits (2 to 8 digits) — 2 & 3 digits auto-group cleanly for fast shading.",
-                "Set Positive (+), Negative (–), Unattempted marks, Passing %, and optional Subject Sections."
+                "Set Positive (+), Negative (–), Unattempted marks, Passing %, Class / Batch, and optional Subject Sections."
             ),
             icon = Icons.Rounded.EditNote,
             accent = Color(0xFF1A9E5A),
             bgTint = Color(0xFFE6F5EC)
         ),
         GuideStepItem(
-            stepNo = "3",
+            stepNo = "4",
             title = "Download & Print OMR Sheet PDF",
             summary = "Tap Print OMR on Home or open Exams -> Menu -> Print A4 OMR Sheet PDF.",
             bullets = listOf(
@@ -478,7 +512,7 @@ fun ScanTipsScreen(
             bgTint = Color(0xFFE0F2FE)
         ),
         GuideStepItem(
-            stepNo = "4",
+            stepNo = "5",
             title = "Set Official Answer Key",
             summary = "Open Exams -> Set Key on any exam before or after scanning.",
             bullets = listOf(
@@ -492,7 +526,7 @@ fun ScanTipsScreen(
             bgTint = Color(0xFFF3E8FF)
         ),
         GuideStepItem(
-            stepNo = "5",
+            stepNo = "6",
             title = "Scan Student Sheets (Camera, Batch Gallery/PDF & Wi-Fi ADF)",
             summary = "Scan via phone Camera, import multi-page PDFs/Gallery photos, or connect a Wi-Fi ADF Printer.",
             bullets = listOf(
@@ -507,20 +541,20 @@ fun ScanTipsScreen(
             bgTint = ScanColors.EmeraldSoft
         ),
         GuideStepItem(
-            stepNo = "6",
+            stepNo = "7",
             title = "Check Analytics & Export Batch / Class Result PDF",
             summary = "Open Analytics on Home, Results on an exam card, or Export right after a batch scan.",
             bullets = listOf(
-                "Inspect Class Average, Topper, Question Difficulty Accuracy, and Sort by Score or Roll No.",
-                "Choose 'This Scan' (export only the sheets just scanned in your latest camera/gallery/printer batch) or 'All Saved' for the full class.",
-                "Export Full-HD Student Report Cards, Class Merit List PDF, Excel CSV, or share individual Report Card images directly on WhatsApp."
+                "Inspect Class Average, Topper, Question Difficulty Accuracy, and Sort by Rank, Roll No, or Name (A–Z).",
+                "Choose 'This Scan' (only the latest batch) or 'All Saved', and order Class Merit PDF by Merit Rank, Roll No, or Name.",
+                "Export Full-HD Student Report Cards, Class Result List PDF, Excel CSV, or share Report Card images directly on WhatsApp."
             ),
             icon = Icons.Rounded.PictureAsPdf,
             accent = Color(0xFF0F766E),
             bgTint = Color(0xFFCCFBF1)
         ),
         GuideStepItem(
-            stepNo = "7",
+            stepNo = "8",
             title = "Protect Answer Keys with Teacher Lock (PIN / Biometric)",
             summary = "Open Settings -> Answer Key & App Lock to prevent students from viewing or altering keys.",
             bullets = listOf(

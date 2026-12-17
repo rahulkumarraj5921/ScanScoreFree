@@ -21,16 +21,19 @@ import com.freeomr.scanscore.domain.model.AttendanceStatus
 import com.freeomr.scanscore.domain.model.CancelMode
 import com.freeomr.scanscore.domain.model.ClassAnalysisSummary
 import com.freeomr.scanscore.domain.model.ExamConfig
+import com.freeomr.scanscore.domain.model.StudentRosterParser
 import com.freeomr.scanscore.domain.omr.GradingEngine
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
+import java.util.IdentityHashMap
 import java.util.Locale
 import kotlin.math.roundToInt
 
 data class ReportOptions(
-    val includeOrgBranding: Boolean = true
+    val includeOrgBranding: Boolean = true,
+    val classSortBy: String = "RANK"
 )
 
 private data class ReportPalette(
@@ -207,7 +210,20 @@ object ReportPdfGenerator {
         try {
             val ranked = scans
                 .filter { it.attendanceStatus != AttendanceStatus.ABSENT.name }
-                .sortedByDescending { it.totalScore }
+                .sortedWith(
+                    compareByDescending<ScanResultEntity> { it.totalScore }
+                        .thenComparator { a, b -> StudentRosterParser.compareRollNumbers(a.rollNumber, b.rollNumber) }
+                )
+            val meritRankMap = IdentityHashMap<ScanResultEntity, Int>()
+            ranked.forEachIndexed { idx, s -> meritRankMap[s] = idx + 1 }
+            val displayRows = when (options.classSortBy) {
+                "ROLL" -> ranked.sortedWith { a, b -> StudentRosterParser.compareRollNumbers(a.rollNumber, b.rollNumber) }
+                "NAME" -> ranked.sortedWith(
+                    compareBy<ScanResultEntity> { it.studentNameSnapshot.lowercase(Locale.getDefault()) }
+                        .thenComparator { a, b -> StudentRosterParser.compareRollNumbers(a.rollNumber, b.rollNumber) }
+                )
+                else -> ranked
+            }
             val absentCount = scans.count { it.attendanceStatus == AttendanceStatus.ABSENT.name }
             val brandName = resolveBrandName(workspace, options.includeOrgBranding)
             val dateStr = SimpleDateFormat("dd MMM yyyy", Locale.getDefault()).format(Date())
@@ -277,7 +293,12 @@ object ReportPdfGenerator {
             }
             y += 44f
 
-            y = drawSectionHeading(canvas, "Student Merit List", MARGIN_X, y, palette)
+            val listHeading = when (options.classSortBy) {
+                "ROLL" -> "Student Result List (By Roll No)"
+                "NAME" -> "Student Result List (By Name A–Z)"
+                else -> "Student Merit List"
+            }
+            y = drawSectionHeading(canvas, listHeading, MARGIN_X, y, palette)
 
             fun drawTableHeader(c: Canvas, topY: Float): Float {
                 val hdrRect = RectF(MARGIN_X, topY, PAGE_W - MARGIN_X, topY + 23f)
@@ -303,7 +324,7 @@ object ReportPdfGenerator {
             val cellPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(30, 41, 59); textSize = 9.2f }
             val cellBold = Paint(cellPaint).apply { typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD) }
 
-            ranked.forEachIndexed { idx, scan ->
+            displayRows.forEachIndexed { idx, scan ->
                 if (y > PAGE_H - 54f) {
                     drawReportFooter(canvas, brandName, "Page $pageNum")
                     doc.finishPage(page)
@@ -311,24 +332,25 @@ object ReportPdfGenerator {
                     page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, pageNum).create())
                     canvas = page.canvas
                     val contP = Paint(cellBold).apply { color = palette.primary; textSize = 11f }
-                    drawEllipsizedText(canvas, "${exam.title} — Student Merit List (Continued)", MARGIN_X, 34f, CONTENT_W - 60f, contP)
+                    drawEllipsizedText(canvas, "${exam.title} — $listHeading (Continued)", MARGIN_X, 34f, CONTENT_W - 60f, contP)
                     y = drawTableHeader(canvas, 44f)
                 }
                 val rowBot = y + 20f
                 if (idx % 2 == 1) {
                     canvas.drawRect(MARGIN_X, y, PAGE_W - MARGIN_X, rowBot, zebraPaint)
                 }
+                val rankNo = meritRankMap[scan] ?: (idx + 1)
                 val baselineY = y + 13.5f
-                if (idx < 3) {
-                    val medalColor = when (idx) {
-                        0 -> Color.rgb(217, 119, 6)
-                        1 -> Color.rgb(71, 85, 105)
+                if (rankNo <= 3) {
+                    val medalColor = when (rankNo) {
+                        1 -> Color.rgb(217, 119, 6)
+                        2 -> Color.rgb(71, 85, 105)
                         else -> Color.rgb(180, 83, 9)
                     }
                     val badgeP = Paint(cellBold).apply { color = medalColor }
-                    canvas.drawText("#${idx + 1}", MARGIN_X + 8f, baselineY, badgeP)
+                    canvas.drawText("#$rankNo", MARGIN_X + 8f, baselineY, badgeP)
                 } else {
-                    canvas.drawText("#${idx + 1}", MARGIN_X + 8f, baselineY, cellBold)
+                    canvas.drawText("#$rankNo", MARGIN_X + 8f, baselineY, cellBold)
                 }
                 drawEllipsizedText(canvas, scan.rollNumber, MARGIN_X + 52f, baselineY, 64f, cellBold)
                 drawEllipsizedText(canvas, scan.studentNameSnapshot, MARGIN_X + 122f, baselineY, 166f, cellPaint)

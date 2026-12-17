@@ -120,6 +120,7 @@ import com.freeomr.scanscore.ui.screens.ScanResultScreen
 import com.freeomr.scanscore.ui.screens.ScanTipsScreen
 import com.freeomr.scanscore.ui.screens.ScannerScreen
 import com.freeomr.scanscore.ui.screens.SettingsScreen
+import com.freeomr.scanscore.ui.screens.StudentsScreen
 import com.freeomr.scanscore.ui.theme.ScanColors
 import com.freeomr.scanscore.ui.theme.ScanScoreTheme
 
@@ -135,6 +136,7 @@ private object Routes {
     const val EXAM_RESULTS = "exam_results/{examId}"
     const val REPORT_STUDIO = "report_studio/{examId}?scanId={scanId}"
     const val MANAGE_ORG = "manage_org"
+    const val STUDENTS = "students?className={className}"
     const val SCAN_TIPS = "scan_tips?tab={tab}"
 
     fun addExam(examId: Long = 0L) = "add_exam?examId=$examId"
@@ -143,6 +145,7 @@ private object Routes {
     fun scanResult(examId: Long, scanId: Long) = "scan_result/$examId/$scanId"
     fun examResults(examId: Long) = "exam_results/$examId"
     fun reportStudio(examId: Long, scanId: Long? = null) = "report_studio/$examId?scanId=${scanId ?: -1L}"
+    fun students(className: String = "") = "students?className=${android.net.Uri.encode(className)}"
     fun scanTips(tab: Int = 0) = "scan_tips?tab=$tab"
 }
 
@@ -189,6 +192,9 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
     val currentWorkspace by vm.currentWorkspace.collectAsStateWithLifecycle()
     val workspaceExams by vm.workspaceExams.collectAsStateWithLifecycle()
     val allAnswerKeys by vm.allAnswerKeys.collectAsStateWithLifecycle()
+    val workspaceClasses by vm.workspaceClasses.collectAsStateWithLifecycle()
+    val allStudents by vm.allStudents.collectAsStateWithLifecycle()
+    val workspaceStudentCount by vm.workspaceStudentCount.collectAsStateWithLifecycle()
     val totalScanCount by vm.totalScanCount.collectAsStateWithLifecycle()
     val presentScanCountsByExam by vm.presentScanCountsByExam.collectAsStateWithLifecycle()
     val scannedKeyHolder by vm.scannedKeyHolder.collectAsStateWithLifecycle()
@@ -375,9 +381,12 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                         workspace = currentWorkspace,
                         exams = workspaceExams,
                         totalScansCount = totalScanCount,
+                        classesCount = workspaceClasses.size,
+                        studentsCount = workspaceStudentCount,
                         onAddExam = { navController.navigate(Routes.addExam()) },
                         onOpenExams = { navController.navigate(Routes.EXAMS) },
                         onManageOrg = { navController.navigate(Routes.MANAGE_ORG) },
+                        onOpenStudents = { navController.navigate(Routes.students()) },
                         onOpenAnalytics = {
                             when {
                                 workspaceExams.isEmpty() -> navController.navigate(Routes.addExam())
@@ -457,6 +466,8 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                     SettingsScreen(
                         examsCount = workspaceExams.size,
                         scansCount = totalScanCount,
+                        classesCount = workspaceClasses.size,
+                        studentsCount = workspaceStudentCount,
                         lockConfig = lockConfig,
                         biometricAvailable = biometricAvailable,
                         isSessionUnlocked = isSessionUnlocked,
@@ -512,6 +523,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                             vm.showMessage("Teacher session locked.")
                         },
                         onManageOrg = { navController.navigate(Routes.MANAGE_ORG) },
+                        onOpenStudents = { navController.navigate(Routes.students()) },
                         onExportBackup = {
                             runProtectedAction(
                                 title = "Export JSON Backup",
@@ -543,6 +555,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                     val examEntity by vm.observeExam(examId).collectAsStateWithLifecycle(initialValue = null)
                     AddExamScreen(
                         existingExam = if (examId > 0L) examEntity else null,
+                        existingClasses = workspaceClasses,
                         onBack = { safePopBackStack() },
                         onSave = { config ->
                             vm.saveExam(config) { savedId ->
@@ -855,7 +868,9 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                                     vm.deleteScanResult(scanToDelete)
                                 }
                             },
-                            onOpenHardwareScanner = { showHardwareScanner = true }
+                            onOpenHardwareScanner = { showHardwareScanner = true },
+                            onOpenStudentsList = { navController.navigate(Routes.students(exam.className)) },
+                            onSyncStudentNames = { vm.syncExamStudentNames(examId) }
                         )
                         if (showHardwareScanner) {
                             HardwareScannerDialog(
@@ -910,6 +925,44 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                         onSaveOrg = { name, tagline, accentHex, logoUri ->
                             vm.saveWorkspaceBranding(name, tagline, accentHex, logoUri, context)
                         }
+                    )
+                }
+
+                composable(
+                    route = Routes.STUDENTS,
+                    arguments = listOf(navArgument("className") { type = NavType.StringType; defaultValue = "" })
+                ) { entry ->
+                    val classArg = entry.arguments?.getString("className").orEmpty()
+                    StudentsScreen(
+                        classes = workspaceClasses,
+                        allStudents = allStudents,
+                        initialClassName = classArg,
+                        onBack = { safePopBackStack() },
+                        onSaveClass = { clsId, name, section, subject, onCreated ->
+                            vm.saveSchoolClass(clsId, name, section, subject, onCreated)
+                        },
+                        onDeleteClass = { cls ->
+                            runProtectedAction(
+                                title = "Delete Class Roster",
+                                subtitle = "Verify Teacher PIN or Biometric to delete ${cls.name}"
+                            ) {
+                                vm.deleteSchoolClass(cls)
+                            }
+                        },
+                        onSaveStudent = { clsId, studentId, roll, name, phone ->
+                            vm.saveStudent(clsId, studentId, roll, name, phone)
+                        },
+                        onImportStudents = { clsId, rows, replaceExisting ->
+                            vm.importStudentsToClass(clsId, rows, replaceExisting)
+                        },
+                        onDeleteStudent = { student ->
+                            vm.deleteStudent(student)
+                        },
+                        onDownloadSampleCsv = {
+                            suppressNextBackgroundRelock = true
+                            vm.downloadSampleStudentCsv(context)
+                        },
+                        onShowMessage = { msg -> vm.showMessage(msg) }
                     )
                 }
 

@@ -47,6 +47,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.freeomr.scanscore.data.local.ExamEntity
+import com.freeomr.scanscore.data.local.SchoolClassEntity
 import com.freeomr.scanscore.domain.model.ExamConfig
 import com.freeomr.scanscore.domain.model.ExamPreset
 import com.freeomr.scanscore.domain.model.ExamSection
@@ -57,6 +58,7 @@ import com.freeomr.scanscore.ui.theme.ScanColors
 @Composable
 fun AddExamScreen(
     existingExam: ExamEntity? = null,
+    existingClasses: List<SchoolClassEntity> = emptyList(),
     onBack: () -> Unit,
     onSave: (ExamConfig) -> Unit
 ) {
@@ -198,6 +200,31 @@ fun AddExamScreen(
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
+                        }
+                        if (existingClasses.isNotEmpty()) {
+                            Text(
+                                "Pick Saved Class (auto-fills student names on scan):",
+                                fontSize = 11.5.sp,
+                                color = ScanColors.EmeraldPrimary,
+                                fontWeight = FontWeight.Medium
+                            )
+                            Row(
+                                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                existingClasses.forEach { cls ->
+                                    val selected = className.trim().equals(cls.name.trim(), ignoreCase = true)
+                                    FilterChip(
+                                        selected = selected,
+                                        onClick = { className = cls.name },
+                                        label = { Text(cls.name, fontSize = 12.sp) },
+                                        colors = FilterChipDefaults.filterChipColors(
+                                            selectedContainerColor = ScanColors.EmeraldPrimary,
+                                            selectedLabelColor = Color.White
+                                        )
+                                    )
+                                }
+                            }
                         }
                     }
                 }

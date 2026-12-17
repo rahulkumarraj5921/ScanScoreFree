@@ -82,6 +82,9 @@ interface SchoolClassDao {
     @Query("SELECT * FROM school_classes WHERE workspaceId = :workspaceId ORDER BY createdAt DESC")
     fun observeByWorkspace(workspaceId: Long): Flow<List<SchoolClassEntity>>
 
+    @Query("SELECT * FROM school_classes WHERE workspaceId = :workspaceId ORDER BY createdAt DESC")
+    suspend fun getByWorkspace(workspaceId: Long): List<SchoolClassEntity>
+
     @Query("SELECT * FROM school_classes ORDER BY createdAt DESC")
     fun observeAll(): Flow<List<SchoolClassEntity>>
 
@@ -106,6 +109,9 @@ interface StudentDao {
     @Query("SELECT * FROM students WHERE classId = :classId ORDER BY rollNumber ASC, name ASC")
     fun observeByClass(classId: Long): Flow<List<StudentEntity>>
 
+    @Query("SELECT * FROM students WHERE classId = :classId ORDER BY rollNumber ASC, name ASC")
+    suspend fun getByClass(classId: Long): List<StudentEntity>
+
     @Query("SELECT * FROM students ORDER BY rollNumber ASC, name ASC")
     fun observeAll(): Flow<List<StudentEntity>>
 
@@ -129,6 +135,9 @@ interface StudentDao {
 
     @Delete
     suspend fun delete(entity: StudentEntity)
+
+    @Query("DELETE FROM students WHERE classId = :classId")
+    suspend fun deleteByClass(classId: Long)
 }
 
 data class ExamScanCount(

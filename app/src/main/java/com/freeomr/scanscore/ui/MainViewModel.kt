@@ -17,12 +17,15 @@ import com.freeomr.scanscore.data.local.AnswerKeyEntity
 import com.freeomr.scanscore.data.local.ExamEntity
 import com.freeomr.scanscore.data.local.JsonCodec
 import com.freeomr.scanscore.data.local.ScanResultEntity
+import com.freeomr.scanscore.data.local.SchoolClassEntity
+import com.freeomr.scanscore.data.local.StudentEntity
 import com.freeomr.scanscore.data.local.WorkspaceEntity
 import com.freeomr.scanscore.domain.model.AttendanceStatus
 import com.freeomr.scanscore.domain.model.CancelMode
 import com.freeomr.scanscore.domain.model.ClassAnalysisSummary
 import com.freeomr.scanscore.domain.model.ExamConfig
 import com.freeomr.scanscore.domain.model.OmrReadResult
+import com.freeomr.scanscore.domain.model.ParsedStudentRow
 import com.freeomr.scanscore.domain.omr.GradingEngine
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Dispatchers
@@ -67,6 +70,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     val allAnswerKeys: StateFlow<List<AnswerKeyEntity>> = repository.allAnswerKeys
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allClasses: StateFlow<List<SchoolClassEntity>> = repository.allClasses
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val allStudents: StateFlow<List<StudentEntity>> = repository.allStudents
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val workspaceClasses: StateFlow<List<SchoolClassEntity>> = combine(allClasses, selectedWorkspaceId) { classes, wsId ->
+        classes.filter { it.workspaceId == wsId }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    val workspaceStudentCount: StateFlow<Int> = combine(workspaceClasses, allStudents) { classes, students ->
+        val classIds = classes.map { it.id }.toSet()
+        students.count { it.classId in classIds }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
 
     val totalScanCount: StateFlow<Int> = repository.totalScanCount
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), 0)
@@ -258,6 +276,86 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(safeHandler) {
             repository.markRollAbsent(examId, rollNumber, name)
             _statusMessage.value = "Roll $rollNumber marked absent"
+        }
+    }
+
+    fun saveSchoolClass(
+        classId: Long,
+        name: String,
+        section: String,
+        subject: String,
+        onCreated: (Long) -> Unit = {}
+    ) {
+        viewModelScope.launch(safeHandler) {
+            val savedId = repository.saveSchoolClass(
+                SchoolClassEntity(
+                    id = classId,
+                    workspaceId = selectedWorkspaceId.value,
+                    name = name,
+                    section = section,
+                    subject = subject
+                )
+            )
+            _statusMessage.value = "Class '$name' saved"
+            onCreated(savedId)
+        }
+    }
+
+    fun deleteSchoolClass(schoolClass: SchoolClassEntity) {
+        viewModelScope.launch(safeHandler) {
+            repository.deleteSchoolClass(schoolClass)
+            _statusMessage.value = "Class '${schoolClass.name}' removed"
+        }
+    }
+
+    fun saveStudent(
+        classId: Long,
+        studentId: Long,
+        rollNumber: String,
+        name: String,
+        parentPhone: String
+    ) {
+        viewModelScope.launch(safeHandler) {
+            repository.upsertStudent(classId, studentId, rollNumber, name, parentPhone)
+            _statusMessage.value = "Saved $name (Roll $rollNumber)"
+        }
+    }
+
+    fun importStudentsToClass(
+        classId: Long,
+        rows: List<ParsedStudentRow>,
+        replaceExisting: Boolean
+    ) {
+        viewModelScope.launch(safeHandler) {
+            val count = repository.importStudentsToClass(classId, rows, replaceExisting)
+            _statusMessage.value = "Imported $count students into class list"
+        }
+    }
+
+    fun deleteStudent(student: StudentEntity) {
+        viewModelScope.launch(safeHandler) {
+            repository.deleteStudent(student)
+            _statusMessage.value = "Removed ${student.name}"
+        }
+    }
+
+    fun downloadSampleStudentCsv(context: Context) {
+        viewModelScope.launch(safeHandler) {
+            val file = withContext(Dispatchers.IO) {
+                ShareAndExportHelper.exportSampleStudentCsv(context)
+            }
+            ShareAndExportHelper.shareFile(context, file, "text/csv", "Save Sample Student List CSV")
+        }
+    }
+
+    fun syncExamStudentNames(examId: Long) {
+        viewModelScope.launch(safeHandler) {
+            val updated = repository.syncStudentNamesForExam(examId)
+            _statusMessage.value = if (updated > 0) {
+                "Updated $updated student name(s) from Class Roll List"
+            } else {
+                "All matching Roll Numbers are already up to date (check Class name matches)"
+            }
         }
     }
 

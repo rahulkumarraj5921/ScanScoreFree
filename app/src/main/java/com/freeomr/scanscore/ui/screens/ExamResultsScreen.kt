@@ -29,12 +29,14 @@ import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.FileDownload
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.HowToReg
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.SwapVert
 import androidx.compose.material3.AlertDialog
@@ -78,6 +80,7 @@ import com.freeomr.scanscore.data.local.ScanResultEntity
 import com.freeomr.scanscore.domain.model.AttendanceStatus
 import com.freeomr.scanscore.domain.model.CancelMode
 import com.freeomr.scanscore.domain.model.ClassAnalysisSummary
+import com.freeomr.scanscore.domain.model.StudentRosterParser
 import com.freeomr.scanscore.domain.omr.GradingEngine
 import com.freeomr.scanscore.ui.components.EmptyStateBox
 import com.freeomr.scanscore.ui.components.MetricTile
@@ -91,6 +94,7 @@ import java.util.Locale
 private enum class ResultSortMode(val label: String) {
     RANK("Rank"),
     ROLL("Roll No"),
+    NAME("Name A–Z"),
     NEWEST("Latest")
 }
 
@@ -109,7 +113,9 @@ fun ExamResultsScreen(
     onMarkRollAbsent: (rollNumber: String, name: String) -> Unit,
     onToggleCancelQuestion: (Int, CancelMode?) -> Unit,
     onDeleteScan: (ScanResultEntity) -> Unit,
-    onOpenHardwareScanner: (() -> Unit)? = null
+    onOpenHardwareScanner: (() -> Unit)? = null,
+    onOpenStudentsList: (() -> Unit)? = null,
+    onSyncStudentNames: (() -> Unit)? = null
 ) {
     val exam = remember(examEntity) { examEntity.toDomain() }
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -148,7 +154,11 @@ fun ExamResultsScreen(
             }
             when (sortMode) {
                 ResultSortMode.RANK -> list.sortedByDescending { it.totalScore }
-                ResultSortMode.ROLL -> list.sortedBy { it.rollNumber }
+                ResultSortMode.ROLL -> list.sortedWith { a, b -> StudentRosterParser.compareRollNumbers(a.rollNumber, b.rollNumber) }
+                ResultSortMode.NAME -> list.sortedWith(
+                    compareBy<ScanResultEntity> { it.studentNameSnapshot.lowercase(Locale.getDefault()) }
+                        .thenComparator { a, b -> StudentRosterParser.compareRollNumbers(a.rollNumber, b.rollNumber) }
+                )
                 ResultSortMode.NEWEST -> list.sortedByDescending { it.scannedAt }
             }
         }
@@ -297,6 +307,60 @@ fun ExamResultsScreen(
                             ) {
                                 Icon(Icons.Rounded.SwapVert, null, modifier = Modifier.size(18.dp))
                                 Text(sortMode.label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                    }
+                }
+
+                if (onSyncStudentNames != null || onOpenStudentsList != null) {
+                    item {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (onSyncStudentNames != null) {
+                                Surface(
+                                    onClick = onSyncStudentNames,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = ScanColors.EmeraldSoft,
+                                    border = BorderStroke(1.dp, ScanColors.EmeraldPrimary.copy(alpha = 0.25f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(Icons.Rounded.Sync, null, tint = ScanColors.EmeraldPrimary, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(5.dp))
+                                        Text(
+                                            if (exam.className.isNotBlank()) "Match Names (${exam.className})" else "Match Class Names",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = ScanColors.EmeraldPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            if (onOpenStudentsList != null) {
+                                Surface(
+                                    onClick = onOpenStudentsList,
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = Color.White,
+                                    border = BorderStroke(1.dp, ScanColors.BorderSage)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Groups, null, tint = ScanColors.InkText, modifier = Modifier.size(16.dp))
+                                        Text("Class List", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ScanColors.InkText)
+                                    }
+                                }
                             }
                         }
                     }

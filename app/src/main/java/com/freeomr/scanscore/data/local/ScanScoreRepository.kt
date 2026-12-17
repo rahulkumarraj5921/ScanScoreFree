@@ -7,6 +7,8 @@ import com.freeomr.scanscore.domain.model.AttendanceStatus
 import com.freeomr.scanscore.domain.model.CancelMode
 import com.freeomr.scanscore.domain.model.ExamConfig
 import com.freeomr.scanscore.domain.model.OmrReadResult
+import com.freeomr.scanscore.domain.model.ParsedStudentRow
+import com.freeomr.scanscore.domain.model.StudentRosterParser
 import com.freeomr.scanscore.domain.omr.GradingEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
@@ -25,6 +27,8 @@ class ScanScoreRepository(
     val workspaces: Flow<List<WorkspaceEntity>> = db.workspaceDao().observeAll()
     val allExams: Flow<List<ExamEntity>> = db.examDao().observeAll()
     val allAnswerKeys: Flow<List<AnswerKeyEntity>> = db.answerKeyDao().observeAll()
+    val allClasses: Flow<List<SchoolClassEntity>> = db.schoolClassDao().observeAll()
+    val allStudents: Flow<List<StudentEntity>> = db.studentDao().observeAll()
     val totalScanCount: Flow<Int> = db.scanResultDao().observeTotalCount()
     val presentScanCountsByExam: Flow<Map<Long, Int>> = db.scanResultDao().observePresentCountsByExam()
         .map { rows -> rows.associate { it.examId to it.count } }
@@ -64,6 +68,121 @@ class ScanScoreRepository(
             db.workspaceDao().update(workspace)
             workspace.id
         }
+    }
+
+    suspend fun saveSchoolClass(schoolClass: SchoolClassEntity): Long = withContext(Dispatchers.IO) {
+        val clean = schoolClass.copy(
+            name = schoolClass.name.trim(),
+            section = schoolClass.section.trim(),
+            subject = schoolClass.subject.trim()
+        )
+        if (clean.id == 0L) db.schoolClassDao().insert(clean) else {
+            db.schoolClassDao().update(clean)
+            clean.id
+        }
+    }
+
+    suspend fun deleteSchoolClass(schoolClass: SchoolClassEntity) = withContext(Dispatchers.IO) {
+        db.schoolClassDao().delete(schoolClass)
+    }
+
+    suspend fun upsertStudent(
+        classId: Long,
+        studentId: Long = 0L,
+        rollNumber: String,
+        name: String,
+        parentPhone: String = ""
+    ): Long = withContext(Dispatchers.IO) {
+        val cleanRoll = StudentRosterParser.normalizeRollNumber(rollNumber)
+        val cleanName = name.trim()
+        val cleanPhone = parentPhone.trim()
+        val existingInClass = db.studentDao().getByClass(classId)
+        val targetId = if (studentId > 0L) {
+            studentId
+        } else {
+            existingInClass.firstOrNull { StudentRosterParser.rollsMatch(it.rollNumber, cleanRoll) }?.id ?: 0L
+        }
+        val entity = StudentEntity(
+            id = targetId,
+            classId = classId,
+            name = cleanName,
+            rollNumber = cleanRoll,
+            parentPhone = cleanPhone
+        )
+        if (targetId == 0L) db.studentDao().insert(entity) else {
+            db.studentDao().update(entity)
+            targetId
+        }
+    }
+
+    suspend fun importStudentsToClass(
+        classId: Long,
+        rows: List<ParsedStudentRow>,
+        replaceExisting: Boolean
+    ): Int = withContext(Dispatchers.IO) {
+        if (rows.isEmpty()) return@withContext 0
+        db.withTransaction {
+            if (replaceExisting) {
+                db.studentDao().deleteByClass(classId)
+            }
+            val currentMap = if (replaceExisting) {
+                emptyMap()
+            } else {
+                db.studentDao().getByClass(classId)
+                    .associateBy { StudentRosterParser.stripLeadingZeros(it.rollNumber) }
+            }
+            val toInsertOrReplace = rows.map { row ->
+                val cleanRoll = StudentRosterParser.normalizeRollNumber(row.rollNumber)
+                val key = StudentRosterParser.stripLeadingZeros(cleanRoll)
+                val existing = currentMap[key]
+                StudentEntity(
+                    id = existing?.id ?: 0L,
+                    classId = classId,
+                    name = row.name.trim(),
+                    rollNumber = cleanRoll,
+                    parentPhone = row.parentPhone.trim().ifBlank { existing?.parentPhone ?: "" }
+                )
+            }
+            toInsertOrReplace.chunked(500).forEach { chunk ->
+                db.studentDao().insertAll(chunk)
+            }
+            toInsertOrReplace.size
+        }
+    }
+
+    suspend fun deleteStudent(student: StudentEntity) = withContext(Dispatchers.IO) {
+        db.studentDao().delete(student)
+    }
+
+    suspend fun syncStudentNamesForExam(examId: Long): Int = withContext(Dispatchers.IO) {
+        val exam = db.examDao().getById(examId) ?: return@withContext 0
+        val scans = db.scanResultDao().getByExam(examId)
+        if (scans.isEmpty()) return@withContext 0
+
+        val workspaceClasses = db.schoolClassDao().getByWorkspace(exam.workspaceId)
+        val studentsByClass = workspaceClasses.associate { cls ->
+            cls.id to db.studentDao().getByClass(cls.id)
+        }
+        val updates = ArrayList<ScanResultEntity>()
+        for (scan in scans) {
+            if (scan.rollNumber.isBlank()) continue
+            val matched = StudentRosterParser.findStudentMatch(
+                scannedRoll = scan.rollNumber,
+                workspaceId = exam.workspaceId,
+                examClassName = exam.className,
+                classesInWorkspace = workspaceClasses,
+                studentsByClassId = studentsByClass
+            ) ?: continue
+            if (scan.studentNameSnapshot != matched.name || scan.studentId != matched.id) {
+                updates.add(scan.copy(studentId = matched.id, studentNameSnapshot = matched.name))
+            }
+        }
+        if (updates.isNotEmpty()) {
+            db.withTransaction {
+                updates.chunked(400).forEach { db.scanResultDao().updateAll(it) }
+            }
+        }
+        updates.size
     }
 
     suspend fun saveExam(config: ExamConfig): Long = withContext(Dispatchers.IO) {
@@ -201,7 +320,11 @@ class ScanScoreRepository(
             topicTags = topicTags
         )
 
-        val matchedStudent = findStudentMatchingRoll(omrResult.rollNumber)
+        val matchedStudent = findStudentMatchingRoll(
+            roll = omrResult.rollNumber,
+            workspaceId = examEntity.workspaceId,
+            examClassName = examEntity.className
+        )
         val imagePath = saveWarpedScanImage(omrResult)
 
         return ScanResultEntity(
@@ -237,12 +360,24 @@ class ScanScoreRepository(
         updatedMarkedOptions: Map<Int, List<Int>>?,
         newStudentName: String?
     ): ScanResultEntity? {
-        val exam = db.examDao().getById(current.examId)?.toDomain() ?: return null
+        val examEntity = db.examDao().getById(current.examId) ?: return null
+        val exam = examEntity.toDomain()
         val roll = newRollNumber ?: current.rollNumber
         val setCode = newSetCode ?: current.detectedSetCode
         val marked = updatedMarkedOptions ?: JsonCodec.fromMarkedOptionsJson(current.markedOptionsJson)
-        val matched = if (newRollNumber != null) findStudentMatchingRoll(roll) else null
-        val name = newStudentName ?: matched?.name ?: current.studentNameSnapshot
+        val rollChanged = newRollNumber != null && !StudentRosterParser.rollsMatch(newRollNumber, current.rollNumber)
+        val matched = if (newRollNumber != null) {
+            findStudentMatchingRoll(roll, examEntity.workspaceId, examEntity.className)
+        } else null
+        val hasExplicitCustomName = !newStudentName.isNullOrBlank() &&
+            (!rollChanged || (newStudentName != current.studentNameSnapshot && !newStudentName.startsWith("Student ")))
+        val name = when {
+            hasExplicitCustomName -> newStudentName!!
+            matched != null -> matched.name
+            rollChanged && current.studentNameSnapshot.startsWith("Student ") -> "Student ${roll.ifBlank { "Sheet" }}"
+            !newStudentName.isNullOrBlank() -> newStudentName
+            else -> current.studentNameSnapshot
+        }
 
         val (answerKey, topicTags) = resolveAnswerKeyForSet(current.examId, setCode)
 
@@ -254,7 +389,7 @@ class ScanScoreRepository(
         )
 
         return current.copy(
-            studentId = matched?.id ?: current.studentId,
+            studentId = if (rollChanged) matched?.id else (matched?.id ?: current.studentId),
             studentNameSnapshot = name,
             rollNumber = roll,
             detectedSetCode = setCode,
@@ -282,14 +417,19 @@ class ScanScoreRepository(
     }
 
     suspend fun markRollAbsent(examId: Long, rollNumber: String, name: String) = withContext(Dispatchers.IO) {
+        val exam = db.examDao().getById(examId)
         val cleanRoll = rollNumber.trim()
-        val cleanName = name.trim().ifBlank { "Student $cleanRoll" }
+        val matched = if (name.isBlank() && exam != null) {
+            findStudentMatchingRoll(cleanRoll, exam.workspaceId, exam.className)
+        } else null
+        val cleanName = name.trim().ifBlank { matched?.name ?: "Student $cleanRoll" }
         val existing = db.scanResultDao().getByExam(examId)
             .firstOrNull { it.rollNumber == cleanRoll && cleanRoll.isNotEmpty() }
         if (existing == null) {
             db.scanResultDao().insert(
                 ScanResultEntity(
                     examId = examId,
+                    studentId = matched?.id,
                     studentNameSnapshot = cleanName,
                     rollNumber = cleanRoll,
                     attendanceStatus = AttendanceStatus.ABSENT.name
@@ -343,12 +483,24 @@ class ScanScoreRepository(
         }
     }
 
-    private suspend fun findStudentMatchingRoll(roll: String): StudentEntity? {
+    private suspend fun findStudentMatchingRoll(
+        roll: String,
+        workspaceId: Long,
+        examClassName: String
+    ): StudentEntity? {
         if (roll.isBlank()) return null
-        val exact = db.studentDao().findByRollNumber(roll)
-        if (exact != null) return exact
-        val stripped = roll.trimStart('0').ifEmpty { "0" }
-        return db.studentDao().findByStrippedRollNumber(stripped)
+        val workspaceClasses = db.schoolClassDao().getByWorkspace(workspaceId)
+        if (workspaceClasses.isEmpty()) return null
+        val studentsByClass = workspaceClasses.associate { cls ->
+            cls.id to db.studentDao().getByClass(cls.id)
+        }
+        return StudentRosterParser.findStudentMatch(
+            scannedRoll = roll,
+            workspaceId = workspaceId,
+            examClassName = examClassName,
+            classesInWorkspace = workspaceClasses,
+            studentsByClassId = studentsByClass
+        )
     }
 
     private fun saveWarpedScanImage(omrResult: OmrReadResult): String {

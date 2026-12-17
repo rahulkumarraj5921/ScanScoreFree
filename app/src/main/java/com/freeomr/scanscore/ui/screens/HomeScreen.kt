@@ -25,8 +25,10 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Business
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Menu
@@ -73,9 +75,12 @@ fun HomeScreen(
     workspace: WorkspaceEntity?,
     exams: List<ExamEntity>,
     totalScansCount: Int,
+    classesCount: Int = 0,
+    studentsCount: Int = 0,
     onAddExam: () -> Unit,
     onOpenExams: () -> Unit,
     onManageOrg: () -> Unit,
+    onOpenStudents: () -> Unit = {},
     onOpenAnalytics: () -> Unit,
     onPrintOmr: () -> Unit,
     onOpenScanTips: () -> Unit,
@@ -325,6 +330,62 @@ fun HomeScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Student Class & Roll Directory card
+        item {
+            Spacer(Modifier.height(12.dp))
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .clickable(onClick = onOpenStudents),
+                shape = RoundedCornerShape(16.dp),
+                color = ScanColors.CardWhite,
+                border = BorderStroke(1.dp, ScanColors.BorderSage)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(ScanColors.EmeraldSoft),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Rounded.Groups,
+                            contentDescription = "Class & Student Roll List",
+                            tint = ScanColors.EmeraldPrimary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Class & Student Roll List",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.5.sp,
+                            color = ScanColors.InkText
+                        )
+                        Text(
+                            text = if (studentsCount > 0) "$classesCount classes • $studentsCount students • Auto-fill names on scan"
+                            else "Add / Upload CSV (Roll No + Name) for automatic PDF lists",
+                            fontSize = 12.sp,
+                            color = ScanColors.MutedText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Icon(
+                        Icons.Rounded.ChevronRight,
+                        contentDescription = null,
+                        tint = ScanColors.MutedText
+                    )
                 }
             }
         }

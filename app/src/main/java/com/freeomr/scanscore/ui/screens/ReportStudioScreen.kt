@@ -74,6 +74,7 @@ fun ReportStudioScreen(
             .sortedByDescending { it.totalScore }
     }
     var audience by remember { mutableStateOf("STUDENT") } // STUDENT, CLASS, ALL
+    var classSortBy by remember { mutableStateOf("RANK") } // RANK, ROLL, NAME
     var selectedScan by remember(initialScanId, presentScans) {
         mutableStateOf(presentScans.firstOrNull { it.id == initialScanId } ?: presentScans.firstOrNull())
     }
@@ -131,6 +132,40 @@ fun ReportStudioScreen(
                         icon = Icons.Rounded.Groups,
                         selected = audience == "ALL"
                     ) { audience = "ALL" }
+                }
+            }
+
+            if (audience == "CLASS") {
+                item {
+                    ScanCard(containerColor = ScanColors.SoftSurface) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Sort Class List PDF By", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ScanColors.InkText)
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                listOf("RANK" to "Merit Rank", "ROLL" to "Roll No", "NAME" to "Name A–Z").forEach { (key, label) ->
+                                    val active = classSortBy == key
+                                    Surface(
+                                        onClick = { classSortBy = key },
+                                        modifier = Modifier.weight(1f),
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = if (active) ScanColors.EmeraldPrimary else ScanColors.CardWhite,
+                                        border = androidx.compose.foundation.BorderStroke(
+                                            1.dp,
+                                            if (active) ScanColors.EmeraldPrimary else ScanColors.BorderSage
+                                        )
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (active) Color.White else ScanColors.InkText,
+                                            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                                            modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -225,7 +260,7 @@ fun ReportStudioScreen(
                 Button(
                     onClick = {
                         onGeneratePdf(
-                            ReportOptions(includeOrgBranding = includeOrgBranding),
+                            ReportOptions(includeOrgBranding = includeOrgBranding, classSortBy = classSortBy),
                             audience,
                             selectedScan
                         )

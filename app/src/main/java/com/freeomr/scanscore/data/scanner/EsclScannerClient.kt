@@ -686,7 +686,7 @@ object EsclNetworkClient {
                     }
                     503 -> {
                         busyRetries++
-                        if (busyRetries > 24) {
+                        if (busyRetries > 40) {
                             if (pageNo > 0) break
                             return@withContext Result.failure(IllegalStateException("Scanner timed out waiting for page (HTTP 503)."))
                         }
@@ -726,9 +726,10 @@ object EsclNetworkClient {
     private fun httpGetBytesWithContentType(urlStr: String, timeoutMs: Int): HttpBinaryResponse {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
-            connectTimeout = minOf(timeoutMs, 8000)
+            connectTimeout = minOf(timeoutMs, 10000)
             readTimeout = timeoutMs
             useCaches = false
+            setRequestProperty("Connection", "close")
             setRequestProperty("Accept", "image/jpeg, image/png, application/pdf, text/xml, application/xml, */*")
         }
         return try {
@@ -746,9 +747,10 @@ object EsclNetworkClient {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             doOutput = true
-            connectTimeout = minOf(timeoutMs, 8000)
+            connectTimeout = minOf(timeoutMs, 10000)
             readTimeout = timeoutMs
             useCaches = false
+            setRequestProperty("Connection", "close")
             setRequestProperty("Content-Type", "text/xml; charset=utf-8")
         }
         return try {
@@ -769,6 +771,7 @@ object EsclNetworkClient {
             requestMethod = "DELETE"
             connectTimeout = 2500
             readTimeout = 2500
+            setRequestProperty("Connection", "close")
         }
         try {
             runCatching { conn.responseCode }

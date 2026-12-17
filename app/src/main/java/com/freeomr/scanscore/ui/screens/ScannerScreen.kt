@@ -105,6 +105,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -211,7 +212,7 @@ fun ScannerScreen(
     var stableCornerStreak by remember { mutableIntStateOf(0) }
     var scanProblemDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
     var lastScanWasFromGallery by remember { mutableStateOf(false) }
-    var showHardwareScannerDialog by remember { mutableStateOf(false) }
+    var showHardwareScannerDialog by rememberSaveable { mutableStateOf(false) }
 
     val currentPendingDraft by rememberUpdatedState(pendingDraft)
     val currentAutoEnabled by rememberUpdatedState(autoCaptureEnabled)
@@ -1365,19 +1366,15 @@ fun ScannerScreen(
             HardwareScannerDialog(
                 exam = exam,
                 onDismiss = { showHardwareScannerDialog = false },
-                onSaveScan = { read ->
-                    val saved = onSaveBatchScan(read)
-                    if (saved != null) {
-                        recentScans.add(0, saved)
-                        if (recentScans.size > 15) {
-                            recentScans.removeAt(recentScans.lastIndex)
-                        }
-                        playConfirmationBeep()
-                    }
-                    saved
-                },
                 onExportResultPdf = { audience, batchScans ->
                     onExportBatchResultPdf(audience, batchScans)
+                },
+                onLiveSheetSaved = { saved ->
+                    recentScans.add(0, saved)
+                    if (recentScans.size > 15) {
+                        recentScans.removeAt(recentScans.lastIndex)
+                    }
+                    playConfirmationBeep()
                 }
             )
         }

@@ -98,6 +98,7 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.freeomr.scanscore.data.export.ReportOptions
 import com.freeomr.scanscore.data.local.ExamEntity
+import com.freeomr.scanscore.data.scanner.HardwareScanCoordinator
 import com.freeomr.scanscore.data.security.BiometricHelper
 import com.freeomr.scanscore.data.security.PinVerifyResult
 import com.freeomr.scanscore.data.security.TeacherLockManager
@@ -231,6 +232,8 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
     var unlockedAtElapsedMs by remember { mutableStateOf<Long?>(null) }
     var wentBackgroundAtElapsedMs by remember { mutableStateOf<Long?>(null) }
     var suppressNextBackgroundRelock by remember { mutableStateOf(false) }
+    var isActivityResumed by remember { mutableStateOf(true) }
+    val hardwareScanState by HardwareScanCoordinator.state.collectAsStateWithLifecycle()
     var pendingProtectedAction by remember { mutableStateOf<ProtectedActionRequest?>(null) }
     var pinSetupTitleOverride by remember { mutableStateOf<String?>(null) }
     var showPinSetupDialog by remember { mutableStateOf(false) }
@@ -272,6 +275,12 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
     DisposableEffect(lifecycleOwner, lockConfig.enabled, lockConfig.sessionTimeoutMinutes) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    isActivityResumed = true
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    isActivityResumed = false
+                }
                 Lifecycle.Event.ON_STOP -> {
                     val now = SystemClock.elapsedRealtime()
                     val recentInternalPicker = (now - (hostActivity?.lastExternalPickerLaunchElapsedMs ?: 0L)) < 2500L
@@ -305,6 +314,27 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(
+        isActivityResumed,
+        showSplash,
+        lockConfig.enabled,
+        lockConfig.lockEntireApp,
+        unlockedAtElapsedMs,
+        hardwareScanState.pendingAutoPdf
+    ) {
+        val pendingPdf = hardwareScanState.pendingAutoPdf ?: return@LaunchedEffect
+        val fullAppBlocked = lockConfig.enabled && lockConfig.lockEntireApp && !isSessionCurrentlyUnlocked()
+        if (!showSplash && isActivityResumed && !fullAppBlocked) {
+            HardwareScanCoordinator.consumePendingAutoPdf()
+            vm.generateAndOpenLatestExamPdf(
+                context = context,
+                exam = pendingPdf.exam,
+                audience = pendingPdf.audience,
+                scansOverride = pendingPdf.batchScans
+            )
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -819,7 +849,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                         ) {
                             value = vm.buildClassAnalysisAsync(exam.toDomain(), scans)
                         }
-                        var showHardwareScanner by remember { mutableStateOf(false) }
+                        var showHardwareScanner by rememberSaveable { mutableStateOf(false) }
                         ExamResultsScreen(
                             examEntity = exam,
                             scans = scans,
@@ -876,7 +906,6 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                             HardwareScannerDialog(
                                 exam = exam.toDomain(),
                                 onDismiss = { showHardwareScanner = false },
-                                onSaveScan = { read -> vm.saveOmrScan(examId, read) },
                                 onExportResultPdf = { audience, batchScans ->
                                     vm.generateAndOpenLatestExamPdf(context, exam.toDomain(), audience, scansOverride = batchScans)
                                 }

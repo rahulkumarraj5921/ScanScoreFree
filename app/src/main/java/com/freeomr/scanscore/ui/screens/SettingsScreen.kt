@@ -34,19 +34,25 @@ import androidx.compose.material.icons.rounded.ContentCut
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.EditNote
 import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.School
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -63,6 +69,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.freeomr.scanscore.data.security.AppLockConfig
 import com.freeomr.scanscore.ui.components.DeveloperCreditCard
 import com.freeomr.scanscore.ui.components.ScanCard
 import com.freeomr.scanscore.ui.components.StatusPill
@@ -73,8 +80,19 @@ import com.freeomr.scanscore.ui.theme.ScanColors
 fun SettingsScreen(
     examsCount: Int,
     scansCount: Int,
+    lockConfig: AppLockConfig,
+    biometricAvailable: Boolean,
+    isSessionUnlocked: Boolean,
+    onSetupOrEnablePin: () -> Unit,
+    onChangePin: () -> Unit,
+    onDisableLock: () -> Unit,
+    onToggleLockEntireApp: (Boolean) -> Unit,
+    onToggleBiometric: (Boolean) -> Unit,
+    onSelectTimeoutMinutes: (Int) -> Unit,
+    onLockNow: () -> Unit,
     onManageOrg: () -> Unit,
     onExportBackup: () -> Unit,
+    onRequestRestore: (launchPicker: () -> Unit) -> Unit,
     onRestoreBackup: (Uri) -> Unit,
     onOpenScanTips: () -> Unit
 ) {
@@ -136,6 +154,194 @@ fun SettingsScreen(
             item {
                 ScanCard {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (lockConfig.enabled) ScanColors.EmeraldSoft else ScanColors.SoftSurface
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Shield,
+                                        contentDescription = null,
+                                        tint = if (lockConfig.enabled) ScanColors.EmeraldPrimary else ScanColors.MutedText,
+                                        modifier = Modifier.padding(8.dp).size(20.dp)
+                                    )
+                                }
+                                Column {
+                                    Text("Answer Key & App Lock", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                    Text(
+                                        if (lockConfig.enabled) {
+                                            if (lockConfig.lockEntireApp) "Full App + Answer Keys protected"
+                                            else "Answer Keys, Exam Edits & Backups locked"
+                                        } else {
+                                            "PIN & Biometric teacher security (100% offline)"
+                                        },
+                                        fontSize = 12.sp,
+                                        color = ScanColors.MutedText
+                                    )
+                                }
+                            }
+                            StatusPill(
+                                text = if (lockConfig.enabled) "ON" else "OFF",
+                                backgroundColor = if (lockConfig.enabled) ScanColors.PassGreenSoft else Color(0xFFECEFF1),
+                                textColor = if (lockConfig.enabled) ScanColors.PassGreen else ScanColors.MutedText
+                            )
+                        }
+
+                        if (!lockConfig.enabled) {
+                            Text(
+                                "Lock Official Answer Keys, Key Scanning, Exam Edits, Cancelled Questions, and Backup Restore with a 4–6 digit PIN & Fingerprint.",
+                                fontSize = 12.5.sp,
+                                color = ScanColors.MutedText
+                            )
+                            Button(
+                                onClick = onSetupOrEnablePin,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(12.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = ScanColors.EmeraldPrimary,
+                                    contentColor = Color.White
+                                )
+                            ) {
+                                Icon(Icons.Rounded.Lock, null, tint = Color.White, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Set Teacher PIN & Enable Lock", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            }
+                        } else {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                OutlinedButton(
+                                    onClick = onChangePin,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Text("Change PIN", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                }
+                                OutlinedButton(
+                                    onClick = onDisableLock,
+                                    modifier = Modifier.weight(1f),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(1.dp, ScanColors.WrongRed.copy(alpha = 0.45f))
+                                ) {
+                                    Text("Turn Off Lock", color = ScanColors.WrongRed, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                }
+                            }
+
+                            HorizontalDivider(color = ScanColors.BorderSage)
+
+                            // Mode toggle: Answer Key / Teacher Controls vs Full App Lock
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text("Lock Entire App on Launch", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                                    Text(
+                                        if (lockConfig.lockEntireApp) "Asks PIN/Biometric immediately when opening ScanScore Free"
+                                        else "Recommended: App opens fast; only Answer Keys & Teacher controls ask PIN",
+                                        fontSize = 11.8.sp,
+                                        color = ScanColors.MutedText
+                                    )
+                                }
+                                Switch(
+                                    checked = lockConfig.lockEntireApp,
+                                    onCheckedChange = onToggleLockEntireApp,
+                                    colors = SwitchDefaults.colors(checkedTrackColor = ScanColors.EmeraldPrimary)
+                                )
+                            }
+
+                            // Biometric toggle
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    modifier = Modifier.weight(1f).padding(end = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        Icons.Rounded.Fingerprint,
+                                        contentDescription = null,
+                                        tint = if (biometricAvailable) ScanColors.EmeraldPrimary else ScanColors.MutedText,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column {
+                                        Text("Fingerprint / Face Unlock", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                                        Text(
+                                            if (biometricAvailable) "Unlock quickly alongside your PIN"
+                                            else "Enroll Fingerprint/Face in phone Settings to enable",
+                                            fontSize = 11.8.sp,
+                                            color = ScanColors.MutedText
+                                        )
+                                    }
+                                }
+                                Switch(
+                                    checked = lockConfig.biometricEnabled && biometricAvailable,
+                                    enabled = biometricAvailable,
+                                    onCheckedChange = onToggleBiometric,
+                                    colors = SwitchDefaults.colors(checkedTrackColor = ScanColors.EmeraldPrimary)
+                                )
+                            }
+
+                            // Auto-lock timer pills
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("Auto-Relock Timeout", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = ScanColors.InkText)
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    listOf(0 to "On Exit", 5 to "5 Min", 15 to "15 Min").forEach { (mins, label) ->
+                                        val active = lockConfig.sessionTimeoutMinutes == mins
+                                        Surface(
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable { onSelectTimeoutMinutes(mins) },
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = if (active) ScanColors.EmeraldPrimary else ScanColors.SoftSurface,
+                                            border = BorderStroke(1.dp, if (active) ScanColors.EmeraldPrimary else ScanColors.BorderSage)
+                                        ) {
+                                            Text(
+                                                text = label,
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (active) Color.White else ScanColors.InkText,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.padding(vertical = 8.dp, horizontal = 10.dp),
+                                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (isSessionUnlocked) {
+                                OutlinedButton(
+                                    onClick = onLockNow,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    shape = RoundedCornerShape(12.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Lock, null, modifier = Modifier.size(16.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text("Lock Teacher Session Now", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item {
+                ScanCard {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                         Text("Offline Backup & Restore (JSON)", fontWeight = FontWeight.Bold, fontSize = 15.sp)
                         Text(
                             "Save a complete copy of all your exams, answer keys, and scanned results to your phone or Drive.",
@@ -157,7 +363,11 @@ fun SettingsScreen(
                                 Text("Export Backup", color = Color.White, fontWeight = FontWeight.SemiBold)
                             }
                             OutlinedButton(
-                                onClick = { restorePicker.launch(arrayOf("application/json", "*/*")) },
+                                onClick = {
+                                    onRequestRestore {
+                                        restorePicker.launch(arrayOf("application/json", "*/*"))
+                                    }
+                                },
                                 modifier = Modifier.weight(1f),
                                 shape = RoundedCornerShape(12.dp)
                             ) {
@@ -283,13 +493,14 @@ fun ScanTipsScreen(
         ),
         GuideStepItem(
             stepNo = "5",
-            title = "Scan Student Sheets (Auto, Manual & Gallery)",
-            summary = "Tap Quick Scan button on Home or Scan on any exam card.",
+            title = "Scan Student Sheets (Camera, Batch Gallery/PDF & Wi-Fi ADF)",
+            summary = "Scan via phone Camera, import multi-page PDFs/Gallery photos, or connect a Wi-Fi ADF Printer.",
             bullets = listOf(
-                "Auto Mode: Hold camera steady over sheet until the green 4-corner lock turns crisp and auto-captures in Full HD!",
-                "Manual Mode: Clean viewfinder with zero auto-lock popup — align all 4 corners inside the frame and tap the circular Shutter button.",
-                "Gallery Button: Import clear saved sheet photos from your phone Gallery anytime.",
-                "Preview / Save & Next: Every scan immediately shows green/red/amber bubbles with 1-tap override before saving."
+                "Auto Mode: Hold camera steady over all 4 corner marks until the green frame locks and captures in Full HD.",
+                "Manual Mode: Clean viewfinder without auto-popup — align all 4 corners and tap the circular Shutter button.",
+                "Gallery & Multi-Page PDF Batch: Tap Gallery in Scanner to pick multiple student photos or a multi-page OMR PDF at once.",
+                "Wi-Fi Printer / ADF (eSCL / Mopria): Open Exams -> Results -> Wi-Fi Printer / ADF to discover your Wi-Fi scanner on the same router/hotspot, pick ADF Feeder or Flatbed (200–300 DPI), and auto-grade every scanned sheet.",
+                "Preview / Save & Next: Every scan shows green/red/amber bubbles with 1-tap override before saving."
             ),
             icon = Icons.Rounded.DocumentScanner,
             accent = ScanColors.EmeraldPrimary,
@@ -297,16 +508,29 @@ fun ScanTipsScreen(
         ),
         GuideStepItem(
             stepNo = "6",
-            title = "Check Analytics & Export Result PDF",
-            summary = "Open Analytics on Home or Results on an exam card.",
+            title = "Check Analytics & Export Batch / Class Result PDF",
+            summary = "Open Analytics on Home, Results on an exam card, or Export right after a batch scan.",
             bullets = listOf(
                 "Inspect Class Average, Topper, Question Difficulty Accuracy, and Sort by Score or Roll No.",
-                "Tap Download Result PDF or Export PDF to generate Full-HD Student Report Cards, Class Merit List PDF, or All Students pack with question-by-question response grid.",
-                "Export Excel-ready CSV files or share instant Report Card images on WhatsApp."
+                "Choose 'This Scan' (export only the sheets just scanned in your latest camera/gallery/printer batch) or 'All Saved' for the full class.",
+                "Export Full-HD Student Report Cards, Class Merit List PDF, Excel CSV, or share individual Report Card images directly on WhatsApp."
             ),
             icon = Icons.Rounded.PictureAsPdf,
             accent = Color(0xFF0F766E),
             bgTint = Color(0xFFCCFBF1)
+        ),
+        GuideStepItem(
+            stepNo = "7",
+            title = "Protect Answer Keys with Teacher Lock (PIN / Biometric)",
+            summary = "Open Settings -> Answer Key & App Lock to prevent students from viewing or altering keys.",
+            bullets = listOf(
+                "Set a 4–6 digit offline Teacher PIN and toggle Fingerprint / Face Unlock if available.",
+                "Default Teacher Mode: Camera scanning stays instant, while Answer Keys, Key Scanner, Exam Edits/Deletes, Cancel Question, and Backup Restore require PIN/Biometric.",
+                "Full App Lock (Optional): Lock the entire app on launch/resume, plus automatic screenshot block while Answer Keys are open."
+            ),
+            icon = Icons.Rounded.Shield,
+            accent = ScanColors.EmeraldDark,
+            bgTint = ScanColors.EmeraldSoft
         )
     )
 
@@ -318,7 +542,7 @@ fun ScanTipsScreen(
         ),
         OmrRuleItem(
             title = "50Q Half-A4 Sheets: Cut Along Dotted Line First",
-            body = "Each 50Q PDF puts 2 student sheets on 1 A4 page (Copy 1 Top / Copy 2 Bottom). Cut cleanly along the middle scissor line before scanning one slip at a time.",
+            body = "Each 50Q PDF puts 2 student sheets on 1 A4 page (Copy 1 Top / Copy 2 Bottom). Cut cleanly along the middle scissor line before scanning one slip at a time in Camera, Gallery, or ADF feeder.",
             isWarning = true
         ),
         OmrRuleItem(
@@ -337,8 +561,8 @@ fun ScanTipsScreen(
             isWarning = true
         ),
         OmrRuleItem(
-            title = "Even Classroom Lighting Without Half-Sheet Shadows",
-            body = "Avoid harsh window sunlight across half the paper. Turn on the top Flash button inside Scanner in low light, and wait 0.5s for sharp focus.",
+            title = "Even Classroom Lighting & Wi-Fi ADF Stack Alignment",
+            body = "For phone camera, avoid half-sheet window shadows and use low-light Flash when needed. For Wi-Fi ADF/Flatbed scanners, align dry flat sheets neatly in the feeder at 200–300 DPI.",
             isWarning = false
         ),
         OmrRuleItem(
@@ -355,8 +579,13 @@ fun ScanTipsScreen(
             badge = "Corner Lock"
         ),
         HelpFaqItem(
+            question = "Wi-Fi Printer / ADF Scanner not found or shows extra old pages?",
+            causeAndFix = "Connect both your phone and Mopria / AirScan (eSCL) Wi-Fi printer to the same Wi-Fi network (or printer Direct Wi-Fi) and tap Refresh or enter the printer IP manually (e.g. 192.168.1.50). Only feed the new papers in the tray — each batch counts only pages scanned during that job.",
+            badge = "Wi-Fi ADF"
+        ),
+        HelpFaqItem(
             question = "Scan Result shows wrong answers or 0 Correct?",
-            causeAndFix = "Check that you saved the Answer Key for the scanned Set (e.g., Set A or Set B) in Exams -> Answer Key. Also verify detectedSet & Roll No pills at the top of Scan Result — you can tap the Set pill or any bubble right on the preview to fix and auto-regrade immediately.",
+            causeAndFix = "Check that you saved the Answer Key for the scanned Set (e.g., Set A or Set B) in Exams -> Answer Key. Also verify detected Set & Roll No pills at the top of Scan Result — you can tap the Set pill or any bubble right on the preview to fix and auto-regrade immediately.",
             badge = "Answer Key"
         ),
         HelpFaqItem(
@@ -371,12 +600,17 @@ fun ScanTipsScreen(
         ),
         HelpFaqItem(
             question = "PDF looks cramped or Gallery scan fails?",
-            causeAndFix = "Re-download the OMR PDF from the latest version (2–8 roll digits and 20–200Q layouts are verified overlap-free). For Gallery scans, pick sharp high-resolution uncropped images showing all 4 corners completely.",
+            causeAndFix = "Re-download the OMR PDF from the latest version (2–8 roll digits and 20–200Q layouts are verified overlap-free). For Gallery or PDF batch scans, pick sharp high-resolution uncropped images showing all 4 corners completely.",
             badge = "PDF & Gallery"
         ),
         HelpFaqItem(
+            question = "Forgot my Teacher PIN or want to protect Answer Keys?",
+            causeAndFix = "Open Settings -> Answer Key & App Lock to set a 4–6 digit offline PIN + Biometric lock. If you forget your PIN, tap 'Forgot PIN? Verify Phone Lock' on the unlock pad to verify your Android screen lock and set a new PIN without losing any exam data.",
+            badge = "PIN Security"
+        ),
+        HelpFaqItem(
             question = "How do I move my exams & results to a new phone?",
-            causeAndFix = "Everything in ScanScore Free stays 100% offline on your device with zero login required. Open Settings -> Export Backup to save a complete JSON file, then use Restore on any phone.",
+            causeAndFix = "Everything in ScanScore Free stays 100% offline on your device with zero login required. Open Settings -> Export Backup (PIN-protected when lock is ON) to save a JSON file, then use Restore on your new phone.",
             badge = "Offline Backup"
         )
     )

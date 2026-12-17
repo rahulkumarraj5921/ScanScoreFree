@@ -1,6 +1,10 @@
 package com.freeomr.scanscore
 
+import android.app.Activity
+import android.content.Intent
 import android.os.Bundle
+import android.os.SystemClock
+import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -36,9 +40,12 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Quiz
 import androidx.compose.material.icons.rounded.Settings
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.NavigationBar
@@ -50,7 +57,9 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -60,8 +69,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.freeomr.scanscore.domain.model.ClassAnalysisSummary
 import kotlinx.coroutines.CoroutineExceptionHandler
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -70,6 +83,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -84,9 +98,15 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.freeomr.scanscore.data.export.ReportOptions
 import com.freeomr.scanscore.data.local.ExamEntity
+import com.freeomr.scanscore.data.security.BiometricHelper
+import com.freeomr.scanscore.data.security.PinVerifyResult
+import com.freeomr.scanscore.data.security.TeacherLockManager
 import com.freeomr.scanscore.ui.MainViewModel
 import com.freeomr.scanscore.ui.components.BrandSplashScreen
+import com.freeomr.scanscore.ui.components.FullAppLockOverlay
 import com.freeomr.scanscore.ui.components.HardwareScannerDialog
+import com.freeomr.scanscore.ui.components.PinUnlockDialog
+import com.freeomr.scanscore.ui.components.SetupOrChangePinDialog
 import com.freeomr.scanscore.ui.components.StatusPill
 import com.freeomr.scanscore.ui.components.WorkspaceSwitcherPill
 import com.freeomr.scanscore.ui.screens.AddExamScreen
@@ -132,7 +152,21 @@ private data class BottomNavTab(
     val icon: ImageVector
 )
 
+private data class ProtectedActionRequest(
+    val title: String,
+    val subtitle: String,
+    val action: () -> Unit
+)
+
 class MainActivity : ComponentActivity() {
+    internal var lastExternalPickerLaunchElapsedMs: Long = 0L
+
+    @Suppress("DEPRECATION", "OVERRIDE_DEPRECATION")
+    override fun startActivityForResult(intent: Intent, requestCode: Int, options: Bundle?) {
+        lastExternalPickerLaunchElapsedMs = SystemClock.elapsedRealtime()
+        super.startActivityForResult(intent, requestCode, options)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -183,10 +217,106 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
     var showSplash by rememberSaveable { mutableStateOf(true) }
     var examPickerPurpose by remember { mutableStateOf<String?>(null) } // "SCAN", "PRINT", "RESULTS"
 
+    val hostActivity = context as? MainActivity
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val lockManager = remember(context) { TeacherLockManager(context) }
+    var lockConfig by remember { mutableStateOf(lockManager.readConfig()) }
+    val biometricAvailable = remember(context) { BiometricHelper.canUseBiometric(context) }
+    var unlockedAtElapsedMs by remember { mutableStateOf<Long?>(null) }
+    var wentBackgroundAtElapsedMs by remember { mutableStateOf<Long?>(null) }
+    var suppressNextBackgroundRelock by remember { mutableStateOf(false) }
+    var pendingProtectedAction by remember { mutableStateOf<ProtectedActionRequest?>(null) }
+    var pinSetupTitleOverride by remember { mutableStateOf<String?>(null) }
+    var showPinSetupDialog by remember { mutableStateOf(false) }
+
+    fun isSessionCurrentlyUnlocked(): Boolean {
+        if (!lockConfig.enabled) return true
+        val unlockedAt = unlockedAtElapsedMs ?: return false
+        if (lockConfig.sessionTimeoutMinutes <= 0) return true
+        val elapsed = SystemClock.elapsedRealtime() - unlockedAt
+        return elapsed < lockConfig.sessionTimeoutMinutes * 60_000L
+    }
+
+    val isSessionUnlocked = isSessionCurrentlyUnlocked()
+
+    fun markSessionUnlocked() {
+        lockConfig = lockManager.clearLockoutAfterExternalAuth()
+        unlockedAtElapsedMs = SystemClock.elapsedRealtime()
+    }
+
+    fun runProtectedAction(title: String, subtitle: String, action: () -> Unit) {
+        if (!lockConfig.enabled || isSessionCurrentlyUnlocked()) {
+            action()
+        } else {
+            pendingProtectedAction = ProtectedActionRequest(title, subtitle, action)
+        }
+    }
+
+    LaunchedEffect(unlockedAtElapsedMs, lockConfig.enabled, lockConfig.sessionTimeoutMinutes) {
+        val unlockedAt = unlockedAtElapsedMs
+        if (lockConfig.enabled && unlockedAt != null && lockConfig.sessionTimeoutMinutes > 0) {
+            val remainingMs = lockConfig.sessionTimeoutMinutes * 60_000L - (SystemClock.elapsedRealtime() - unlockedAt)
+            if (remainingMs > 0L) {
+                delay(remainingMs)
+            }
+            unlockedAtElapsedMs = null
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, lockConfig.enabled, lockConfig.sessionTimeoutMinutes) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> {
+                    val now = SystemClock.elapsedRealtime()
+                    val recentInternalPicker = (now - (hostActivity?.lastExternalPickerLaunchElapsedMs ?: 0L)) < 2500L
+                    val skipLock = suppressNextBackgroundRelock || recentInternalPicker
+                    suppressNextBackgroundRelock = false
+                    if (!skipLock && lockConfig.enabled) {
+                        wentBackgroundAtElapsedMs = now
+                        if (lockConfig.sessionTimeoutMinutes == 0) {
+                            unlockedAtElapsedMs = null
+                        }
+                    }
+                }
+                Lifecycle.Event.ON_START -> {
+                    if (lockConfig.enabled) {
+                        lockConfig = lockManager.readConfig()
+                        val now = SystemClock.elapsedRealtime()
+                        val unlockedAt = unlockedAtElapsedMs
+                        if (unlockedAt != null && lockConfig.sessionTimeoutMinutes > 0) {
+                            if (now - unlockedAt >= lockConfig.sessionTimeoutMinutes * 60_000L) {
+                                unlockedAtElapsedMs = null
+                            }
+                        }
+                        if (wentBackgroundAtElapsedMs != null && lockConfig.sessionTimeoutMinutes == 0) {
+                            unlockedAtElapsedMs = null
+                        }
+                        wentBackgroundAtElapsedMs = null
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     Box(modifier = Modifier.fillMaxSize()) {
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+    val hostWindow = (context as? Activity)?.window
+    DisposableEffect(currentRoute, lockConfig.enabled, hostWindow) {
+        val blockCapture = lockConfig.enabled && currentRoute == Routes.ANSWER_KEY
+        if (blockCapture && hostWindow != null) {
+            hostWindow.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+        onDispose {
+            if (blockCapture && hostWindow != null) {
+                hostWindow.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            }
+        }
+    }
     val topTabs = listOf(
         BottomNavTab(Routes.HOME, "Home", Icons.Rounded.Home),
         BottomNavTab(Routes.EXAMS, "Exams", Icons.Rounded.Description),
@@ -285,13 +415,41 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                         answerKeys = allAnswerKeys,
                         scanCountsByExam = presentScanCountsByExam,
                         onCreateExam = { navController.navigate(Routes.addExam()) },
-                        onEditExam = { id -> navController.navigate(Routes.addExam(id)) },
-                        onSetAnswerKey = { id -> navController.navigate(Routes.answerKey(id)) },
+                        onEditExam = { id ->
+                            runProtectedAction(
+                                title = "Edit Exam Settings",
+                                subtitle = "Verify Teacher PIN or Biometric to modify exam"
+                            ) {
+                                navController.navigate(Routes.addExam(id))
+                            }
+                        },
+                        onSetAnswerKey = { id ->
+                            runProtectedAction(
+                                title = "Unlock Answer Key",
+                                subtitle = "Enter Teacher PIN or Biometric to view or edit key"
+                            ) {
+                                navController.navigate(Routes.answerKey(id))
+                            }
+                        },
                         onScanExam = { id -> navController.navigate(Routes.scanner(id)) },
                         onOpenResults = { id -> navController.navigate(Routes.examResults(id)) },
                         onPrintOmrPdf = { exam -> vm.printOrShareOmrPdf(context, exam.toDomain()) },
-                        onDuplicateExam = { exam -> vm.duplicateExam(exam) },
-                        onDeleteExam = { exam -> vm.deleteExam(exam) }
+                        onDuplicateExam = { exam ->
+                            runProtectedAction(
+                                title = "Duplicate Exam",
+                                subtitle = "Verify Teacher PIN or Biometric to duplicate exam"
+                            ) {
+                                vm.duplicateExam(exam)
+                            }
+                        },
+                        onDeleteExam = { exam ->
+                            runProtectedAction(
+                                title = "Delete Exam",
+                                subtitle = "Verify Teacher PIN or Biometric to delete ${exam.title}"
+                            ) {
+                                vm.deleteExam(exam)
+                            }
+                        }
                     )
                 }
 
@@ -299,10 +457,81 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                     SettingsScreen(
                         examsCount = workspaceExams.size,
                         scansCount = totalScanCount,
+                        lockConfig = lockConfig,
+                        biometricAvailable = biometricAvailable,
+                        isSessionUnlocked = isSessionUnlocked,
+                        onSetupOrEnablePin = {
+                            pinSetupTitleOverride = null
+                            showPinSetupDialog = true
+                        },
+                        onChangePin = {
+                            runProtectedAction(
+                                title = "Change Teacher PIN",
+                                subtitle = "Verify your current PIN or Biometric first"
+                            ) {
+                                pinSetupTitleOverride = "Set New Teacher PIN"
+                                showPinSetupDialog = true
+                            }
+                        },
+                        onDisableLock = {
+                            runProtectedAction(
+                                title = "Turn Off App Lock",
+                                subtitle = "Verify Teacher PIN or Biometric to disable protection"
+                            ) {
+                                lockConfig = lockManager.disableLock()
+                                unlockedAtElapsedMs = null
+                                vm.showMessage("Answer Key & App Lock disabled.")
+                            }
+                        },
+                        onToggleLockEntireApp = { fullApp ->
+                            runProtectedAction(
+                                title = "Update Security Mode",
+                                subtitle = "Verify Teacher PIN or Biometric"
+                            ) {
+                                lockConfig = lockManager.updateLockEntireApp(fullApp)
+                            }
+                        },
+                        onToggleBiometric = { bio ->
+                            runProtectedAction(
+                                title = "Update Biometric Unlock",
+                                subtitle = "Verify Teacher PIN or Biometric"
+                            ) {
+                                lockConfig = lockManager.updateBiometricEnabled(bio)
+                            }
+                        },
+                        onSelectTimeoutMinutes = { mins ->
+                            runProtectedAction(
+                                title = "Update Auto-Relock Timer",
+                                subtitle = "Verify Teacher PIN or Biometric"
+                            ) {
+                                lockConfig = lockManager.updateSessionTimeoutMinutes(mins)
+                            }
+                        },
+                        onLockNow = {
+                            unlockedAtElapsedMs = null
+                            vm.showMessage("Teacher session locked.")
+                        },
                         onManageOrg = { navController.navigate(Routes.MANAGE_ORG) },
-                        onExportBackup = { vm.exportFullBackup(context) },
+                        onExportBackup = {
+                            runProtectedAction(
+                                title = "Export JSON Backup",
+                                subtitle = "Backup includes Answer Keys — verify PIN or Biometric"
+                            ) {
+                                suppressNextBackgroundRelock = true
+                                vm.exportFullBackup(context)
+                            }
+                        },
+                        onRequestRestore = { launchPicker ->
+                            runProtectedAction(
+                                title = "Restore Offline Backup",
+                                subtitle = "Verify Teacher PIN or Biometric before restoring"
+                            ) {
+                                suppressNextBackgroundRelock = true
+                                launchPicker()
+                            }
+                        },
                         onRestoreBackup = { uri -> vm.restoreFullBackup(context, uri) },
-                        onOpenScanTips = { navController.navigate(Routes.scanTips(1)) }
+                        onOpenScanTips = { navController.navigate(Routes.scanTips(0)) }
                     )
                 }
 
@@ -319,7 +548,12 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                             vm.saveExam(config) { savedId ->
                                 safePopBackStack()
                                 if (examId == 0L) {
-                                    navController.navigate(Routes.answerKey(savedId))
+                                    runProtectedAction(
+                                        title = "Set Official Answer Key",
+                                        subtitle = "Verify Teacher PIN or Biometric to set Answer Key"
+                                    ) {
+                                        navController.navigate(Routes.answerKey(savedId))
+                                    }
                                 }
                             }
                         }
@@ -333,21 +567,67 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                     val examId = entry.arguments?.getLong("examId") ?: 0L
                     val examEntity by vm.observeExam(examId).collectAsStateWithLifecycle(initialValue = null)
                     val keys by vm.observeAnswerKeys(examId).collectAsStateWithLifecycle(initialValue = emptyList())
-                    examEntity?.let { exam ->
-                        AnswerKeyScreen(
-                            examEntity = exam,
-                            existingKeys = keys,
-                            scannedKeyAnswers = scannedKeyHolder,
-                            onConsumeScannedKey = { vm.consumeScannedKeyAnswers() },
-                            onBack = { safePopBackStack() },
-                            onScanKeySheet = { navController.navigate(Routes.scanner(examId, keyMode = true)) },
-                            onToggleCancelQuestion = { qNum, mode -> vm.toggleCancelQuestion(examId, qNum, mode) },
-                            onSaveKey = { setCode, ans, topics ->
-                                vm.saveAnswerKey(examId, setCode, ans, topics) {
-                                    safePopBackStack()
+                    if (lockConfig.enabled && !isSessionUnlocked) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(ScanColors.SageBackground),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(24.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Icon(Icons.Rounded.Lock, contentDescription = null, tint = ScanColors.EmeraldPrimary, modifier = Modifier.size(44.dp))
+                                Text("Answer Key Protected", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = ScanColors.InkText)
+                                Text(
+                                    "Unlock with your Teacher PIN or Biometric to view or edit official Answer Keys.",
+                                    fontSize = 13.sp,
+                                    color = ScanColors.MutedText,
+                                    textAlign = TextAlign.Center
+                                )
+                                Button(
+                                    onClick = {
+                                        pendingProtectedAction = ProtectedActionRequest(
+                                            title = "Unlock Answer Key",
+                                            subtitle = "Enter Teacher PIN or Biometric to open Answer Key"
+                                        ) {}
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
+                                ) {
+                                    Text("Unlock Answer Key", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                }
+                                TextButton(onClick = { safePopBackStack() }) {
+                                    Text("Back", color = ScanColors.MutedText)
                                 }
                             }
-                        )
+                        }
+                    } else {
+                        examEntity?.let { exam ->
+                            AnswerKeyScreen(
+                                examEntity = exam,
+                                existingKeys = keys,
+                                scannedKeyAnswers = scannedKeyHolder,
+                                onConsumeScannedKey = { vm.consumeScannedKeyAnswers() },
+                                onBack = { safePopBackStack() },
+                                onScanKeySheet = {
+                                    runProtectedAction(
+                                        title = "Scan Answer Key Sheet",
+                                        subtitle = "Verify Teacher PIN or Biometric to scan official key"
+                                    ) {
+                                        navController.navigate(Routes.scanner(examId, keyMode = true))
+                                    }
+                                },
+                                onToggleCancelQuestion = { qNum, mode -> vm.toggleCancelQuestion(examId, qNum, mode) },
+                                onSaveKey = { setCode, ans, topics ->
+                                    vm.saveAnswerKey(examId, setCode, ans, topics) {
+                                        safePopBackStack()
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
 
@@ -559,8 +839,22 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                             onScanMore = { navController.navigate(Routes.scanner(examId)) },
                             onExportCsv = { vm.exportCsvResults(context, exam.toDomain(), scans) },
                             onMarkRollAbsent = { roll, name -> vm.markRollAbsent(examId, roll, name) },
-                            onToggleCancelQuestion = { qNum, mode -> vm.toggleCancelQuestion(examId, qNum, mode) },
-                            onDeleteScan = { vm.deleteScanResult(it) },
+                            onToggleCancelQuestion = { qNum, mode ->
+                                runProtectedAction(
+                                    title = "Modify Question Rule",
+                                    subtitle = "Verify Teacher PIN or Biometric to cancel/restore Q$qNum"
+                                ) {
+                                    vm.toggleCancelQuestion(examId, qNum, mode)
+                                }
+                            },
+                            onDeleteScan = { scanToDelete ->
+                                runProtectedAction(
+                                    title = "Delete Student Result",
+                                    subtitle = "Verify Teacher PIN or Biometric to delete Roll ${scanToDelete.rollNumber}"
+                                ) {
+                                    vm.deleteScanResult(scanToDelete)
+                                }
+                            },
                             onOpenHardwareScanner = { showHardwareScanner = true }
                         )
                         if (showHardwareScanner) {
@@ -646,6 +940,80 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                 }
             },
             onDismiss = { examPickerPurpose = null }
+        )
+    }
+
+    pendingProtectedAction?.let { req ->
+        PinUnlockDialog(
+            reasonTitle = req.title,
+            reasonSubtitle = req.subtitle,
+            config = lockConfig,
+            biometricAvailable = biometricAvailable,
+            onVerifyPin = { enteredPin ->
+                val (res, updated) = lockManager.verifyPin(enteredPin)
+                lockConfig = updated
+                if (res is PinVerifyResult.Success) {
+                    unlockedAtElapsedMs = SystemClock.elapsedRealtime()
+                    val callback = req.action
+                    pendingProtectedAction = null
+                    callback()
+                }
+                res
+            },
+            onBiometricAuthenticated = {
+                markSessionUnlocked()
+                val callback = req.action
+                pendingProtectedAction = null
+                callback()
+            },
+            onDeviceCredentialRecovered = {
+                markSessionUnlocked()
+                pendingProtectedAction = null
+                pinSetupTitleOverride = "Phone Verified • Set New PIN"
+                showPinSetupDialog = true
+            },
+            onLaunchingExternalAuth = { suppressNextBackgroundRelock = true },
+            onDismiss = { pendingProtectedAction = null }
+        )
+    }
+
+    if (showPinSetupDialog) {
+        SetupOrChangePinDialog(
+            isChangingExisting = lockConfig.enabled,
+            titleOverride = pinSetupTitleOverride,
+            onDismiss = {
+                showPinSetupDialog = false
+                pinSetupTitleOverride = null
+            },
+            onSavePin = { newPin ->
+                lockConfig = lockManager.setPinAndEnable(newPin)
+                unlockedAtElapsedMs = SystemClock.elapsedRealtime()
+                showPinSetupDialog = false
+                pinSetupTitleOverride = null
+                vm.showMessage("Teacher PIN saved! Answer Keys & controls are now protected.")
+            }
+        )
+    }
+
+    if (!showSplash && lockConfig.enabled && lockConfig.lockEntireApp && !isSessionUnlocked) {
+        FullAppLockOverlay(
+            config = lockConfig,
+            biometricAvailable = biometricAvailable,
+            onVerifyPin = { enteredPin ->
+                val (res, updated) = lockManager.verifyPin(enteredPin)
+                lockConfig = updated
+                if (res is PinVerifyResult.Success) {
+                    unlockedAtElapsedMs = SystemClock.elapsedRealtime()
+                }
+                res
+            },
+            onBiometricAuthenticated = { markSessionUnlocked() },
+            onDeviceCredentialRecovered = {
+                markSessionUnlocked()
+                pinSetupTitleOverride = "Phone Verified • Set New PIN"
+                showPinSetupDialog = true
+            },
+            onLaunchingExternalAuth = { suppressNextBackgroundRelock = true }
         )
     }
 

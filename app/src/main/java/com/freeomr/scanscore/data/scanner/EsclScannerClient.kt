@@ -58,9 +58,17 @@ data class EsclScannerCapabilities(
     val adfSupportsDuplex: Boolean = false
 )
 
+data class EsclJobStatusInfo(
+    val jobUri: String = "",
+    val jobState: String = "",
+    val imagesCompleted: Int = 0,
+    val imagesToTransfer: Int = 0
+)
+
 data class EsclScannerStatus(
     val state: String = "Idle",
-    val adfState: String = ""
+    val adfState: String = "",
+    val jobs: List<EsclJobStatusInfo> = emptyList()
 ) {
     val isAdfEmpty: Boolean
         get() = adfState.equals("ScannerAdfEmpty", ignoreCase = true)
@@ -72,6 +80,16 @@ data class EsclScannerStatus(
         get() = adfState.contains("Jam", ignoreCase = true) ||
             adfState.contains("DoorOpen", ignoreCase = true) ||
             adfState.contains("Error", ignoreCase = true)
+
+    fun findJob(jobUrl: String): EsclJobStatusInfo? {
+        if (jobs.isEmpty()) return null
+        val jobTail = jobUrl.trimEnd('/').substringAfterLast('/')
+        return jobs.firstOrNull { j ->
+            val u = j.jobUri.trimEnd('/')
+            u.isNotEmpty() && (u.equals(jobUrl.trimEnd('/'), ignoreCase = true) ||
+                u.substringAfterLast('/') == jobTail)
+        }
+    }
 }
 
 data class DiscoveredEsclScanner(
@@ -350,7 +368,37 @@ object EsclProtocol {
         val root = doc.documentElement
         val state = root.firstDescendantText("State") ?: "Idle"
         val adfState = root.firstDescendantText("AdfState") ?: ""
-        return EsclScannerStatus(state = state, adfState = adfState)
+        val jobInfos = ArrayList<EsclJobStatusInfo>()
+        val jobElems = root.getElementsByTagNameNS("*", "JobInfo")
+        if (jobElems.length > 0) {
+            for (i in 0 until jobElems.length) {
+                val elem = jobElems.item(i) as? Element ?: continue
+                jobInfos.add(
+                    EsclJobStatusInfo(
+                        jobUri = elem.firstDescendantText("JobUri").orEmpty(),
+                        jobState = elem.firstDescendantText("JobState").orEmpty(),
+                        imagesCompleted = elem.firstDescendantText("ImagesCompleted")?.toIntOrNull() ?: 0,
+                        imagesToTransfer = elem.firstDescendantText("ImagesToTransfer")?.toIntOrNull() ?: 0
+                    )
+                )
+            }
+        } else {
+            val all = root.getElementsByTagName("*")
+            for (i in 0 until all.length) {
+                val elem = all.item(i) as? Element ?: continue
+                if (elem.localNameSafe().equals("JobInfo", ignoreCase = true)) {
+                    jobInfos.add(
+                        EsclJobStatusInfo(
+                            jobUri = elem.firstDescendantText("JobUri").orEmpty(),
+                            jobState = elem.firstDescendantText("JobState").orEmpty(),
+                            imagesCompleted = elem.firstDescendantText("ImagesCompleted")?.toIntOrNull() ?: 0,
+                            imagesToTransfer = elem.firstDescendantText("ImagesToTransfer")?.toIntOrNull() ?: 0
+                        )
+                    )
+                }
+            }
+        }
+        return EsclScannerStatus(state = state, adfState = adfState, jobs = jobInfos)
     }
 
     fun pickScanConfig(
@@ -697,10 +745,15 @@ object EsclNetworkClient {
             val processedPageNo = AtomicInteger(0)
             val pullError = AtomicReference<Throwable?>(null)
 
-            val pageChannel = Channel<QueuedScanPage>(capacity = 4)
+            val pageChannel = Channel<QueuedScanPage>(
+                capacity = if (cacheDir != null) Channel.UNLIMITED else 8
+            )
             coroutineScope {
                 val producer = launch(Dispatchers.IO) {
                     var busyRetries = 0
+                    var emptyGapRetries = 0
+                    var ioRetries = 0
+                    var triedAdfIdleConfirm = false
                     try {
                         while (true) {
                             coroutineContext.ensureActive()
@@ -711,10 +764,29 @@ object EsclNetworkClient {
                                     else "Pulling sheet #${curPulled + 1} (received $curPulled)..."
                                 )
                             }
-                            val docResp = httpGetBytesWithContentType(nextDocUrl, timeoutMs = 120000)
+                            val docResp = try {
+                                httpGetBytesWithContentType(nextDocUrl, timeoutMs = 120000)
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (t: Throwable) {
+                                val st = runCatching { refreshStatus(scanner.baseUrl) }.getOrNull()
+                                val jobInfo = st?.findJob(jobUrl)
+                                val stillActive = jobInfo?.jobState?.let {
+                                    it.equals("Processing", ignoreCase = true) || it.equals("Pending", ignoreCase = true)
+                                } == true || (jobInfo?.imagesToTransfer ?: 0) > 0
+                                if (ioRetries < 2 && (stillActive || curPulled == 0)) {
+                                    ioRetries++
+                                    delay(650L)
+                                    continue
+                                }
+                                throw t
+                            }
                             when (docResp.code) {
                                 in 200..299 -> {
                                     busyRetries = 0
+                                    emptyGapRetries = 0
+                                    ioRetries = 0
+                                    triedAdfIdleConfirm = false
                                     if (docResp.bytes.isNotEmpty()) {
                                         val nextNo = pulledPageNo.incrementAndGet()
                                         val mime = docResp.contentType.ifBlank { activeConfig.documentFormat }
@@ -740,19 +812,60 @@ object EsclNetworkClient {
                                         break
                                     }
                                 }
-                                204, 404, 410 -> break
-                                503 -> {
-                                    busyRetries++
-                                    if (busyRetries > 60) {
-                                        if (pulledPageNo.get() == 0) {
-                                            pullError.compareAndSet(
-                                                null,
-                                                IllegalStateException("Scanner timed out waiting for page (HTTP 503).")
-                                            )
-                                        }
+                                204, 404, 410 -> {
+                                    if (activeConfig.inputSource == EsclInputSource.PLATEN) break
+                                    val st = runCatching { refreshStatus(scanner.baseUrl) }.getOrNull()
+                                    if (st != null && st.hasAdfError) {
+                                        pullError.compareAndSet(
+                                            null,
+                                            IllegalStateException("Printer ADF stopped after ${pulledPageNo.get()} sheet(s): ${st.adfState}.")
+                                        )
                                         break
                                     }
-                                    delay(900L)
+                                    val jobInfo = st?.findJob(jobUrl)
+                                    val jobStillRunning = jobInfo != null && (
+                                        jobInfo.jobState.equals("Processing", ignoreCase = true) ||
+                                            jobInfo.jobState.equals("Pending", ignoreCase = true) ||
+                                            jobInfo.imagesToTransfer > 0
+                                        )
+                                    val jobAborted = jobInfo?.jobState?.equals("Aborted", ignoreCase = true) == true
+                                    if (jobAborted) {
+                                        pullError.compareAndSet(
+                                            null,
+                                            IllegalStateException("Printer scan job aborted after ${pulledPageNo.get()} sheet(s). Check paper feeder.")
+                                        )
+                                        break
+                                    }
+                                    val scannerStillScanning = st != null && st.jobs.isEmpty() &&
+                                        st.state.equals("Processing", ignoreCase = true)
+                                    if ((jobStillRunning || scannerStillScanning) && emptyGapRetries < 60) {
+                                        emptyGapRetries++
+                                        delay(750L)
+                                        continue
+                                    }
+                                    val canConfirmAdfLoadedOnce = st != null && st.jobs.isEmpty() &&
+                                        st.isAdfLoaded && pulledPageNo.get() > 0 && !triedAdfIdleConfirm
+                                    if (canConfirmAdfLoadedOnce) {
+                                        triedAdfIdleConfirm = true
+                                        delay(250L)
+                                        continue
+                                    }
+                                    break
+                                }
+                                503 -> {
+                                    busyRetries++
+                                    if (busyRetries > 160) {
+                                        val pulledNow = pulledPageNo.get()
+                                        pullError.compareAndSet(
+                                            null,
+                                            IllegalStateException(
+                                                if (pulledNow == 0) "Scanner timed out waiting for page (HTTP 503)."
+                                                else "Printer paused/timed out after $pulledNow sheet(s) (HTTP 503). Check remaining sheets in feeder."
+                                            )
+                                        )
+                                        break
+                                    }
+                                    delay(docResp.retryAfterMs.coerceIn(500L, 5000L))
                                 }
                                 else -> {
                                     val failedAt = pulledPageNo.get() + 1
@@ -829,7 +942,12 @@ object EsclNetworkClient {
         }
     }
 
-    private data class HttpBinaryResponse(val code: Int, val bytes: ByteArray, val contentType: String)
+    private data class HttpBinaryResponse(
+        val code: Int,
+        val bytes: ByteArray,
+        val contentType: String,
+        val retryAfterMs: Long = 900L
+    )
 
     private fun httpGetBytes(urlStr: String, timeoutMs: Int): Pair<Int, ByteArray> {
         val r = httpGetBytesWithContentType(urlStr, timeoutMs)
@@ -848,9 +966,15 @@ object EsclNetworkClient {
         return try {
             val code = conn.responseCode
             val cType = conn.contentType.orEmpty().substringBefore(';').trim()
+            val retryAfterSec = conn.getHeaderField("Retry-After")?.trim()?.toLongOrNull()
+            val retryMs = if (retryAfterSec != null && retryAfterSec > 0L) retryAfterSec * 1000L else 900L
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
-            HttpBinaryResponse(code, bytes, cType)
+            val expectedLen = conn.contentLengthLong
+            if (code == 200 && expectedLen > 0L && bytes.size.toLong() != expectedLen) {
+                throw java.io.IOException("Incomplete printer image transfer (${bytes.size}/$expectedLen bytes)")
+            }
+            HttpBinaryResponse(code, bytes, cType, retryMs)
         } finally {
             conn.disconnect()
         }

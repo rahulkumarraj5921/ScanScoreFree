@@ -1067,6 +1067,64 @@ class OmrVisionEngineTest {
         }
     }
 
+    @Test
+    fun `three-corner rescue recovers 100 percent accuracy when one corner square is bridged to dark feeder border streak`() {
+        val spec = OmrTemplateSpec(
+            questionCount = 50,
+            optionCount = 4,
+            rollDigits = 3,
+            setCount = 4
+        )
+        val expectedRoll = "357"
+        val expectedAnswers = (1..50).associateWith { listOf((it + 1) % 4) }
+
+        val (slipPx, slipW, slipH) = renderSyntheticSheet(
+            spec = spec,
+            rollDigitsStr = expectedRoll,
+            setIndex = 2,
+            answers = expectedAnswers,
+            skewX = 0f,
+            skewY = 0f,
+            rotate180 = false,
+            shadowGradient = false,
+            bubbleFillColor = 0xFF1D4ED8.toInt(),
+            darkPrintMode = true,
+            heavyBoldBDLetters = true,
+            drawFiveRowDividers = true,
+            fullHdRes = true
+        )
+
+        // Draw a thick black feeder roller/edge streak touching ONLY the TL corner square out to the left edge
+        // so Pass 1..4 isolated blob finder cannot isolate TL as a square, triggering 3-corner rescue + relocateSingleMissingCorner
+        val dirtyPx = slipPx.copyOf()
+        val tlYMin = (slipH * 0.044f).roundToInt()
+        val tlYMax = (slipH * 0.068f).roundToInt()
+        val tlBridgeEndX = (slipW * 0.032f).roundToInt()
+        for (y in tlYMin..tlYMax) {
+            val row = y * slipW
+            for (x in 0..tlBridgeEndX) {
+                dirtyPx[row + x] = 0xFF0A0A0A.toInt()
+            }
+        }
+        val tlBridgeBottomY = (slipH * 0.056f).roundToInt()
+        val tlXMin = (slipW * 0.026f).roundToInt()
+        val tlXMax = (slipW * 0.042f).roundToInt()
+        for (y in 0..tlBridgeBottomY) {
+            val row = y * slipW
+            for (x in tlXMin..tlXMax) {
+                dirtyPx[row + x] = 0xFF0A0A0A.toInt()
+            }
+        }
+
+        val res = OmrVisionEngine.analyze(dirtyPx, slipW, slipH, spec, produceWarpedImage = false)
+        assertTrue("3-corner rescue must recover sheet when TL square bridges to border: ${res.errorMessage}", res.success)
+        assertEquals(expectedRoll, res.rollNumber)
+        for (q in 1..50) {
+            val read = res.questionReads[q - 1]
+            assertEquals("Rescued 50Q Q$q mismatch", expectedAnswers[q]!!.first(), read.selectedOption)
+        }
+    }
+
     private fun renderSyntheticSheet(
         spec: OmrTemplateSpec,
         rollDigitsStr: String,

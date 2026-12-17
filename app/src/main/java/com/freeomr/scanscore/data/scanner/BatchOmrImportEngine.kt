@@ -320,12 +320,15 @@ object BatchOmrImportEngine {
         }
 
         if (shouldSplitExplicit) {
-            runCropRange("$sourceLabel (Top 1/2)", 0f, 0.545f)
-            runCropRange("$sourceLabel (Bottom 2/2)", 0.455f, 1.0f)
+            runCropRange("$sourceLabel (Top 1/2)", 0f, 0.58f)
+            runCropRange("$sourceLabel (Bottom 2/2)", 0.42f, 1.0f)
             // Rescue a cut single 50Q slip fed off-center/landscape even when Split toggle was left ON
             if (saved.isEmpty()) {
                 val probeFails = ArrayList<String>(2)
-                if (!runCropRange("$sourceLabel (Middle)", 0.20f, 0.80f)) {
+                runCropRange("$sourceLabel (Top Wide)", 0f, 0.65f)
+                if (saved.isEmpty()) runCropRange("$sourceLabel (Bottom Wide)", 0.35f, 1.0f)
+                if (saved.isEmpty()) runCropRange("$sourceLabel (Middle)", 0.15f, 0.85f)
+                if (saved.isEmpty()) {
                     analyzeAndPersistSingle(sourceLabel, bitmap, spec, saveScan, saved, probeFails)
                 }
                 if (saved.isNotEmpty()) fails.clear()
@@ -336,10 +339,10 @@ object BatchOmrImportEngine {
             analyzeAndPersistSingle(sourceLabel, bitmap, spec, saveScan, saved, fails)
             // Fallback for 50Q cut or uncut slips scanned inside a portrait A4 ADF/flatbed frame
             if (saved.isEmpty() && isTallPortraitHalfCandidate) {
-                runCropRange("$sourceLabel (Top Half)", 0f, 0.55f)
-                runCropRange("$sourceLabel (Bottom Half)", 0.45f, 1.0f)
+                runCropRange("$sourceLabel (Top Half)", 0f, 0.65f)
+                runCropRange("$sourceLabel (Bottom Half)", 0.35f, 1.0f)
                 if (saved.isEmpty()) {
-                    runCropRange("$sourceLabel (Center Half)", 0.20f, 0.80f)
+                    runCropRange("$sourceLabel (Center Half)", 0.15f, 0.85f)
                 }
                 if (saved.isNotEmpty()) fails.clear()
             }

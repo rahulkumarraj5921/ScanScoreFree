@@ -18,12 +18,14 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.util.concurrent.atomic.AtomicLong
 
 class ScanScoreRepository(
     private val context: Context,
     private val db: ScanScoreDatabase
 ) {
     private val seedMutex = Mutex()
+    private val warpedImageSeq = AtomicLong(0L)
     val workspaces: Flow<List<WorkspaceEntity>> = db.workspaceDao().observeAll()
     val allExams: Flow<List<ExamEntity>> = db.examDao().observeAll()
     val allAnswerKeys: Flow<List<AnswerKeyEntity>> = db.answerKeyDao().observeAll()
@@ -511,7 +513,7 @@ class ScanScoreRepository(
         var bmp: Bitmap? = null
         return runCatching {
             val dir = File(context.filesDir, "scans").apply { mkdirs() }
-            val file = File(dir, "scan_${System.currentTimeMillis()}.jpg")
+            val file = File(dir, "scan_${System.currentTimeMillis()}_${warpedImageSeq.incrementAndGet()}.jpg")
             val createdBmp = Bitmap.createBitmap(pixels, w, h, Bitmap.Config.ARGB_8888)
             bmp = createdBmp
             FileOutputStream(file).use { out ->

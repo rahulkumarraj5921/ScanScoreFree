@@ -718,15 +718,23 @@ object HardwareScanCoordinator {
         activeJob?.cancel()
     }
 
-    private fun completeBatch(exam: ExamConfig, summary: BatchScanSummary) {
+    internal fun completeBatch(exam: ExamConfig, summary: BatchScanSummary) {
         _state.update { cur ->
+            val hasIssues = summary.failedNotes.isNotEmpty()
             if (summary.savedCount > 0) {
-                val autoPdf = if (cur.autoGeneratePdf) {
+                val autoPdf = if (cur.autoGeneratePdf && !hasIssues) {
                     PendingAutoPdfExport(exam, cur.autoPdfAudience, summary.savedScans)
                 } else null
                 cur.copy(
                     lastSummary = summary,
-                    liveStatus = "This Scan: ${summary.savedCount} sheet(s) graded at Full-HD accuracy.",
+                    liveErrorText = if (hasIssues) {
+                        "${summary.failedNotes.size} skipped/issue(s) while grading ${summary.totalInputPages} printer page(s). Review below before exporting."
+                    } else null,
+                    liveStatus = if (hasIssues) {
+                        "Attention: ${summary.savedCount} graded, ${summary.failedNotes.size} skipped/issue."
+                    } else {
+                        "This Scan: ${summary.savedCount} sheet(s) graded at 100% accuracy."
+                    },
                     pendingAutoPdf = autoPdf
                 )
             } else {

@@ -174,57 +174,47 @@ object OmrVisionEngine {
         }
 
         // Pass 1: Crisp solid squares (strictest shape & area match)
-        addIfNovel(
-            selectBestCornerQuad(
-                findCornerCandidates(binary, gray, dw, dh, minFill = 0.56f, minContrast = 35f, maxAspect = 1.48f, visited = visited, queue = queue),
-                dw, dh, expectedHalfSheet, areaFactor = 0.34f
-            )
-        )
+        val blobsPass1 = findCornerCandidates(binary, gray, dw, dh, minFill = 0.56f, minContrast = 35f, maxAspect = 1.48f, visited = visited, queue = queue)
+        addIfNovel(selectBestCornerQuad(blobsPass1, dw, dh, expectedHalfSheet, areaFactor = 0.34f))
 
         // Pass 2: Cross-erosion severs thin 1-2px border lines accidentally bridging corner squares
         val eroded = erodeCross3(binary, dw, dh)
-        addIfNovel(
-            selectBestCornerQuad(
-                findCornerCandidates(
-                    eroded, gray, dw, dh,
-                    minFill = 0.52f, minContrast = 28f, maxAspect = 1.54f,
-                    minSideOverride = max(4, (min(dw, dh) * 0.009f).toInt()),
-                    visited = visited, queue = queue
-                ),
-                dw, dh, expectedHalfSheet, areaFactor = 0.18f
-            )
+        val blobsPass2 = findCornerCandidates(
+            eroded, gray, dw, dh,
+            minFill = 0.52f, minContrast = 28f, maxAspect = 1.54f,
+            minSideOverride = max(4, (min(dw, dh) * 0.009f).toInt()),
+            visited = visited, queue = queue
         )
+        addIfNovel(selectBestCornerQuad(blobsPass2, dw, dh, expectedHalfSheet, areaFactor = 0.18f))
 
         // Pass 3: Relaxed fill/contrast & perspective aspect tolerance
-        addIfNovel(
-            selectBestCornerQuad(
-                findCornerCandidates(binary, gray, dw, dh, minFill = 0.45f, minContrast = 24f, maxAspect = 1.65f, visited = visited, queue = queue),
-                dw, dh, expectedHalfSheet, areaFactor = 0.28f
-            )
-        )
+        val blobsPass3 = findCornerCandidates(binary, gray, dw, dh, minFill = 0.45f, minContrast = 24f, maxAspect = 1.65f, visited = visited, queue = queue)
+        addIfNovel(selectBestCornerQuad(blobsPass3, dw, dh, expectedHalfSheet, areaFactor = 0.28f))
 
         // Pass 4: Soft adaptive threshold + erosion fallback for dim indoor lighting & oblique foreshortening
         if (results.isEmpty() || targetShort >= 500f) {
             val softBinary = adaptiveThreshold(gray, integral, dw, dh, thresholdMul = 0.85f, minDelta = 10f, maxLum = 205)
-            addIfNovel(
-                selectBestCornerQuad(
-                    findCornerCandidates(softBinary, gray, dw, dh, minFill = 0.44f, minContrast = 18f, maxAspect = 1.68f, visited = visited, queue = queue),
-                    dw, dh, expectedHalfSheet, areaFactor = 0.26f
-                )
-            )
+            val blobsPass4 = findCornerCandidates(softBinary, gray, dw, dh, minFill = 0.44f, minContrast = 18f, maxAspect = 1.68f, visited = visited, queue = queue)
+            addIfNovel(selectBestCornerQuad(blobsPass4, dw, dh, expectedHalfSheet, areaFactor = 0.26f))
             if (results.isEmpty()) {
                 val erodedSoft = erodeCross3(softBinary, dw, dh)
-                addIfNovel(
-                    selectBestCornerQuad(
-                        findCornerCandidates(
-                            erodedSoft, gray, dw, dh,
-                            minFill = 0.48f, minContrast = 22f, maxAspect = 1.68f,
-                            minSideOverride = max(4, (min(dw, dh) * 0.009f).toInt()),
-                            visited = visited, queue = queue
-                        ),
-                        dw, dh, expectedHalfSheet, areaFactor = 0.16f
-                    )
+                val blobsPass5 = findCornerCandidates(
+                    erodedSoft, gray, dw, dh,
+                    minFill = 0.48f, minContrast = 22f, maxAspect = 1.68f,
+                    minSideOverride = max(4, (min(dw, dh) * 0.009f).toInt()),
+                    visited = visited, queue = queue
                 )
+                addIfNovel(selectBestCornerQuad(blobsPass5, dw, dh, expectedHalfSheet, areaFactor = 0.16f))
+            }
+            // Pass 5: Add 3-corner geometric rescue candidate when a corner was bridged/smudged out of blob list
+            // or mistakenly matched to a feeder streak/bubble by Pass 1..4.
+            if (targetShort >= 500f) {
+                addIfNovel(selectBestThreeCornerRescueQuad(blobsPass1, dw, dh, expectedHalfSheet, areaFactor = 0.30f))
+                if (results.isEmpty()) {
+                    addIfNovel(selectBestThreeCornerRescueQuad(blobsPass3, dw, dh, expectedHalfSheet, areaFactor = 0.24f))
+                    addIfNovel(selectBestThreeCornerRescueQuad(blobsPass4, dw, dh, expectedHalfSheet, areaFactor = 0.22f))
+                    addIfNovel(selectBestThreeCornerRescueQuad(blobsPass2, dw, dh, expectedHalfSheet, areaFactor = 0.16f))
+                }
             }
         }
         return results
@@ -256,8 +246,8 @@ object OmrVisionEngine {
         val spanW = max(hypot(adj1.x - predX, adj1.y - predY), hypot(adj2.x - opp.x, adj2.y - opp.y))
         val spanH = max(hypot(adj2.x - predX, adj2.y - predY), hypot(adj1.x - opp.x, adj1.y - opp.y))
         val estSidePx = (layout.cornerSize * if (layout.isHalfSheet) max(spanW, spanH) else min(spanW, spanH)).coerceIn(10f, 120f)
-        val searchRad = (max(spanW, spanH) * 0.12f).coerceIn(28f, max(width, height) * 0.15f)
-        val step = max(2.5f, estSidePx * 0.24f)
+        val searchRad = (max(spanW, spanH) * 0.048f).coerceIn(18f, estSidePx * 2.2f)
+        val step = max(2.2f, estSidePx * 0.22f)
         val cRad = (estSidePx * 0.30f).coerceAtLeast(2.5f)
         val qOff = (estSidePx * 0.88f).coerceAtLeast(5f)
 
@@ -308,6 +298,8 @@ object OmrVisionEngine {
             approxX = bestX, approxY = bestY,
             radius = max(6, (estSidePx * 0.72f).roundToInt())
         )
+        // Reject jumps that distort corner spacing past realistic perspective skew
+        if (hypot(refined.x - predX, refined.y - predY) > searchRad * 1.15f) return null
         return ordered.mapIndexed { idx, pt -> if (idx == missIdx) refined else pt }
     }
 
@@ -657,7 +649,7 @@ object OmrVisionEngine {
             floatArrayOf(-innerOff, innerOff),
             floatArrayOf(innerOff, innerOff)
         )
-        val stepPx = layout.cornerSize * canonW * 0.88f
+        val stepPx = layout.cornerSize * canonW * 0.78f
         val quietOffsets = arrayOf(
             floatArrayOf(stepPx, 0f),
             floatArrayOf(-stepPx, 0f),
@@ -680,10 +672,14 @@ object OmrVisionEngine {
                 PerspectiveMath.project(canonToSrc, cx + quietOffsets[k][0], cy + quietOffsets[k][1], pt)
                 quietSamples[k] = samplePixelLuminanceBilinear(pixels, width, height, pt[0], pt[1])
             }
+            val inwardX = if (idx == 0 || idx == 3) quietSamples[0] else quietSamples[1]
+            val inwardY = if (idx == 0 || idx == 1) quietSamples[2] else quietSamples[3]
+            val inwardWhiteOk = (inwardX - coreLum) >= 26f && inwardX >= coreLum * 1.40f && inwardX >= 80f &&
+                (inwardY - coreLum) >= 26f && inwardY >= coreLum * 1.40f && inwardY >= 80f
             quietSamples.sort()
-            // Solid 4-corner fiducial square (at least 3/4 dark interior corners, rejecting L-brackets/text) + bright quiet zone
-            coreLum < 162f && darkInnerCorners >= 3 && (quietSamples[1] - coreLum) >= 22f &&
-                quietSamples[1] >= coreLum * 1.35f && quietSamples[3] >= 72f
+            val ringQuietOk = (quietSamples[1] - coreLum) >= 22f && quietSamples[1] >= coreLum * 1.35f && quietSamples[3] >= 72f
+            // Solid 4-corner fiducial square (rejecting L-brackets/text) with clean white quiet zones or inward paper margins
+            coreLum < 162f && darkInnerCorners >= 3 && (ringQuietOk || (inwardWhiteOk && darkInnerCorners == 4))
         }
     }
 
@@ -914,6 +910,103 @@ object OmrVisionEngine {
         val minBy = ref.minOf { it.cy }
         val maxBy = ref.maxOf { it.cy }
         return evalSplit((minBx + maxBx) * 0.5f, (minBy + maxBy) * 0.5f, minBx, minBy, maxBx, maxBy)?.first
+    }
+
+    /**
+     * Synthesizes a predicted 4th corner from 3 clean orthogonal corner squares so
+     * relocateSingleMissingCorner + verifyWarpedCorners can recover 4/4 alignment when 1 corner
+     * square was bridged to a border, darkened by roller smudge, or scuffed.
+     */
+    private fun selectBestThreeCornerRescueQuad(
+        blobs: List<CandidateBlob>,
+        w: Int,
+        h: Int,
+        expectedHalfSheet: Boolean? = null,
+        areaFactor: Float = 0.24f
+    ): List<CandidateBlob>? {
+        val pool = blobs.sortedByDescending { it.area * it.score }.take(18)
+        if (pool.size < 3) return null
+        val imgArea = (w * h).toFloat()
+        val minSpan = min(w, h) * 0.16f
+
+        var bestRescued: List<CandidateBlob>? = null
+        var bestScore = -1f
+
+        for (iPivot in pool.indices) {
+            val pivot = pool[iPivot]
+            for (i1 in pool.indices) {
+                if (i1 == iPivot) continue
+                val a1 = pool[i1]
+                for (i2 in (i1 + 1) until pool.size) {
+                    if (i2 == iPivot) continue
+                    val a2 = pool[i2]
+
+                    val ux = a1.cx - pivot.cx
+                    val uy = a1.cy - pivot.cy
+                    val vx = a2.cx - pivot.cx
+                    val vy = a2.cy - pivot.cy
+                    val d1 = hypot(ux, uy)
+                    val d2 = hypot(vx, vy)
+                    if (d1 < minSpan || d2 < minSpan) continue
+
+                    val cosTheta = abs(ux * vx + uy * vy) / (d1 * d2)
+                    if (cosTheta > 0.28f) continue
+
+                    val quadAspect = max(d1, d2) / min(d1, d2)
+                    if (quadAspect < 1.12f || quadAspect > 1.98f) continue
+
+                    val areaFrac = (d1 * d2) / imgArea
+                    if (areaFrac < 0.08f) continue
+
+                    val sizes = listOf(pivot.area, a1.area, a2.area)
+                    val maxA = sizes.max().toFloat()
+                    val minA = sizes.min().toFloat().coerceAtLeast(1f)
+                    if (maxA / minA > 2.5f) continue
+
+                    val expSide = if (expectedHalfSheet == true) {
+                        max(d1, d2) * 0.024f
+                    } else {
+                        min(d1, d2) * 0.026f
+                    }
+                    val expArea = (expSide * expSide).coerceAtLeast(16f)
+                    val avgArea = sizes.average().toFloat()
+                    if (avgArea < expArea * areaFactor) continue
+
+                    val predX = a1.cx + a2.cx - pivot.cx
+                    val predY = a1.cy + a2.cy - pivot.cy
+                    if (predX < -w * 0.04f || predX > w * 1.04f || predY < -h * 0.04f || predY > h * 1.04f) continue
+
+                    val avgSide = kotlin.math.sqrt(avgArea).roundToInt().coerceAtLeast(4)
+                    val predBlob = CandidateBlob(
+                        cx = predX,
+                        cy = predY,
+                        width = avgSide,
+                        height = avgSide,
+                        area = avgArea.roundToInt(),
+                        fillRatio = 0.55f,
+                        contrast = minOf(pivot.contrast, a1.contrast, a2.contrast),
+                        score = (pivot.score + a1.score + a2.score) / 3f
+                    )
+                    val cross = ux * vy - uy * vx
+                    val cwCycle = if (cross >= 0f) {
+                        listOf(pivot, a1, predBlob, a2)
+                    } else {
+                        listOf(pivot, a2, predBlob, a1)
+                    }
+                    val tlIdx = cwCycle.indices.minByOrNull { idx -> cwCycle[idx].cx + cwCycle[idx].cy } ?: 0
+                    val ordered = List(4) { k -> cwCycle[(tlIdx + k) % 4] }
+
+                    val avgBlobScore = (pivot.score + a1.score + a2.score) / 3f
+                    val orthoScore = 1f - (cosTheta / 0.28f)
+                    val total = avgBlobScore * 0.45f + areaFrac.coerceAtMost(0.9f) * 0.30f + orthoScore * 0.25f
+                    if (total > bestScore) {
+                        bestScore = total
+                        bestRescued = ordered
+                    }
+                }
+            }
+        }
+        return bestRescued
     }
 
     private fun hasReasonableCornerAngles(tl: CandidateBlob, tr: CandidateBlob, br: CandidateBlob, bl: CandidateBlob): Boolean {

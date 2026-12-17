@@ -446,4 +446,161 @@ class EsclProtocolTest {
             BatchHalfSheetHelper.isDuplicateHalfSheetCenter(accepted, overlappingMidCenter)
         )
     }
+
+    @Test
+    fun `parses JobInfo elements and recovers all 32 ADF pages across transient 404 Processing lag and 503 pauses`() = runBlocking {
+        val statusWithJobsXml = """
+            <scan:ScannerStatus xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm" xmlns:scan="http://schemas.hp.com/schemas/imaging/con/eSCL/2014/05">
+              <pwg:State>Processing</pwg:State>
+              <scan:AdfState>ScannerAdfLoaded</scan:AdfState>
+              <scan:Jobs>
+                <scan:JobInfo>
+                  <pwg:JobUri>/eSCL/ScanJobs/320</pwg:JobUri>
+                  <pwg:JobState>Processing</pwg:JobState>
+                  <scan:ImagesCompleted>31</scan:ImagesCompleted>
+                  <scan:ImagesToTransfer>1</scan:ImagesToTransfer>
+                </scan:JobInfo>
+              </scan:Jobs>
+            </scan:ScannerStatus>
+        """.trimIndent()
+        val parsed = EsclProtocol.parseStatusXml(statusWithJobsXml)
+        assertEquals(1, parsed.jobs.size)
+        val matchedJob = parsed.findJob("http://192.168.1.50/eSCL/ScanJobs/320")
+        assertNotNull(matchedJob)
+        assertEquals("Processing", matchedJob!!.jobState)
+        assertEquals(31, matchedJob.imagesCompleted)
+        assertEquals(1, matchedJob.imagesToTransfer)
+
+        val totalTarget = 32
+        val sentPages = AtomicInteger(0)
+        val gapAfter12 = AtomicInteger(0)
+        val busyAfter27 = AtomicInteger(0)
+        val gapBefore32 = AtomicInteger(0)
+        val running = AtomicBoolean(true)
+
+        val capsBytes = """
+            <scan:ScannerCapabilities xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm" xmlns:scan="http://schemas.hp.com/schemas/imaging/con/eSCL/2014/05">
+              <pwg:MakeAndModel>Canon 32-Sheet ADF</pwg:MakeAndModel>
+              <scan:Adf><scan:AdfSimplexInputCaps><scan:MaxWidth>2550</scan:MaxWidth><scan:MaxHeight>3508</scan:MaxHeight></scan:AdfSimplexInputCaps></scan:Adf>
+            </scan:ScannerCapabilities>
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+
+        fun buildStatus(completed: Int): ByteArray {
+            val done = completed >= totalTarget && gapBefore32.get() >= 1
+            val jobState = if (done) "Completed" else "Processing"
+            val toTransfer = if (done) 0 else (totalTarget - completed).coerceAtLeast(1)
+            val adf = if (done) "ScannerAdfEmpty" else "ScannerAdfLoaded"
+            return """
+                <scan:ScannerStatus xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm" xmlns:scan="http://schemas.hp.com/schemas/imaging/con/eSCL/2014/05">
+                  <pwg:State>${if (done) "Idle" else "Processing"}</pwg:State>
+                  <scan:AdfState>$adf</scan:AdfState>
+                  <scan:Jobs>
+                    <scan:JobInfo>
+                      <pwg:JobUri>/eSCL/ScanJobs/320</pwg:JobUri>
+                      <pwg:JobState>$jobState</pwg:JobState>
+                      <scan:ImagesCompleted>$completed</scan:ImagesCompleted>
+                      <scan:ImagesToTransfer>$toTransfer</scan:ImagesToTransfer>
+                    </scan:JobInfo>
+                  </scan:Jobs>
+                </scan:ScannerStatus>
+            """.trimIndent().toByteArray(Charsets.UTF_8)
+        }
+
+        val serverSocket = ServerSocket(0, 32, InetAddress.getByName("127.0.0.1"))
+        val serverThread = thread(isDaemon = true) {
+            while (running.get()) {
+                val client = runCatching { serverSocket.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    client.use { sock ->
+                        val input = BufferedInputStream(sock.getInputStream())
+                        val out = sock.getOutputStream()
+                        val headerSb = StringBuilder()
+                        var prev4 = 0
+                        while (true) {
+                            val b = input.read()
+                            if (b == -1) break
+                            headerSb.append(b.toChar())
+                            prev4 = ((prev4 shl 8) or (b and 0xFF))
+                            if (prev4 == 0x0D0A0D0A) break
+                        }
+                        val lines = headerSb.toString().split("\r\n")
+                        val requestLine = lines.firstOrNull().orEmpty().split(' ')
+                        val method = requestLine.getOrElse(0) { "" }
+                        val path = requestLine.getOrElse(1) { "" }
+                        val contentLength = lines.firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
+                            ?.substringAfter(':')?.trim()?.toIntOrNull() ?: 0
+                        if (contentLength > 0) {
+                            val skipped = ByteArray(contentLength)
+                            var read = 0
+                            while (read < contentLength) {
+                                val r = input.read(skipped, read, contentLength - read)
+                                if (r <= 0) break
+                                read += r
+                            }
+                        }
+                        fun writeHttp(status: String, headers: String, body: ByteArray) {
+                            val hdr = "HTTP/1.1 $status\r\n${headers}Content-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+                            out.write(hdr.toByteArray(Charsets.US_ASCII))
+                            if (body.isNotEmpty()) out.write(body)
+                            out.flush()
+                        }
+
+                        when {
+                            method == "GET" && path == "/eSCL/ScannerCapabilities" ->
+                                writeHttp("200 OK", "Content-Type: text/xml\r\n", capsBytes)
+                            method == "GET" && path == "/eSCL/ScannerStatus" ->
+                                writeHttp("200 OK", "Content-Type: text/xml\r\n", buildStatus(sentPages.get()))
+                            method == "POST" && path == "/eSCL/ScanJobs" ->
+                                writeHttp("201 Created", "Location: /eSCL/ScanJobs/320\r\n", ByteArray(0))
+                            method == "GET" && path == "/eSCL/ScanJobs/320/NextDocument" -> {
+                                val cur = sentPages.get()
+                                when {
+                                    cur == 12 && gapAfter12.getAndIncrement() < 1 ->
+                                        writeHttp("404 Not Found", "", ByteArray(0))
+                                    cur == 27 && busyAfter27.getAndIncrement() < 1 ->
+                                        writeHttp("503 Service Unavailable", "Retry-After: 1\r\n", ByteArray(0))
+                                    cur == 31 && gapBefore32.getAndIncrement() < 1 ->
+                                        writeHttp("404 Not Found", "", ByteArray(0))
+                                    cur < totalTarget -> {
+                                        val pg = sentPages.incrementAndGet()
+                                        writeHttp("200 OK", "Content-Type: image/jpeg\r\n", byteArrayOf(0xFF.toByte(), 0xD8.toByte(), pg.toByte()))
+                                    }
+                                    else -> writeHttp("404 Not Found", "", ByteArray(0))
+                                }
+                            }
+                            method == "DELETE" && path.startsWith("/eSCL/ScanJobs/320") ->
+                                writeHttp("200 OK", "", ByteArray(0))
+                            else -> writeHttp("404 Not Found", "", ByteArray(0))
+                        }
+                    }
+                }
+            }
+        }
+
+        val tempCacheDir = Files.createTempDirectory("escl_32_test").toFile()
+        try {
+            val scanner = EsclNetworkClient.connectManual("127.0.0.1:${serverSocket.localPort}").getOrThrow()
+            val received = ArrayList<EsclScannedDocument>(32)
+            val res = EsclNetworkClient.executeScanJob(
+                scanner = scanner,
+                preferredSource = EsclInputSource.ADF,
+                cacheDir = tempCacheDir,
+                onProgressStatus = {},
+                onDocumentPage = { doc ->
+                    delay(10)
+                    received.add(doc)
+                }
+            )
+            assertTrue("Expected 32-page ADF scan to recover all pages: ${res.exceptionOrNull()}", res.isSuccess)
+            assertEquals(32, res.getOrThrow())
+            assertEquals(32, received.size)
+            assertEquals((1..32).toList(), received.map { it.pageNumber })
+            assertEquals((1..32).map { it.toByte() }, received.map { it.bytes[2] })
+        } finally {
+            running.set(false)
+            runCatching { serverSocket.close() }
+            runCatching { serverThread.join(1000) }
+            tempCacheDir.deleteRecursively()
+        }
+    }
 }

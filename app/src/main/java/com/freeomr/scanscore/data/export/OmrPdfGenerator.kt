@@ -89,6 +89,12 @@ object OmrPdfGenerator {
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
         }
+        val rollBubbleLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.BLACK
+            textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            isFakeBoldText = true
+        }
     }
 
     internal data class HalfSheetA4Placement(
@@ -283,9 +289,10 @@ object OmrPdfGenerator {
         canvas.drawLine(leftL + 4f, rollSectionDivY, leftR - 4f, rollSectionDivY, paints.thinGrayPaint.apply { alpha = 75 })
         paints.thinGrayPaint.alpha = 255
         val rollTagP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = paints.accentColor
+            color = Color.BLACK
             typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = 5.6f
+            isFakeBoldText = true
+            textSize = 6.2f
             textAlign = Paint.Align.CENTER
         }
         canvas.drawText(
@@ -306,7 +313,7 @@ object OmrPdfGenerator {
             writeBoxBot = 0.376f * sheetH,
             panelLeft = leftL,
             panelRight = leftR,
-            bubbleLabelMaxSp = 6.6f,
+            bubbleLabelMaxSp = 7.4f,
             isCompact = false
         )
 
@@ -535,7 +542,7 @@ object OmrPdfGenerator {
                 writeBoxBot = writeBoxBot,
                 panelLeft = midSplitX,
                 panelRight = candRight,
-                bubbleLabelMaxSp = 6.8f,
+                bubbleLabelMaxSp = 7.4f,
                 isCompact = ultraCompact200
             )
         }
@@ -846,9 +853,9 @@ object OmrPdfGenerator {
         // Clean framed sub-box + column guide dividers around grouped Roll grids (especially crisp for 2-3 digits)
         val colGuidePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = paints.accentColor
-            alpha = if (rollColumns.size < 4) 115 else 55
+            alpha = if (rollColumns.size < 4) 150 else 85
             style = Paint.Style.STROKE
-            strokeWidth = 0.75f
+            strokeWidth = 0.85f
         }
         if (rollColumns.size < 4) {
             val gridFrame = RectF(gridLeft, bubbleGridTop, gridRight, bubbleGridBot)
@@ -859,20 +866,26 @@ object OmrPdfGenerator {
             canvas.drawLine(divX, writeBoxTop, divX, bubbleGridBot - 1f, colGuidePaint)
         }
 
-        // Left-side 0..9 digit hints when grouped 2..3 digit columns leave ample white margin (>= 1.6r clear)
-        val leftMargin = gridLeft - panelLeft
-        val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = paints.accentColor
-            alpha = 180
-            typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-            textSize = (r * 0.88f).coerceIn(4.8f, 6.2f)
-            textAlign = Paint.Align.RIGHT
-        }
-        if (rollColumns.size <= 4 && leftMargin >= r * 1.4f + 10f) {
-            firstCol.forEachIndexed { digit, slot ->
-                val hx = (gridLeft - 3.5f).coerceAtLeast(panelLeft + 10f)
-                if ((slot.cx * sheetW - r * 1.45f) > hx) {
-                    canvas.drawText("$digit", hx, slot.cy * sheetH + hintPaint.textSize * 0.34f, hintPaint)
+        // Bold 0..9 digit hints along the left margin whenever safe clearance exists (outside bubble quiet zones)
+        val firstBubbleLeft = rollColumns.first().first().cx * sheetW - r
+        val safeLeftBound = panelLeft + 2.5f
+        val availHintWidth = (firstBubbleLeft - r * 0.40f) - safeLeftBound
+        if (availHintWidth >= 7.0f) {
+            val hintPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK
+                alpha = 255
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                isFakeBoldText = true
+                textSize = (r * 1.15f).coerceIn(5.2f, 7.8f)
+                textAlign = Paint.Align.RIGHT
+            }
+            while (hintPaint.textSize > 4.6f && hintPaint.measureText("8") > availHintWidth - 1.5f) {
+                hintPaint.textSize -= 0.3f
+            }
+            val hx = minOf(gridLeft - 2.5f, firstBubbleLeft - r * 0.42f).coerceAtLeast(safeLeftBound + hintPaint.measureText("8"))
+            if (hx < firstBubbleLeft - r * 0.25f) {
+                firstCol.forEachIndexed { digit, slot ->
+                    canvas.drawText("$digit", hx, slot.cy * sheetH + hintPaint.textSize * 0.35f, hintPaint)
                 }
             }
         }
@@ -884,7 +897,16 @@ object OmrPdfGenerator {
             canvas.drawRect(wRect, paints.fillSoftTint)
             canvas.drawRect(wRect, paints.borderPaint)
             col.forEachIndexed { digit, slot ->
-                drawLabeledBubble(canvas, slot.cx * sheetW, slot.cy * sheetH, r, digit.toString(), paints, maxLabelSp = bubbleLabelMaxSp)
+                drawLabeledBubble(
+                    canvas = canvas,
+                    cx = slot.cx * sheetW,
+                    cy = slot.cy * sheetH,
+                    radius = r,
+                    label = digit.toString(),
+                    paints = paints,
+                    maxLabelSp = bubbleLabelMaxSp,
+                    isRollDigit = true
+                )
             }
         }
     }
@@ -915,14 +937,21 @@ object OmrPdfGenerator {
         radius: Float,
         label: String,
         paints: SheetPaints,
-        maxLabelSp: Float
+        maxLabelSp: Float,
+        isRollDigit: Boolean = false
     ) {
         // Scale stroke & centered glyph proportionally so 50Q/100Q/200Q stay dark yet keep a crisp white moat
         paints.bubbleStroke.strokeWidth = (radius * 0.165f).coerceIn(0.85f, 1.35f)
         canvas.drawCircle(cx, cy, radius, paints.bubbleStroke)
-        val capLabel = minOf(maxLabelSp, 5.8f)
-        paints.bubbleLabelPaint.textSize = (radius * 0.66f).coerceIn(3.0f, capLabel)
-        canvas.drawText(label, cx, cy + paints.bubbleLabelPaint.textSize * 0.35f, paints.bubbleLabelPaint)
+        val labelPaint = if (isRollDigit) paints.rollBubbleLabelPaint else paints.bubbleLabelPaint
+        if (isRollDigit) {
+            val capRoll = minOf(maxLabelSp, 7.6f)
+            labelPaint.textSize = (radius * 0.94f).coerceIn(4.2f, capRoll)
+        } else {
+            val capLabel = minOf(maxLabelSp, 5.8f)
+            labelPaint.textSize = (radius * 0.66f).coerceIn(3.0f, capLabel)
+        }
+        canvas.drawText(label, cx, cy + labelPaint.textSize * 0.35f, labelPaint)
     }
 
     private fun resolveAccentColor(workspace: WorkspaceEntity?): Int {

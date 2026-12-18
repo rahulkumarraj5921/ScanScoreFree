@@ -1249,6 +1249,32 @@ class OmrVisionEngineTest {
         }
     }
 
+    @Test
+    fun `heavy bold 0 to 9 roll digits inside empty circles never trigger false roll readings across 50Q and 100Q`() {
+        listOf(
+            OmrTemplateSpec(questionCount = 50, optionCount = 4, rollDigits = 3, setCount = 2) to "409",
+            OmrTemplateSpec(questionCount = 100, optionCount = 4, rollDigits = 6, setCount = 4) to "059218"
+        ).forEach { (spec, expectedRoll) ->
+            val (px, w, h) = renderSyntheticSheet(
+                spec = spec,
+                rollDigitsStr = expectedRoll,
+                setIndex = 1,
+                answers = emptyMap(),
+                skewX = 0f,
+                skewY = 0f,
+                rotate180 = false,
+                shadowGradient = false,
+                bubbleFillColor = 0xFF1D4ED8.toInt(),
+                darkPrintMode = true,
+                heavyBoldBDLetters = true,
+                fullHdRes = true
+            )
+            val res = OmrVisionEngine.analyze(px, w, h, spec, produceWarpedImage = false)
+            assertTrue("${spec.questionCount}Q bold roll digits test failed: ${res.errorMessage}", res.success)
+            assertEquals("${spec.questionCount}Q roll mismatch", expectedRoll, res.rollNumber)
+        }
+    }
+
     private fun renderSyntheticSheet(
         spec: OmrTemplateSpec,
         rollDigitsStr: String,

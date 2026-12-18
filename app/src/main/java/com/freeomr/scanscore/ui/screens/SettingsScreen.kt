@@ -576,7 +576,7 @@ fun ScanTipsScreen(
         ),
         OmrRuleItem(
             title = "50Q Half-A4 Sheets: Cut Along Dotted Line First",
-            body = "Each 50Q PDF puts 2 student sheets on 1 A4 page (Copy 1 Top / Copy 2 Bottom). Cut cleanly along the middle scissor line before scanning one slip at a time in Camera, Gallery, or ADF feeder.",
+            body = "Each 50Q PDF puts 2 student sheets on 1 A4 page (Copy 1 Top / Copy 2 Bottom) with a 1+ cm safe gap around the middle scissor line so borders never get cut. Cut along the center line before scanning one slip at a time.",
             isWarning = true
         ),
         OmrRuleItem(

@@ -91,6 +91,54 @@ object OmrPdfGenerator {
         }
     }
 
+    internal data class HalfSheetA4Placement(
+        val slipScale: Float,
+        val slipWidth: Float,
+        val slipHeight: Float,
+        val offsetX: Float,
+        val copy1TopY: Float,
+        val copy1BottomY: Float,
+        val copy1BottomFrameY: Float,
+        val cutLineY: Float,
+        val copy2TopY: Float,
+        val copy2TopFrameY: Float,
+        val copy2BottomY: Float
+    ) {
+        val boxGapPt: Float get() = copy2TopY - copy1BottomY
+        val boundaryGapPt: Float get() = copy2TopFrameY - copy1BottomFrameY
+        val copy1CutMarginPt: Float get() = cutLineY - copy1BottomFrameY
+        val copy2CutMarginPt: Float get() = copy2TopFrameY - cutLineY
+    }
+
+    internal fun computeHalfSheetA4Placement(): HalfSheetA4Placement {
+        val pageW = PAGE_W.toFloat()
+        val pageH = PAGE_H.toFloat()
+        val halfH = pageH * 0.5f
+        // Uniform 0.946x scale keeps aspect (595/421) exact while reserving >1 cm clear cutting gutter around midY=421pt
+        val slipScale = 0.946f
+        val slipW = pageW * slipScale
+        val slipH = halfH * slipScale
+        val offsetX = (pageW - slipW) * 0.5f
+        val outerPadY = 3.0f
+        val copy1TopY = outerPadY
+        val copy1BottomY = copy1TopY + slipH
+        val copy2TopY = pageH - outerPadY - slipH
+        val copy2BottomY = pageH - outerPadY
+        return HalfSheetA4Placement(
+            slipScale = slipScale,
+            slipWidth = slipW,
+            slipHeight = slipH,
+            offsetX = offsetX,
+            copy1TopY = copy1TopY,
+            copy1BottomY = copy1BottomY,
+            copy1BottomFrameY = copy1TopY + 0.986f * slipH,
+            cutLineY = halfH,
+            copy2TopY = copy2TopY,
+            copy2TopFrameY = copy2TopY + 0.014f * slipH,
+            copy2BottomY = copy2BottomY
+        )
+    }
+
     fun generateOmrSheetPdf(
         context: Context,
         exam: ExamConfig,
@@ -112,18 +160,22 @@ object OmrPdfGenerator {
 
             if (layout.isHalfSheet) {
                 val halfH = PAGE_H * 0.5f
+                val placement = computeHalfSheetA4Placement()
 
-                // Top Half OMR Slip (Student Copy 1)
+                // Top Half OMR Slip (Student Copy 1) with >0.85 cm buffer above scissor cut line
                 canvas.save()
+                canvas.translate(placement.offsetX, placement.copy1TopY)
+                canvas.scale(placement.slipScale, placement.slipScale)
                 drawHalfOmrSheet(canvas, PAGE_W.toFloat(), halfH, 1, exam, workspace, layout, paints)
                 canvas.restore()
 
-                // Dashed Center Scissor Cut Line at y = 421 pt
-                drawCenterCutLine(canvas, PAGE_W.toFloat(), halfH)
+                // Dashed Center Scissor Cut Line at y = 421 pt inside >1 cm empty white gutter
+                drawCenterCutLine(canvas, PAGE_W.toFloat(), placement.cutLineY)
 
-                // Bottom Half OMR Slip (Student Copy 2)
+                // Bottom Half OMR Slip (Student Copy 2) with >0.85 cm buffer below scissor cut line
                 canvas.save()
-                canvas.translate(0f, halfH)
+                canvas.translate(placement.offsetX, placement.copy2TopY)
+                canvas.scale(placement.slipScale, placement.slipScale)
                 drawHalfOmrSheet(canvas, PAGE_W.toFloat(), halfH, 2, exam, workspace, layout, paints)
                 canvas.restore()
             } else {
@@ -152,7 +204,7 @@ object OmrPdfGenerator {
         }
         canvas.drawLine(8f, midY, pageW - 8f, midY, dashPaint)
 
-        val label = "✂  CUT ALONG DOTTED LINE — COPY 1 (TOP) / COPY 2 (BOTTOM)  ✂"
+        val label = "✂  CUT HERE (1 CM SAFE MARGIN) — COPY 1 (TOP) / COPY 2 (BOTTOM)  ✂"
         val pillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
         val textP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = Color.BLACK

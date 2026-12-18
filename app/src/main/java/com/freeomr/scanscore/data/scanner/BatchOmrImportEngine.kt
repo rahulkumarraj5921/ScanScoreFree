@@ -320,8 +320,21 @@ object BatchOmrImportEngine {
         }
 
         if (shouldSplitExplicit) {
-            runCropRange("$sourceLabel (Top 1/2)", 0f, 0.58f)
-            runCropRange("$sourceLabel (Bottom 2/2)", 0.42f, 1.0f)
+            // Primary bands cut squarely inside the 1 cm center gutter so neither half includes the other's corners
+            val topOk = runCropRange("$sourceLabel (Top 1/2)", 0f, 0.522f)
+            val botOk = runCropRange("$sourceLabel (Bottom 2/2)", 0.478f, 1.0f)
+            if (!topOk) {
+                if (runCropRange("$sourceLabel (Top 1/2)", 0f, 0.58f)) {
+                    fails.removeAll { it.startsWith("$sourceLabel (Top 1/2)") }
+                }
+            }
+            if (!botOk) {
+                if (runCropRange("$sourceLabel (Bottom 2/2)", 0.42f, 1.0f)) {
+                    fails.removeAll { it.startsWith("$sourceLabel (Bottom 2/2)") }
+                }
+            }
+            // Keep clean single-note deduplication when a cut single slip sits in one half/center
+            if (saved.size >= 2) fails.clear()
             // Rescue a cut single 50Q slip fed off-center/landscape even when Split toggle was left ON
             if (saved.isEmpty()) {
                 val probeFails = ArrayList<String>(2)

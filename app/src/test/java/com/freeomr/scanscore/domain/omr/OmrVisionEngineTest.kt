@@ -1,5 +1,6 @@
 package com.freeomr.scanscore.domain.omr
 
+import com.freeomr.scanscore.data.export.OmrPdfGenerator
 import com.freeomr.scanscore.domain.model.BubbleState
 import com.freeomr.scanscore.domain.model.ExamConfig
 import com.freeomr.scanscore.domain.model.MarkingScheme
@@ -1122,6 +1123,129 @@ class OmrVisionEngineTest {
         for (q in 1..50) {
             val read = res.questionReads[q - 1]
             assertEquals("Rescued 50Q Q$q mismatch", expectedAnswers[q]!!.first(), read.selectedOption)
+        }
+    }
+
+    @Test
+    fun `50Q A4 PDF placement guarantees at least 1cm center cutting space and preserves Half-A4 aspect ratio`() {
+        val placement = OmrPdfGenerator.computeHalfSheetA4Placement()
+        val oneCmInPt = 72f / 2.54f // ~28.346 pt
+
+        assertTrue(
+            "Gap between Copy 1 box and Copy 2 box (${placement.boxGapPt} pt) must be >= 1 cm ($oneCmInPt pt)",
+            placement.boxGapPt >= oneCmInPt
+        )
+        assertTrue(
+            "Gap between Copy 1 boundary and Copy 2 boundary (${placement.boundaryGapPt} pt) must be >= 1.5 cm",
+            placement.boundaryGapPt >= oneCmInPt * 1.5f
+        )
+        assertTrue(
+            "Each half's boundary clearance from center cut line must be >= 0.8 cm",
+            placement.copy1CutMarginPt >= oneCmInPt * 0.8f && placement.copy2CutMarginPt >= oneCmInPt * 0.8f
+        )
+        assertEquals(595f / 421f, placement.slipWidth / placement.slipHeight, 0.0005f)
+        assertTrue("Left/right margin must clear printer non-printable edge", placement.offsetX >= 14f)
+    }
+
+    @Test
+    fun `Full-HD 50Q 2-per-A4 sheet with 1cm center cutting space grades both Copy 1 and Copy 2 at 100 percent accuracy`() {
+        val spec = OmrTemplateSpec(questionCount = 50, optionCount = 4, rollDigits = 3, setCount = 4)
+        val roll1 = "148"
+        val roll2 = "692"
+        val answers1 = (1..50).associateWith { listOf(it % 4) }
+        val answers2 = (1..50).associateWith { listOf((it * 3 + 2) % 4) }
+
+        val (slip1Px, slipW, slipH) = renderSyntheticSheet(
+            spec = spec,
+            rollDigitsStr = roll1,
+            setIndex = 1,
+            answers = answers1,
+            skewX = 0f,
+            skewY = 0f,
+            rotate180 = false,
+            shadowGradient = false,
+            bubbleFillColor = 0xFF1D4ED8.toInt(),
+            darkPrintMode = true,
+            heavyBoldBDLetters = true,
+            drawFiveRowDividers = true,
+            fullHdRes = true
+        )
+        val (slip2Px, _, _) = renderSyntheticSheet(
+            spec = spec,
+            rollDigitsStr = roll2,
+            setIndex = 2,
+            answers = answers2,
+            skewX = 0f,
+            skewY = 0f,
+            rotate180 = false,
+            shadowGradient = false,
+            bubbleFillColor = 0xFF1D4ED8.toInt(),
+            darkPrintMode = true,
+            heavyBoldBDLetters = true,
+            drawFiveRowDividers = true,
+            fullHdRes = true
+        )
+
+        val placement = OmrPdfGenerator.computeHalfSheetA4Placement()
+        val pageW = 1692
+        val pageH = (pageW * 842f / 595f).roundToInt() // Full-HD composite A4 page
+        val a4Px = IntArray(pageW * pageH) { 0xFFFFFFFF.toInt() }
+
+        fun stampSlip(srcPx: IntArray, dstTopPt: Float) {
+            val dstLeftPx = ((placement.offsetX / 595f) * pageW).roundToInt()
+            val dstW = ((placement.slipWidth / 595f) * pageW).roundToInt()
+            val dstTopPx = ((dstTopPt / 842f) * pageH).roundToInt()
+            val dstH = ((placement.slipHeight / 842f) * pageH).roundToInt()
+            for (dy in 0 until dstH) {
+                val py = dstTopPx + dy
+                if (py !in 0 until pageH) continue
+                val sy = (dy * slipH / dstH).coerceIn(0, slipH - 1)
+                for (dx in 0 until dstW) {
+                    val px = dstLeftPx + dx
+                    if (px !in 0 until pageW) continue
+                    val sx = (dx * slipW / dstW).coerceIn(0, slipW - 1)
+                    a4Px[py * pageW + px] = srcPx[sy * slipW + sx]
+                }
+            }
+        }
+
+        stampSlip(slip1Px, placement.copy1TopY)
+        stampSlip(slip2Px, placement.copy2TopY)
+
+        // Draw dashed center scissor cut line right at placement.cutLineY (midY = 421pt)
+        val cutY = ((placement.cutLineY / 842f) * pageH).roundToInt()
+        for (y in (cutY - 2)..(cutY + 2)) {
+            if (y !in 0 until pageH) continue
+            for (x in 20 until (pageW - 20)) {
+                if ((x / 24) % 2 == 0) a4Px[y * pageW + x] = 0xFF111111.toInt()
+            }
+        }
+
+        // Test Copy 1 even with generous 5mm off-center crop below the dashed line (y in 0..0.522)
+        val topCropH = (pageH * 0.522f).roundToInt()
+        val topCropPx = a4Px.copyOfRange(0, topCropH * pageW)
+        val res1 = OmrVisionEngine.analyze(topCropPx, pageW, topCropH, spec, produceWarpedImage = true)
+        assertTrue("Copy 1 (1cm center gutter) must scan cleanly: ${res1.errorMessage}", res1.success)
+        assertEquals(1920, res1.warpedWidth)
+        assertEquals(1358, res1.warpedHeight)
+        assertEquals(roll1, res1.rollNumber)
+        assertEquals("B", res1.detectedSetCode)
+        for (q in 1..50) {
+            assertEquals("Copy 1 Q$q mismatch", answers1[q]!!.first(), res1.questionReads[q - 1].selectedOption)
+        }
+
+        // Test Copy 2 even with generous 5mm off-center crop above the dashed line (y in 0.478..1.0)
+        val botStartY = (pageH * 0.478f).roundToInt()
+        val botCropH = pageH - botStartY
+        val botCropPx = a4Px.copyOfRange(botStartY * pageW, pageH * pageW)
+        val res2 = OmrVisionEngine.analyze(botCropPx, pageW, botCropH, spec, produceWarpedImage = true)
+        assertTrue("Copy 2 (1cm center gutter) must scan cleanly: ${res2.errorMessage}", res2.success)
+        assertEquals(1920, res2.warpedWidth)
+        assertEquals(1358, res2.warpedHeight)
+        assertEquals(roll2, res2.rollNumber)
+        assertEquals("C", res2.detectedSetCode)
+        for (q in 1..50) {
+            assertEquals("Copy 2 Q$q mismatch", answers2[q]!!.first(), res2.questionReads[q - 1].selectedOption)
         }
     }
 

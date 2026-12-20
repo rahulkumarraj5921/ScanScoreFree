@@ -1,5 +1,6 @@
 package com.freeomr.scanscore.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -23,11 +24,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Label
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.DocumentScanner
-import androidx.compose.material.icons.automirrored.rounded.Label
+import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,14 +48,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.freeomr.scanscore.data.local.AnswerKeyDraftStore
 import com.freeomr.scanscore.data.local.AnswerKeyEntity
 import com.freeomr.scanscore.data.local.ExamEntity
 import com.freeomr.scanscore.data.local.JsonCodec
@@ -66,38 +71,105 @@ import com.freeomr.scanscore.ui.theme.ScanColors
 fun AnswerKeyScreen(
     examEntity: ExamEntity,
     existingKeys: List<AnswerKeyEntity>,
+    keysLoaded: Boolean = true,
     scannedKeyAnswers: Map<Int, Int>?,
     onConsumeScannedKey: () -> Unit,
     onBack: () -> Unit,
     onScanKeySheet: () -> Unit,
-    onToggleCancelQuestion: (Int, CancelMode?) -> Unit,
+    onToggleCancelQuestion: (Int, CancelMode?, String?) -> Unit,
     onSaveKey: (setCode: String, answers: Map<Int, Int>, topicTags: Map<Int, String>) -> Unit
 ) {
+    val context = LocalContext.current
+    val draftStore = remember(context) { AnswerKeyDraftStore(context) }
+
     val exam = remember(examEntity) { examEntity.toDomain() }
     val setLabels = remember(exam) { exam.setLabels() }
-    var activeSet by remember { mutableStateOf(setLabels.firstOrNull() ?: "A") }
+    var activeSet by rememberSaveable(exam.id) { mutableStateOf(setLabels.firstOrNull() ?: "A") }
+    if (activeSet !in setLabels && setLabels.isNotEmpty()) {
+        activeSet = setLabels.first()
+    }
 
-    val answersMap = remember { mutableStateMapOf<Int, Int>() }
-    val topicMap = remember { mutableStateMapOf<Int, String>() }
+    val answersMap = remember(exam.id) { mutableStateMapOf<Int, Int>() }
+    val topicMap = remember(exam.id) { mutableStateMapOf<Int, String>() }
+    var baselineAnswers by remember(exam.id) { mutableStateOf<Map<Int, Int>>(emptyMap()) }
+    var baselineTopics by remember(exam.id) { mutableStateOf<Map<Int, String>>(emptyMap()) }
+    var hydratedForSet by remember(exam.id) { mutableStateOf<String?>(null) }
+    var restoredDraftBanner by remember(exam.id) { mutableStateOf(false) }
+    var draftSetCodes by remember(exam.id) {
+        mutableStateOf(setLabels.filter { draftStore.hasDraft(exam.id, it) }.toSet())
+    }
+
     var showBulkPasteDialog by remember { mutableStateOf(false) }
+    var showUnsavedExitDialog by remember { mutableStateOf(false) }
     var editingTopicForQ by remember { mutableStateOf<Int?>(null) }
     var cancellingQ by remember { mutableStateOf<Int?>(null) }
 
-    LaunchedEffect(activeSet, existingKeys) {
+    // Hydrate once per set switch after Room keys finish loading.
+    // Never keyed on examEntity or background existingKeys emissions so unsaved edits are never wiped.
+    LaunchedEffect(exam.id, activeSet, keysLoaded) {
+        if (!keysLoaded) return@LaunchedEffect
         val found = existingKeys.firstOrNull { it.setCode == activeSet }
+        val savedAnswers = found?.let { JsonCodec.fromAnswersJson(it.answersJson) }.orEmpty()
+        val savedTopics = found?.let { JsonCodec.fromTopicTagsJson(it.topicTagsJson) }.orEmpty()
+        baselineAnswers = savedAnswers
+        baselineTopics = savedTopics
+
+        val draft = draftStore.loadDraft(exam.id, activeSet)
+        val draftHasChanges = draft != null && (draft.answers != savedAnswers || draft.topicTags != savedTopics)
         answersMap.clear()
         topicMap.clear()
-        if (found != null) {
-            answersMap.putAll(JsonCodec.fromAnswersJson(found.answersJson))
-            topicMap.putAll(JsonCodec.fromTopicTagsJson(found.topicTagsJson))
+        if (draftHasChanges && draft != null) {
+            answersMap.putAll(draft.answers)
+            topicMap.putAll(draft.topicTags)
+            restoredDraftBanner = true
+            draftSetCodes = draftSetCodes + activeSet
+        } else {
+            if (draft != null) {
+                draftStore.clearDraft(exam.id, activeSet)
+                draftSetCodes = draftSetCodes - activeSet
+            }
+            answersMap.putAll(savedAnswers)
+            topicMap.putAll(savedTopics)
+            restoredDraftBanner = false
+        }
+        hydratedForSet = activeSet
+    }
+
+    val currentAnswersSnapshot = answersMap.toMap()
+    val currentTopicsSnapshot = topicMap.toMap()
+    val hasUnsavedChanges = hydratedForSet == activeSet &&
+        (currentAnswersSnapshot != baselineAnswers || currentTopicsSnapshot != baselineTopics)
+
+    // Auto-persist unsaved edits on every change so accidental back/tab switch/kill never loses work.
+    LaunchedEffect(exam.id, activeSet, hydratedForSet, currentAnswersSnapshot, currentTopicsSnapshot) {
+        if (hydratedForSet != activeSet) return@LaunchedEffect
+        if (currentAnswersSnapshot != baselineAnswers || currentTopicsSnapshot != baselineTopics) {
+            draftStore.saveDraft(exam.id, activeSet, currentAnswersSnapshot, currentTopicsSnapshot)
+            if (activeSet !in draftSetCodes) draftSetCodes = draftSetCodes + activeSet
+        } else {
+            draftStore.clearDraft(exam.id, activeSet)
+            if (activeSet in draftSetCodes) draftSetCodes = draftSetCodes - activeSet
+            restoredDraftBanner = false
         }
     }
 
-    LaunchedEffect(scannedKeyAnswers) {
-        if (scannedKeyAnswers != null && scannedKeyAnswers.isNotEmpty()) {
+    LaunchedEffect(scannedKeyAnswers, hydratedForSet, activeSet) {
+        if (hydratedForSet == activeSet && scannedKeyAnswers != null && scannedKeyAnswers.isNotEmpty()) {
             answersMap.putAll(scannedKeyAnswers)
             onConsumeScannedKey()
         }
+    }
+
+    val handleBackAttempt = {
+        if (hasUnsavedChanges) {
+            showUnsavedExitDialog = true
+        } else {
+            onBack()
+        }
+    }
+
+    BackHandler(enabled = true) {
+        handleBackAttempt()
     }
 
     Column(
@@ -112,15 +184,22 @@ fun AnswerKeyScreen(
                 .padding(horizontal = 12.dp, vertical = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            IconButton(onClick = onBack) {
+            IconButton(onClick = handleBackAttempt) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text("Answer Key • Set $activeSet", fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Text("${answersMap.size} / ${exam.questionCount} answered", fontSize = 12.5.sp, color = ScanColors.MutedText)
+                Text(
+                    buildString {
+                        append("${answersMap.size} / ${exam.questionCount} answered")
+                        if (hasUnsavedChanges) append(" • Unsaved")
+                    },
+                    fontSize = 12.5.sp,
+                    color = if (hasUnsavedChanges) ScanColors.AmberWarn else ScanColors.MutedText
+                )
             }
             Button(
-                onClick = { onSaveKey(activeSet, answersMap.toMap(), topicMap.toMap()) },
+                onClick = { onSaveKey(activeSet, currentAnswersSnapshot, currentTopicsSnapshot) },
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = ScanColors.EmeraldPrimary,
@@ -144,10 +223,16 @@ fun AnswerKeyScreen(
             ) {
                 setLabels.forEach { setCode ->
                     val hasSaved = existingKeys.any { it.setCode == setCode && JsonCodec.fromAnswersJson(it.answersJson).isNotEmpty() }
+                    val hasDraft = setCode in draftSetCodes
+                    val suffix = when {
+                        hasDraft -> " •"
+                        hasSaved -> " ✓"
+                        else -> ""
+                    }
                     FilterChip(
                         selected = activeSet == setCode,
                         onClick = { activeSet = setCode },
-                        label = { Text("Set $setCode" + if (hasSaved) " ✓" else "") },
+                        label = { Text("Set $setCode$suffix") },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = ScanColors.SetPurple,
                             selectedLabelColor = Color.White
@@ -156,6 +241,46 @@ fun AnswerKeyScreen(
                 }
             }
             Spacer(Modifier.height(6.dp))
+        }
+
+        if (restoredDraftBanner && hasUnsavedChanges) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                shape = RoundedCornerShape(10.dp),
+                color = ScanColors.AmberWarnSoft,
+                border = BorderStroke(1.dp, ScanColors.AmberWarn.copy(alpha = 0.4f))
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        "Unsaved draft restored for Set $activeSet",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = ScanColors.InkText,
+                        modifier = Modifier.weight(1f)
+                    )
+                    TextButton(
+                        onClick = {
+                            draftStore.clearDraft(exam.id, activeSet)
+                            draftSetCodes = draftSetCodes - activeSet
+                            answersMap.clear()
+                            answersMap.putAll(baselineAnswers)
+                            topicMap.clear()
+                            topicMap.putAll(baselineTopics)
+                            restoredDraftBanner = false
+                        },
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+                    ) {
+                        Text("Discard", fontSize = 12.sp, color = ScanColors.WrongRed, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
         }
 
         // Action Bar: Scan Filled Sheet / Paste Text
@@ -194,7 +319,18 @@ fun AnswerKeyScreen(
             items(exam.questionCount, key = { it + 1 }) { zeroIdx ->
                 val qNum = zeroIdx + 1
                 val selectedOpt = answersMap[qNum]
-                val cancelMode = exam.cancelledQuestions[qNum]
+                val setCancel = exam.cancelledQuestionsBySet[activeSet]?.get(qNum)
+                val globalCancel = exam.cancelledQuestions[qNum]
+                val cancelMode = setCancel ?: globalCancel
+                val cancelScopeBadge = when {
+                    setCancel != null && setLabels.size > 1 ->
+                        if (setCancel == CancelMode.GIVE_TO_ALL) "Bonus $activeSet" else "Redist $activeSet"
+                    globalCancel != null && setLabels.size > 1 ->
+                        if (globalCancel == CancelMode.GIVE_TO_ALL) "Bonus All" else "Redist All"
+                    cancelMode != null ->
+                        if (cancelMode == CancelMode.GIVE_TO_ALL) "Bonus" else "Redist"
+                    else -> null
+                }
                 val topic = topicMap[qNum].orEmpty()
 
                 ScanCard(
@@ -206,9 +342,11 @@ fun AnswerKeyScreen(
                             .padding(horizontal = 12.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.width(46.dp)) {
+                        Column(modifier = Modifier.width(54.dp)) {
                             Text("Q$qNum", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = ScanColors.InkText)
-                            if (topic.isNotBlank()) {
+                            if (cancelScopeBadge != null) {
+                                Text(cancelScopeBadge, fontSize = 9.5.sp, color = ScanColors.AmberWarn, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            } else if (topic.isNotBlank()) {
                                 Text(topic, fontSize = 10.sp, color = ScanColors.EmeraldPrimary, maxLines = 1)
                             }
                         }
@@ -266,6 +404,79 @@ fun AnswerKeyScreen(
                 }
             }
         }
+    }
+
+    if (showUnsavedExitDialog) {
+        AlertDialog(
+            onDismissRequest = { showUnsavedExitDialog = false },
+            title = { Text("Unsaved Answer Key") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Set $activeSet has unsaved changes. Your draft is auto-saved — choose what to do:",
+                        fontSize = 13.5.sp,
+                        color = ScanColors.InkText
+                    )
+                    Surface(
+                        onClick = {
+                            showUnsavedExitDialog = false
+                            onSaveKey(activeSet, currentAnswersSnapshot, currentTopicsSnapshot)
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = ScanColors.EmeraldPrimary
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Icon(Icons.Rounded.Save, null, modifier = Modifier.size(16.dp), tint = Color.White)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Save & Exit", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                    Surface(
+                        onClick = {
+                            showUnsavedExitDialog = false
+                            onBack()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = ScanColors.EmeraldSoft
+                    ) {
+                        Text(
+                            "Keep Draft & Exit (continue later)",
+                            color = ScanColors.EmeraldPrimary,
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                    }
+                    Surface(
+                        onClick = {
+                            draftStore.clearDraft(exam.id, activeSet)
+                            draftSetCodes = draftSetCodes - activeSet
+                            showUnsavedExitDialog = false
+                            onBack()
+                        },
+                        shape = RoundedCornerShape(10.dp),
+                        color = ScanColors.WrongRedSoft
+                    ) {
+                        Text(
+                            "Discard Changes & Exit",
+                            color = ScanColors.WrongRed,
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showUnsavedExitDialog = false }) {
+                    Text("Stay & Edit")
+                }
+            }
+        )
     }
 
     if (showBulkPasteDialog) {
@@ -340,34 +551,106 @@ fun AnswerKeyScreen(
     }
 
     cancellingQ?.let { qNum ->
-        val currentCancel = exam.cancelledQuestions[qNum]
+        val setCancel = exam.cancelledQuestionsBySet[activeSet]?.get(qNum)
+        val globalCancel = exam.cancelledQuestions[qNum]
+        val isMultiSet = setLabels.size > 1
+        val targetScope: String? = if (isMultiSet) activeSet else null
+
         AlertDialog(
             onDismissRequest = { cancellingQ = null },
-            title = { Text("Cancel Defective Q$qNum") },
+            title = {
+                Text(if (isMultiSet) "Bonus / Cancel Q$qNum (Set $activeSet)" else "Cancel Defective Q$qNum")
+            },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text("If a printed question is faulty, choose how marks should be handled:", fontSize = 13.sp)
+                    Text(
+                        if (isMultiSet) {
+                            when {
+                                globalCancel != null -> "Currently applied to ALL sets. Restore ALL sets first if you want bonus marks for Set $activeSet only."
+                                setCancel != null -> "Currently applied to Set $activeSet only. Other sets are unaffected."
+                                else -> "Choose whether bonus/cancel marks apply to Set $activeSet only or to all sets:"
+                            }
+                        } else {
+                            "If a printed question is faulty, choose how marks should be handled:"
+                        },
+                        fontSize = 13.sp
+                    )
                     Surface(
-                        onClick = { onToggleCancelQuestion(qNum, CancelMode.GIVE_TO_ALL); cancellingQ = null },
+                        onClick = { onToggleCancelQuestion(qNum, CancelMode.GIVE_TO_ALL, targetScope); cancellingQ = null },
                         shape = RoundedCornerShape(10.dp),
-                        color = if (currentCancel == CancelMode.GIVE_TO_ALL) ScanColors.EmeraldSoft else ScanColors.SoftSurface
+                        color = if (setCancel == CancelMode.GIVE_TO_ALL || (!isMultiSet && globalCancel == CancelMode.GIVE_TO_ALL)) ScanColors.EmeraldSoft else ScanColors.SoftSurface
                     ) {
-                        Text("Give full marks to all students", modifier = Modifier.fillMaxWidth().padding(12.dp), fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (isMultiSet) "Give full marks to Set $activeSet only" else "Give full marks to all students",
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
                     Surface(
-                        onClick = { onToggleCancelQuestion(qNum, CancelMode.REDISTRIBUTE); cancellingQ = null },
+                        onClick = { onToggleCancelQuestion(qNum, CancelMode.REDISTRIBUTE, targetScope); cancellingQ = null },
                         shape = RoundedCornerShape(10.dp),
-                        color = if (currentCancel == CancelMode.REDISTRIBUTE) ScanColors.EmeraldSoft else ScanColors.SoftSurface
+                        color = if (setCancel == CancelMode.REDISTRIBUTE || (!isMultiSet && globalCancel == CancelMode.REDISTRIBUTE)) ScanColors.EmeraldSoft else ScanColors.SoftSurface
                     ) {
-                        Text("Redistribute marks across remaining questions", modifier = Modifier.fillMaxWidth().padding(12.dp), fontWeight = FontWeight.SemiBold)
+                        Text(
+                            if (isMultiSet) "Redistribute marks in Set $activeSet only" else "Redistribute marks across remaining questions",
+                            modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            fontWeight = FontWeight.SemiBold
+                        )
                     }
-                    if (currentCancel != null) {
+                    if (isMultiSet) {
                         Surface(
-                            onClick = { onToggleCancelQuestion(qNum, null); cancellingQ = null },
+                            onClick = { onToggleCancelQuestion(qNum, CancelMode.GIVE_TO_ALL, null); cancellingQ = null },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (globalCancel == CancelMode.GIVE_TO_ALL) ScanColors.EmeraldSoft else ScanColors.SoftSurface
+                        ) {
+                            Text(
+                                "Give full marks to ALL sets",
+                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                fontSize = 13.sp,
+                                color = ScanColors.MutedText,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        Surface(
+                            onClick = { onToggleCancelQuestion(qNum, CancelMode.REDISTRIBUTE, null); cancellingQ = null },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (globalCancel == CancelMode.REDISTRIBUTE) ScanColors.EmeraldSoft else ScanColors.SoftSurface
+                        ) {
+                            Text(
+                                "Redistribute marks in ALL sets",
+                                modifier = Modifier.fillMaxWidth().padding(10.dp),
+                                fontSize = 13.sp,
+                                color = ScanColors.MutedText,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                    if (setCancel != null && isMultiSet) {
+                        Surface(
+                            onClick = { onToggleCancelQuestion(qNum, null, activeSet); cancellingQ = null },
                             shape = RoundedCornerShape(10.dp),
                             color = ScanColors.WrongRedSoft
                         ) {
-                            Text("Restore Q$qNum to normal grading", color = ScanColors.WrongRed, modifier = Modifier.fillMaxWidth().padding(12.dp), fontWeight = FontWeight.SemiBold)
+                            Text(
+                                "Restore Q$qNum for Set $activeSet",
+                                color = ScanColors.WrongRed,
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                    if (globalCancel != null) {
+                        Surface(
+                            onClick = { onToggleCancelQuestion(qNum, null, null); cancellingQ = null },
+                            shape = RoundedCornerShape(10.dp),
+                            color = ScanColors.WrongRedSoft
+                        ) {
+                            Text(
+                                if (isMultiSet) "Restore Q$qNum for ALL sets" else "Restore Q$qNum to normal grading",
+                                color = ScanColors.WrongRed,
+                                modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
                 }

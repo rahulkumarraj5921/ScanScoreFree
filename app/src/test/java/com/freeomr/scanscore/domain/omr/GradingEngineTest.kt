@@ -1,5 +1,7 @@
 package com.freeomr.scanscore.domain.omr
 
+import com.freeomr.scanscore.data.local.AnswerKeyDraftStore
+import com.freeomr.scanscore.data.local.JsonCodec
 import com.freeomr.scanscore.domain.model.CancelMode
 import com.freeomr.scanscore.domain.model.ExamConfig
 import com.freeomr.scanscore.domain.model.ExamSection
@@ -121,5 +123,119 @@ class GradingEngineTest {
         assertEquals(0.0, summary.lowestScore, 0.01)
         assertEquals(50, summary.itemDiagnostics.size)
         assertEquals(2, summary.topicMastery.size)
+    }
+
+    @Test
+    fun `per-set GIVE_TO_ALL bonus only awards marks to the defective set`() {
+        val exam = ExamConfig(
+            title = "4-Set Test",
+            subject = "Science",
+            questionCount = 4,
+            setCount = 4,
+            markingScheme = MarkingScheme(positiveMarks = 2.0, negativeMarks = 0.5),
+            cancelledQuestionsBySet = mapOf(
+                "B" to mapOf(2 to CancelMode.GIVE_TO_ALL)
+            )
+        )
+        val key = mapOf(1 to 0, 2 to 1, 3 to 2, 4 to 3)
+        // Student marks Q2 WRONG (option 3 instead of 1); Q1, Q3, Q4 correct
+        val marked = mapOf(1 to listOf(0), 2 to listOf(3), 3 to listOf(2), 4 to listOf(3))
+
+        val resA = GradingEngine.grade(exam, key, marked, setCode = "A")
+        val resB = GradingEngine.grade(exam, key, marked, setCode = "B")
+        val resC = GradingEngine.grade(exam, key, marked, setCode = "C")
+        val resD = GradingEngine.grade(exam, key, marked, setCode = "D")
+
+        assertEquals(5.5, resA.totalScore, 0.001)
+        assertEquals(0, resA.cancelledAwardedCount)
+        assertEquals(QuestionEvalStatus.WRONG, resA.evaluations[1].status)
+
+        assertEquals(8.0, resB.totalScore, 0.001)
+        assertEquals(1, resB.cancelledAwardedCount)
+        assertEquals(QuestionEvalStatus.CANCELLED_AWARDED, resB.evaluations[1].status)
+
+        assertEquals(5.5, resC.totalScore, 0.001)
+        assertEquals(0, resC.cancelledAwardedCount)
+        assertEquals(5.5, resD.totalScore, 0.001)
+        assertEquals(0, resD.cancelledAwardedCount)
+    }
+
+    @Test
+    fun `per-set REDISTRIBUTE and streaming analytics isolate bonus marks per set`() {
+        val exam = ExamConfig(
+            title = "4-Set Redistribute",
+            subject = "Math",
+            questionCount = 4,
+            setCount = 4,
+            markingScheme = MarkingScheme(positiveMarks = 1.0, negativeMarks = 0.0),
+            cancelledQuestionsBySet = mapOf(
+                "B" to mapOf(4 to CancelMode.REDISTRIBUTE)
+            )
+        )
+        val key = mapOf(1 to 0, 2 to 0, 3 to 0, 4 to 0)
+        // 3 correct (Q1-Q3), Q4 wrong -> Set A = 3.0; Set B redistributes Q4 (+1/3 each to Q1-Q3) = 4.0
+        val marked = mapOf(1 to listOf(0), 2 to listOf(0), 3 to listOf(0), 4 to listOf(1))
+
+        val resA = GradingEngine.grade(exam, key, marked, setCode = "A")
+        val resB = GradingEngine.grade(exam, key, marked, setCode = "B")
+        assertEquals(3.0, resA.totalScore, 0.001)
+        assertEquals(4.0, resB.totalScore, 0.001)
+
+        val keysBySet = mapOf(
+            "A" to (key to emptyMap<Int, String>()),
+            "B" to (key to emptyMap<Int, String>())
+        )
+        val summary = GradingEngine.computeClassAnalysisStreaming(
+            exam = exam,
+            scans = listOf(
+                GradingEngine.StreamingScanInput(detectedSetCode = "A", markedAnswers = marked),
+                GradingEngine.StreamingScanInput(detectedSetCode = "B", markedAnswers = marked)
+            ),
+            keysBySet = keysBySet
+        )
+        assertEquals(3.5, summary.averageScore, 0.001)
+        assertEquals(4.0, summary.highestScore, 0.001)
+        assertEquals(3.0, summary.lowestScore, 0.001)
+        assertEquals(true, summary.itemDiagnostics[3].isCancelled)
+        assertEquals(false, summary.itemDiagnostics[0].isCancelled)
+    }
+
+    @Test
+    fun `JsonCodec preserves legacy flat cancelled JSON and round-trips per-set bonus rules`() {
+        val legacyJson = """{"2":"GIVE_TO_ALL","5":"REDISTRIBUTE"}"""
+        val (legacyGlobal, legacySets) = JsonCodec.fromCancelledConfigJson(legacyJson)
+        assertEquals(mapOf(2 to CancelMode.GIVE_TO_ALL, 5 to CancelMode.REDISTRIBUTE), legacyGlobal)
+        assertEquals(emptyMap<String, Map<Int, CancelMode>>(), legacySets)
+
+        val encoded = JsonCodec.toCancelledConfigJson(
+            globalMap = mapOf(1 to CancelMode.GIVE_TO_ALL),
+            bySetMap = mapOf(
+                "b" to mapOf(12 to CancelMode.GIVE_TO_ALL),
+                "D" to mapOf(7 to CancelMode.REDISTRIBUTE)
+            )
+        )
+        val (decodedGlobal, decodedSets) = JsonCodec.fromCancelledConfigJson(encoded)
+        assertEquals(mapOf(1 to CancelMode.GIVE_TO_ALL), decodedGlobal)
+        assertEquals(
+            mapOf(
+                "B" to mapOf(12 to CancelMode.GIVE_TO_ALL),
+                "D" to mapOf(7 to CancelMode.REDISTRIBUTE)
+            ),
+            decodedSets
+        )
+    }
+
+    @Test
+    fun `AnswerKeyDraftStore encodes and decodes unsaved answers and topic tags cleanly`() {
+        val raw = AnswerKeyDraftStore.encodeDraftJson(
+            answers = mapOf(1 to 0, 15 to 2, 50 to 3),
+            topicTags = mapOf(1 to "Optics", 15 to "   ", 50 to "Mechanics"),
+            updatedAt = 123456L
+        )
+        val decoded = AnswerKeyDraftStore.decodeDraftJson(raw)
+        assertEquals(mapOf(1 to 0, 15 to 2, 50 to 3), decoded?.answers)
+        assertEquals(mapOf(1 to "Optics", 50 to "Mechanics"), decoded?.topicTags)
+        assertEquals(123456L, decoded?.updatedAt)
+        assertEquals(null, AnswerKeyDraftStore.decodeDraftJson("{broken"))
     }
 }

@@ -632,7 +632,7 @@ object ReportPdfGenerator {
                     val cRect = RectF(cx, y, cx + cellW, y + cellH - 2f)
                     val marked = markedMap[q].orEmpty()
                     val keyOpt = answerKey[q]
-                    val cancelled = exam.cancelledQuestions[q]
+                    val cancelled = exam.cancelledQuestionsForSet(scan.detectedSetCode)[q]
                     val style = when {
                         cancelled == CancelMode.GIVE_TO_ALL || cancelled == CancelMode.REDISTRIBUTE ->
                             ResponseCellStyle(Color.rgb(224, 242, 254), Color.rgb(125, 211, 252), Color.rgb(3, 105, 161), "*")

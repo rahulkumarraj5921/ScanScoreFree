@@ -97,6 +97,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.freeomr.scanscore.data.export.ReportOptions
+import com.freeomr.scanscore.data.local.AnswerKeyDraftStore
 import com.freeomr.scanscore.data.local.ExamEntity
 import com.freeomr.scanscore.data.scanner.HardwareScanCoordinator
 import com.freeomr.scanscore.data.security.BiometricHelper
@@ -609,7 +610,9 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                 ) { entry ->
                     val examId = entry.arguments?.getLong("examId") ?: 0L
                     val examEntity by vm.observeExam(examId).collectAsStateWithLifecycle(initialValue = null)
-                    val keys by vm.observeAnswerKeys(examId).collectAsStateWithLifecycle(initialValue = emptyList())
+                    val keysState by vm.observeAnswerKeys(examId).collectAsStateWithLifecycle(initialValue = null)
+                    val keys = keysState.orEmpty()
+                    val keysLoaded = keysState != null
                     if (lockConfig.enabled && !isSessionUnlocked) {
                         Box(
                             modifier = Modifier
@@ -652,6 +655,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                             AnswerKeyScreen(
                                 examEntity = exam,
                                 existingKeys = keys,
+                                keysLoaded = keysLoaded,
                                 scannedKeyAnswers = scannedKeyHolder,
                                 onConsumeScannedKey = { vm.consumeScannedKeyAnswers() },
                                 onBack = { safePopBackStack() },
@@ -663,9 +667,12 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                                         navController.navigate(Routes.scanner(examId, keyMode = true))
                                     }
                                 },
-                                onToggleCancelQuestion = { qNum, mode -> vm.toggleCancelQuestion(examId, qNum, mode) },
+                                onToggleCancelQuestion = { qNum, mode, setCode ->
+                                    vm.toggleCancelQuestion(examId, qNum, mode, setCode)
+                                },
                                 onSaveKey = { setCode, ans, topics ->
                                     vm.saveAnswerKey(examId, setCode, ans, topics) {
+                                        AnswerKeyDraftStore(context).clearDraft(examId, setCode)
                                         safePopBackStack()
                                     }
                                 }

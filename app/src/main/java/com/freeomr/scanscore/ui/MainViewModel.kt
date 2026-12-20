@@ -190,13 +190,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _scannedKeyHolder.value = null
     }
 
-    fun toggleCancelQuestion(examId: Long, questionNumber: Int, mode: CancelMode?) {
+    fun toggleCancelQuestion(
+        examId: Long,
+        questionNumber: Int,
+        mode: CancelMode?,
+        setCode: String? = null
+    ) {
         viewModelScope.launch(safeHandler) {
-            repository.updateQuestionCancellation(examId, questionNumber, mode)
+            repository.updateQuestionCancellation(examId, questionNumber, mode, setCode)
+            val scopeLabel = setCode?.trim()?.uppercase()?.takeIf { it.isNotBlank() }?.let { "Set $it" } ?: "All sets"
             _statusMessage.value = if (mode == null) {
-                "Q$questionNumber restored"
+                "Q$questionNumber restored ($scopeLabel)"
             } else {
-                "Q$questionNumber marked cancelled (${mode.name.lowercase().replace('_', ' ')})"
+                "Q$questionNumber bonus/cancelled ($scopeLabel • ${mode.name.lowercase().replace('_', ' ')})"
             }
         }
     }

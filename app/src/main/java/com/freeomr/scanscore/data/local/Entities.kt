@@ -14,6 +14,8 @@ import com.freeomr.scanscore.domain.model.McqQuestion
 import com.freeomr.scanscore.domain.model.SectionScore
 import com.freeomr.scanscore.domain.model.TopicScore
 import com.google.gson.Gson
+import com.google.gson.JsonObject
+import com.google.gson.JsonParser
 import com.google.gson.reflect.TypeToken
 
 object JsonCodec {
@@ -25,11 +27,81 @@ object JsonCodec {
             gson.fromJson<List<ExamSection>>(json, object : TypeToken<List<ExamSection>>() {}.type)
         }.getOrNull() ?: emptyList()
 
-    fun toCancelledJson(map: Map<Int, CancelMode>): String = gson.toJson(map)
-    fun fromCancelledJson(json: String): Map<Int, CancelMode> =
-        runCatching {
-            gson.fromJson<Map<Int, CancelMode>>(json, object : TypeToken<Map<Int, CancelMode>>() {}.type)
-        }.getOrNull() ?: emptyMap()
+    private fun cancelMapToJsonObject(map: Map<Int, CancelMode>): JsonObject {
+        val obj = JsonObject()
+        map.toSortedMap().forEach { (q, mode) ->
+            obj.addProperty(q.toString(), mode.name)
+        }
+        return obj
+    }
+
+    private fun parseCancelMapObject(obj: JsonObject): Map<Int, CancelMode> {
+        val out = LinkedHashMap<Int, CancelMode>()
+        for ((k, v) in obj.entrySet()) {
+            val q = k.toIntOrNull() ?: continue
+            val modeName = runCatching { v.asString }.getOrNull() ?: continue
+            val mode = runCatching { CancelMode.valueOf(modeName) }.getOrNull() ?: continue
+            out[q] = mode
+        }
+        return out
+    }
+
+    fun toCancelledConfigJson(
+        globalMap: Map<Int, CancelMode>,
+        bySetMap: Map<String, Map<Int, CancelMode>>
+    ): String {
+        val nonEmptySets = bySetMap
+            .mapKeys { it.key.trim().uppercase() }
+            .filter { (k, v) -> k.isNotBlank() && v.isNotEmpty() }
+        if (nonEmptySets.isEmpty()) {
+            return cancelMapToJsonObject(globalMap).toString()
+        }
+        val root = JsonObject()
+        root.add("global", cancelMapToJsonObject(globalMap))
+        val setsObj = JsonObject()
+        nonEmptySets.toSortedMap().forEach { (setCode, qMap) ->
+            setsObj.add(setCode, cancelMapToJsonObject(qMap))
+        }
+        root.add("sets", setsObj)
+        return root.toString()
+    }
+
+    fun fromCancelledConfigJson(json: String): Pair<Map<Int, CancelMode>, Map<String, Map<Int, CancelMode>>> {
+        val emptyResult: Pair<Map<Int, CancelMode>, Map<String, Map<Int, CancelMode>>> =
+            emptyMap<Int, CancelMode>() to emptyMap()
+        if (json.isBlank()) return emptyResult
+        return runCatching<Pair<Map<Int, CancelMode>, Map<String, Map<Int, CancelMode>>>> {
+            val root = JsonParser.parseString(json)
+            if (!root.isJsonObject) return@runCatching emptyResult
+            val obj = root.asJsonObject
+            val hasEnvelope = (obj.has("global") && obj.get("global").isJsonObject) ||
+                (obj.has("sets") && obj.get("sets").isJsonObject)
+            if (hasEnvelope) {
+                val globalMap = obj.get("global")
+                    ?.takeIf { it.isJsonObject }
+                    ?.asJsonObject
+                    ?.let(::parseCancelMapObject)
+                    .orEmpty()
+                val bySet = LinkedHashMap<String, Map<Int, CancelMode>>()
+                val setsObj = obj.get("sets")?.takeIf { it.isJsonObject }?.asJsonObject
+                setsObj?.entrySet()?.forEach { (rawSet, elem) ->
+                    if (elem.isJsonObject) {
+                        val setCode = rawSet.trim().uppercase()
+                        val parsed = parseCancelMapObject(elem.asJsonObject)
+                        if (setCode.isNotBlank() && parsed.isNotEmpty()) {
+                            bySet[setCode] = parsed
+                        }
+                    }
+                }
+                globalMap to (bySet as Map<String, Map<Int, CancelMode>>)
+            } else {
+                parseCancelMapObject(obj) to emptyMap()
+            }
+        }.getOrNull() ?: emptyResult
+    }
+
+    fun toCancelledJson(map: Map<Int, CancelMode>): String = toCancelledConfigJson(map, emptyMap())
+    fun fromCancelledJson(json: String): Map<Int, CancelMode> = fromCancelledConfigJson(json).first
 
     fun toAnswersJson(map: Map<Int, Int>): String = gson.toJson(map)
     fun fromAnswersJson(json: String): Map<Int, Int> =
@@ -109,28 +181,32 @@ data class ExamEntity(
     val passPercentage: Double = 40.0,
     val createdAt: Long = System.currentTimeMillis()
 ) {
-    fun toDomain(): ExamConfig = ExamConfig(
-        id = id,
-        workspaceId = workspaceId,
-        title = title,
-        subject = subject,
-        className = className,
-        questionCount = questionCount,
-        optionCount = optionCount,
-        setCount = setCount,
-        rollDigits = rollDigits,
-        markingScheme = MarkingScheme(
-            positiveMarks = positiveMarks,
-            negativeMarks = negativeMarks,
-            unattemptedMarks = unattemptedMarks,
-            multiMarkCountsAsWrong = multiMarkCountsAsWrong,
-            optionEUnattemptedRule = optionEUnattemptedRule
-        ),
-        sections = JsonCodec.fromSectionsJson(sectionsJson),
-        cancelledQuestions = JsonCodec.fromCancelledJson(cancelledQuestionsJson),
-        passPercentage = passPercentage,
-        createdAt = createdAt
-    )
+    fun toDomain(): ExamConfig {
+        val (globalCancelled, bySetCancelled) = JsonCodec.fromCancelledConfigJson(cancelledQuestionsJson)
+        return ExamConfig(
+            id = id,
+            workspaceId = workspaceId,
+            title = title,
+            subject = subject,
+            className = className,
+            questionCount = questionCount,
+            optionCount = optionCount,
+            setCount = setCount,
+            rollDigits = rollDigits,
+            markingScheme = MarkingScheme(
+                positiveMarks = positiveMarks,
+                negativeMarks = negativeMarks,
+                unattemptedMarks = unattemptedMarks,
+                multiMarkCountsAsWrong = multiMarkCountsAsWrong,
+                optionEUnattemptedRule = optionEUnattemptedRule
+            ),
+            sections = JsonCodec.fromSectionsJson(sectionsJson),
+            cancelledQuestions = globalCancelled,
+            cancelledQuestionsBySet = bySetCancelled,
+            passPercentage = passPercentage,
+            createdAt = createdAt
+        )
+    }
 
     companion object {
         fun fromDomain(config: ExamConfig): ExamEntity = ExamEntity(
@@ -149,7 +225,10 @@ data class ExamEntity(
             multiMarkCountsAsWrong = config.markingScheme.multiMarkCountsAsWrong,
             optionEUnattemptedRule = config.markingScheme.optionEUnattemptedRule,
             sectionsJson = JsonCodec.toSectionsJson(config.sections),
-            cancelledQuestionsJson = JsonCodec.toCancelledJson(config.cancelledQuestions),
+            cancelledQuestionsJson = JsonCodec.toCancelledConfigJson(
+                config.cancelledQuestions,
+                config.cancelledQuestionsBySet
+            ),
             passPercentage = config.passPercentage,
             createdAt = config.createdAt
         )

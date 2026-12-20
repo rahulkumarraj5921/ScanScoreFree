@@ -24,8 +24,10 @@ object GradingEngine {
         exam: ExamConfig,
         answerKey: Map<Int, Int>,
         markedAnswers: Map<Int, List<Int>>,
-        topicTags: Map<Int, String> = emptyMap()
+        topicTags: Map<Int, String> = emptyMap(),
+        setCode: String? = null
     ): GradedResult {
+        val activeCancelled = if (setCode != null) exam.cancelledQuestionsForSet(setCode) else exam.cancelledQuestions
         val scheme = exam.markingScheme
         val sections = exam.sections.ifEmpty {
             listOf(
@@ -59,7 +61,7 @@ object GradingEngine {
             questionPosMarks[q] = pos
             questionNegMarks[q] = neg
             baseTotalMax += pos
-            val cancelMode = exam.cancelledQuestions[q]
+            val cancelMode = activeCancelled[q]
             if (cancelMode == CancelMode.REDISTRIBUTE) {
                 cancelledRedistributePool += pos
             } else if (cancelMode == null) {
@@ -85,7 +87,7 @@ object GradingEngine {
                 ?: sec.subjectTag.ifBlank { sec.name }
             val marked = markedAnswers[q] ?: emptyList()
             val correctOpt = answerKey[q]
-            val cancelMode = exam.cancelledQuestions[q]
+            val cancelMode = activeCancelled[q]
             val effectivePos = questionPosMarks[q] + bonusPerActiveQuestion
             val neg = questionNegMarks[q]
 
@@ -268,7 +270,7 @@ object GradingEngine {
                 skippedCount = skp,
                 optionCounts = optCounts.toList(),
                 accuracyPercent = roundScore(acc),
-                isCancelled = exam.cancelledQuestions.containsKey(q)
+                isCancelled = exam.isQuestionCancelledInAnySet(q)
             )
         }
 
@@ -360,8 +362,6 @@ object GradingEngine {
         val qNeg = DoubleArray(exam.questionCount + 1)
         val qSecName = Array(exam.questionCount + 1) { exam.subject.ifBlank { "General" } }
         var baseMax = 0.0
-        var cancelledPool = 0.0
-        var activeCount = 0
         for (q in 1..exam.questionCount) {
             val sec = sections.firstOrNull { q in it.startQuestion..it.endQuestion } ?: sections.first()
             val pos = sec.positiveMarks ?: scheme.positiveMarks
@@ -370,12 +370,25 @@ object GradingEngine {
             qNeg[q] = neg
             qSecName[q] = sec.subjectTag.ifBlank { sec.name }
             baseMax += pos
-            val cancel = exam.cancelledQuestions[q]
-            if (cancel == CancelMode.REDISTRIBUTE) cancelledPool += pos
-            else if (cancel == null) activeCount++
         }
-        val bonusPerActive = if (cancelledPool > 0.0 && activeCount > 0) cancelledPool / activeCount else 0.0
         val maxScore = baseMax.coerceAtLeast(0.0)
+        // Per-set cancellation cache (at most 10 sets) avoids allocating anything inside the 10,000-student loop
+        val setCancelCache = HashMap<String, Pair<Map<Int, CancelMode>, Double>>()
+        fun cancelConfigForSet(rawSetCode: String): Pair<Map<Int, CancelMode>, Double> {
+            val key = rawSetCode.trim().uppercase().ifBlank { "A" }
+            return setCancelCache.getOrPut(key) {
+                val active = exam.cancelledQuestionsForSet(key)
+                var pool = 0.0
+                var activeNonCancelled = 0
+                for (q in 1..exam.questionCount) {
+                    val c = active[q]
+                    if (c == CancelMode.REDISTRIBUTE) pool += qPos[q]
+                    else if (c == null) activeNonCancelled++
+                }
+                val bonus = if (pool > 0.0 && activeNonCancelled > 0) pool / activeNonCancelled else 0.0
+                active to bonus
+            }
+        }
 
         val n = scans.size
         val scores = DoubleArray(n)
@@ -398,6 +411,7 @@ object GradingEngine {
             val pair = keysBySet[s.detectedSetCode] ?: fallbackPair
             val key = pair.first
             val topics = pair.second
+            val (activeCancelled, bonusPerActive) = cancelConfigForSet(s.detectedSetCode)
 
             var studentScore = 0.0
             for (q in 1..exam.questionCount) {
@@ -411,7 +425,7 @@ object GradingEngine {
                     }
                 }
                 val correctOpt = key[q]
-                val cancelMode = exam.cancelledQuestions[q]
+                val cancelMode = activeCancelled[q]
                 val topicName = topics[q]?.ifBlank { qSecName[q] } ?: qSecName[q]
                 val acc = topicAccMap.getOrPut(topicName) { TopicAccumulator() }
                 acc.total++
@@ -480,7 +494,7 @@ object GradingEngine {
                 skippedCount = qSkipped[q],
                 optionCounts = opts,
                 accuracyPercent = roundScore((qCorrect[q].toDouble() / n) * 100.0),
-                isCancelled = exam.cancelledQuestions.containsKey(q)
+                isCancelled = exam.isQuestionCancelledInAnySet(q)
             )
         }
 

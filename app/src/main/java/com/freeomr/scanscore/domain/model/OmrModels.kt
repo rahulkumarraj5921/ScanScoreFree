@@ -151,6 +151,7 @@ data class ExamConfig(
     val markingScheme: MarkingScheme = MarkingScheme(),
     val sections: List<ExamSection> = emptyList(),
     val cancelledQuestions: Map<Int, CancelMode> = emptyMap(),
+    val cancelledQuestionsBySet: Map<String, Map<Int, CancelMode>> = emptyMap(),
     val passPercentage: Double = 40.0,
     val createdAt: Long = System.currentTimeMillis()
 ) {
@@ -164,6 +165,21 @@ data class ExamConfig(
     fun setLabels(): List<String> = (0 until setCount.coerceIn(1, 10)).map {
         ('A' + it).toString()
     }
+
+    fun cancelledQuestionsForSet(setCode: String): Map<Int, CancelMode> {
+        val normalized = setCode.trim().uppercase().ifBlank { "A" }
+        val setSpecific = cancelledQuestionsBySet[normalized].orEmpty()
+        if (cancelledQuestions.isEmpty()) return setSpecific
+        if (setSpecific.isEmpty()) return cancelledQuestions
+        val merged = LinkedHashMap<Int, CancelMode>(cancelledQuestions.size + setSpecific.size)
+        merged.putAll(cancelledQuestions)
+        merged.putAll(setSpecific)
+        return merged
+    }
+
+    fun isQuestionCancelledInAnySet(questionNumber: Int): Boolean =
+        cancelledQuestions.containsKey(questionNumber) ||
+            cancelledQuestionsBySet.values.any { it.containsKey(questionNumber) }
 }
 
 data class NormalizedPoint(

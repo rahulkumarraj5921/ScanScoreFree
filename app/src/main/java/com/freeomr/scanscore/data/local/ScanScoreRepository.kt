@@ -219,12 +219,32 @@ class ScanScoreRepository(
     suspend fun updateQuestionCancellation(
         examId: Long,
         questionNumber: Int,
-        mode: CancelMode?
+        mode: CancelMode?,
+        setCode: String? = null
     ) = withContext(Dispatchers.IO) {
         val exam = db.examDao().getById(examId)?.toDomain() ?: return@withContext
-        val updated = exam.cancelledQuestions.toMutableMap()
-        if (mode == null) updated.remove(questionNumber) else updated[questionNumber] = mode
-        db.examDao().update(ExamEntity.fromDomain(exam.copy(cancelledQuestions = updated)))
+        val normalizedSet = setCode?.trim()?.uppercase()?.takeIf { it.isNotBlank() }
+        val updatedExam = if (normalizedSet == null) {
+            val globalUpdated = exam.cancelledQuestions.toMutableMap()
+            if (mode == null) globalUpdated.remove(questionNumber) else globalUpdated[questionNumber] = mode
+            // Clear stale per-set override for this question so "All sets" / global restore wins cleanly
+            val setsUpdated = LinkedHashMap<String, Map<Int, CancelMode>>()
+            exam.cancelledQuestionsBySet.forEach { (sc, qMap) ->
+                val filtered = qMap.filterKeys { it != questionNumber }
+                if (filtered.isNotEmpty()) setsUpdated[sc] = filtered
+            }
+            exam.copy(
+                cancelledQuestions = globalUpdated,
+                cancelledQuestionsBySet = setsUpdated
+            )
+        } else {
+            val setsUpdated = exam.cancelledQuestionsBySet.toMutableMap()
+            val currentSetMap = setsUpdated[normalizedSet].orEmpty().toMutableMap()
+            if (mode == null) currentSetMap.remove(questionNumber) else currentSetMap[questionNumber] = mode
+            if (currentSetMap.isEmpty()) setsUpdated.remove(normalizedSet) else setsUpdated[normalizedSet] = currentSetMap
+            exam.copy(cancelledQuestionsBySet = setsUpdated)
+        }
+        db.examDao().update(ExamEntity.fromDomain(updatedExam))
         regradeAllScansForExam(examId)
     }
 
@@ -319,7 +339,8 @@ class ScanScoreRepository(
             exam = exam,
             answerKey = answerKey,
             markedAnswers = markedMap,
-            topicTags = topicTags
+            topicTags = topicTags,
+            setCode = setCode
         )
 
         val matchedStudent = findStudentMatchingRoll(
@@ -387,7 +408,8 @@ class ScanScoreRepository(
             exam = exam,
             answerKey = answerKey,
             markedAnswers = marked,
-            topicTags = topicTags
+            topicTags = topicTags,
+            setCode = setCode
         )
 
         return current.copy(
@@ -457,7 +479,7 @@ class ScanScoreRepository(
             val answerKey = if (keyEntity === exactEntity) exactAns else keyEntity?.let { JsonCodec.fromAnswersJson(it.answersJson) } ?: emptyMap()
             val topicTags = keyEntity?.let { JsonCodec.fromTopicTagsJson(it.topicTagsJson) } ?: emptyMap()
             val marked = JsonCodec.fromMarkedOptionsJson(scan.markedOptionsJson)
-            val graded = GradingEngine.grade(exam, answerKey, marked, topicTags)
+            val graded = GradingEngine.grade(exam, answerKey, marked, topicTags, setCode = scan.detectedSetCode)
 
             updatedList.add(
                 scan.copy(

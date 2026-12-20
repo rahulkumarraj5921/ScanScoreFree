@@ -548,7 +548,10 @@ fun ScannerScreen(
                             lastAnalyzedAtMs.set(nowFrame)
                             try {
                                 val frameData = if (imageProxy.format == ImageFormat.YUV_420_888) {
-                                    extractRotatedLumaArgbFromImageProxy(imageProxy, targetShort = 320)
+                                    extractRotatedLumaArgbFromImageProxy(
+                                        imageProxy,
+                                        targetShort = if (isHalfSheet) 320 else 440
+                                    )
                                 } else {
                                     val bmp = imageProxyToRotatedBitmap(imageProxy, maxDim = 480)
                                     if (bmp != null) {

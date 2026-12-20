@@ -69,8 +69,10 @@ import com.freeomr.scanscore.data.local.AnswerKeyEntity
 import com.freeomr.scanscore.data.local.ExamEntity
 import com.freeomr.scanscore.data.local.JsonCodec
 import com.freeomr.scanscore.data.local.ScanResultEntity
+import com.freeomr.scanscore.domain.model.NormalizedPoint
 import com.freeomr.scanscore.domain.omr.GradingEngine
 import com.freeomr.scanscore.domain.omr.OmrTemplateGeometry
+import com.freeomr.scanscore.domain.omr.OmrVisionEngine
 import com.freeomr.scanscore.ui.components.ScanCard
 import com.freeomr.scanscore.ui.components.StatusPill
 import com.freeomr.scanscore.ui.theme.ScanColors
@@ -126,6 +128,30 @@ fun ScanResultScreen(
                 }.getOrNull()
             }
         } else null
+    }
+
+    val calibratedRowOffsets by produceState<List<NormalizedPoint>>(
+        initialValue = emptyList(),
+        key1 = warpedBitmap,
+        key2 = exam.questionCount
+    ) {
+        val bmp = warpedBitmap?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+        value = if (bmp != null) {
+            withContext(Dispatchers.Default) {
+                try {
+                    val w = bmp.width
+                    val h = bmp.height
+                    val px = IntArray(w * h)
+                    bmp.getPixels(px, 0, w, 0, 0, w, h)
+                    OmrVisionEngine.calibrateQuestionRowOffsets(px, w, h, exam.toTemplateSpec())
+                } catch (_: OutOfMemoryError) {
+                    System.gc()
+                    emptyList()
+                } catch (_: Throwable) {
+                    emptyList()
+                }
+            }
+        } else emptyList()
     }
 
     var showRollEditDialog by remember { mutableStateOf(false) }
@@ -296,33 +322,36 @@ fun ScanResultScreen(
                                         val marked = markedMap[row.questionNumber].orEmpty()
                                         val correct = activeKey[row.questionNumber]
                                         val isDoubt = row.questionNumber in doubtfulSet
+                                        val rowOff = calibratedRowOffsets.getOrNull(row.questionNumber - 1)
+                                        val offX = rowOff?.x ?: 0f
+                                        val offY = rowOff?.y ?: 0f
 
                                         row.bubbles.forEachIndexed { optIdx, slot ->
-                                            val cx = slot.cx * size.width
-                                            val cy = slot.cy * size.height
-                                            val r = slot.radius * size.width * 1.15f
+                                            val cx = (slot.cx + offX) * size.width
+                                            val cy = (slot.cy + offY) * size.height
+                                            val r = slot.radius * size.width * 1.04f
                                             when {
                                                 marked.size > 1 && optIdx in marked -> {
                                                     drawCircle(ScanColors.AmberWarn.copy(alpha = 0.42f), radius = r, center = Offset(cx, cy))
-                                                    drawCircle(ScanColors.AmberWarn, radius = r, center = Offset(cx, cy), style = Stroke(3.5f))
+                                                    drawCircle(ScanColors.AmberWarn, radius = r, center = Offset(cx, cy), style = Stroke(2.6f))
                                                 }
                                                 optIdx in marked && correct != null && optIdx == correct -> {
                                                     drawCircle(ScanColors.PassGreen.copy(alpha = 0.44f), radius = r, center = Offset(cx, cy))
-                                                    drawCircle(ScanColors.PassGreen, radius = r, center = Offset(cx, cy), style = Stroke(3.5f))
+                                                    drawCircle(ScanColors.PassGreen, radius = r, center = Offset(cx, cy), style = Stroke(2.6f))
                                                 }
                                                 optIdx in marked && correct != null && optIdx != correct -> {
                                                     drawCircle(ScanColors.WrongRed.copy(alpha = 0.44f), radius = r, center = Offset(cx, cy))
-                                                    drawCircle(ScanColors.WrongRed, radius = r, center = Offset(cx, cy), style = Stroke(3.5f))
+                                                    drawCircle(ScanColors.WrongRed, radius = r, center = Offset(cx, cy), style = Stroke(2.6f))
                                                 }
                                                 optIdx in marked && correct == null -> {
                                                     drawCircle(ScanColors.EmeraldPrimary.copy(alpha = 0.40f), radius = r, center = Offset(cx, cy))
-                                                    drawCircle(ScanColors.EmeraldPrimary, radius = r, center = Offset(cx, cy), style = Stroke(3.5f))
+                                                    drawCircle(ScanColors.EmeraldPrimary, radius = r, center = Offset(cx, cy), style = Stroke(2.6f))
                                                 }
                                                 optIdx == correct && optIdx !in marked -> {
-                                                    drawCircle(ScanColors.PassGreen.copy(alpha = 0.7f), radius = r, center = Offset(cx, cy), style = Stroke(2.5f))
+                                                    drawCircle(ScanColors.PassGreen.copy(alpha = 0.72f), radius = r, center = Offset(cx, cy), style = Stroke(2.2f))
                                                 }
                                                 isDoubt -> {
-                                                    drawCircle(ScanColors.AmberWarn.copy(alpha = 0.4f), radius = r, center = Offset(cx, cy), style = Stroke(2f))
+                                                    drawCircle(ScanColors.AmberWarn.copy(alpha = 0.45f), radius = r, center = Offset(cx, cy), style = Stroke(1.8f))
                                                 }
                                             }
                                         }

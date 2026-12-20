@@ -1275,6 +1275,53 @@ class OmrVisionEngineTest {
         }
     }
 
+    @Test
+    fun `Full-HD 100Q bowed sheet with 2-digit roll tracks top row bow accurately for grading and overlay alignment`() {
+        val spec = OmrTemplateSpec(questionCount = 100, optionCount = 4, rollDigits = 2, setCount = 4)
+        val expectedRoll = "46"
+        val expectedAnswers = (1..100).associateWith { listOf((it * 3 + 1) % 4) }
+
+        val (px, w, h) = renderSyntheticSheet(
+            spec = spec,
+            rollDigitsStr = expectedRoll,
+            setIndex = 1, // Set B
+            answers = expectedAnswers,
+            skewX = 14f,
+            skewY = 8f,
+            rotate180 = false,
+            shadowGradient = true,
+            bubbleFillColor = 0xFF1E293B.toInt(),
+            darkPrintMode = true,
+            heavyBoldBDLetters = true,
+            drawFiveRowDividers = true,
+            middlePaperBowXNorm = 0.0045f,
+            upperBowYNorm = 0.0075f,
+            fullHdRes = true
+        )
+
+        // Confirm crisp Full-A4 live Auto corner locking at 440p
+        val corners = OmrVisionEngine.detectCornersOnly(px, w, h, expectedHalfSheet = false)
+        assertEquals("100Q Full-A4 detectCornersOnly must lock all 4 corners", 4, corners.size)
+
+        val res = OmrVisionEngine.analyze(px, w, h, spec, produceWarpedImage = true)
+        assertTrue("100Q bowed sheet scan failed: ${res.errorMessage}", res.success)
+        assertEquals(1440, res.warpedWidth)
+        assertEquals(2038, res.warpedHeight)
+        assertEquals(expectedRoll, res.rollNumber)
+        assertEquals("B", res.detectedSetCode)
+        for (q in 1..100) {
+            val read = res.questionReads[q - 1]
+            assertEquals("100Q bowed Q$q mismatch (state=${read.state})", expectedAnswers[q]!!.first(), read.selectedOption)
+        }
+
+        val offsets = OmrVisionEngine.calibrateQuestionRowOffsets(res.warpedPixels!!, res.warpedWidth, res.warpedHeight, spec)
+        assertEquals(100, offsets.size)
+        // Row 0 in each column (Q1, Q26, Q51, Q76) must track downward bow instead of sitting at raw uncalibrated 0
+        listOf(0, 25, 50, 75).forEach { idx ->
+            assertTrue("Expected positive downward Y calibration on Q${idx + 1}, got ${offsets[idx].y}", offsets[idx].y >= 0.003f)
+        }
+    }
+
     private fun renderSyntheticSheet(
         spec: OmrTemplateSpec,
         rollDigitsStr: String,

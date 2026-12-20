@@ -64,7 +64,13 @@ object OmrVisionEngine {
         expectedHalfSheet: Boolean? = null
     ): List<NormalizedPoint> {
         if (width < 120 || height < 120 || pixels.size.toLong() < width.toLong() * height) return emptyList()
-        val candidateQuads = findCornerQuadCandidates(pixels, width, height, targetShort = 320f, expectedHalfSheet = expectedHalfSheet)
+        val candidateQuads = findCornerQuadCandidates(
+            pixels,
+            width,
+            height,
+            targetShort = if (expectedHalfSheet == false) 440f else 320f,
+            expectedHalfSheet = expectedHalfSheet
+        )
         if (candidateQuads.isEmpty()) return emptyList()
 
         val layoutsToCheck = when (expectedHalfSheet) {
@@ -1471,6 +1477,7 @@ object OmrVisionEngine {
         stepSize: Int = 2,
         searchRadiusX: Int? = null,
         searchRadiusY: Int? = null,
+        maxSearchSpanY: Int? = null,
         minImprovement: Float = 3.2f
     ): Pair<Float, Float> {
         if (slots.isEmpty()) return priorDx.toFloat() to priorDy.toFloat()
@@ -1543,6 +1550,7 @@ object OmrVisionEngine {
         val spanX = searchRadiusX?.coerceIn(1, effMaxX)
             ?: if (priorWeight < 0.24f) min(effMaxX, (avgRPx * 1.05f).roundToInt().coerceAtLeast(8)) else effMaxX
         val spanY = searchRadiusY?.coerceIn(1, effMaxY)
+            ?: maxSearchSpanY?.coerceIn(1, effMaxY)
             ?: if (priorWeight < 0.24f) min(effMaxY, (avgRPx * 1.05f).roundToInt().coerceAtLeast(8)) else effMaxY
         val effStep = stepSize.coerceIn(1, 2)
         var dx = (cxPrior - spanX).coerceAtLeast(-effMaxX)
@@ -1660,7 +1668,25 @@ object OmrVisionEngine {
         }
     }
 
-    private fun readQuestions(
+    /**
+     * Computes normalized per-row (dx, dy) ring-alignment offsets on an already-warped OMR bitmap
+     * so ScanResultScreen overlays match the exact calibrated bubble centers used during grading.
+     */
+    fun calibrateQuestionRowOffsets(
+        pixels: IntArray,
+        width: Int,
+        height: Int,
+        spec: OmrTemplateSpec
+    ): List<NormalizedPoint> {
+        if (width < 200 || height < 200 || pixels.size.toLong() < width.toLong() * height) return emptyList()
+        val layout = OmrTemplateGeometry.computeLayout(spec)
+        val rowOffsets = computeQuestionRowOffsets(pixels, width, height, null, layout, width, height)
+        val invW = 1f / width.toFloat()
+        val invH = 1f / height.toFloat()
+        return rowOffsets.map { (dx, dy) -> NormalizedPoint(dx * invW, dy * invH) }
+    }
+
+    private fun computeQuestionRowOffsets(
         pixels: IntArray,
         w: Int,
         h: Int,
@@ -1668,14 +1694,17 @@ object OmrVisionEngine {
         layout: OmrTemplateLayout,
         canonW: Int,
         canonH: Int
-    ): List<QuestionBubbleRead> {
+    ): Array<Pair<Float, Float>> {
         // Two-stage printed-ring calibration: column-wide anchor resists single-row artifacts while overlapping
-        // 6-row windows smoothly track curved/bowed paper along tall columns.
+        // 4-row windows smoothly track curved/bowed paper along tall columns.
         val rowOffsets = Array(layout.questionRows.size) { 0f to 0f }
+        val isHundredQ = !layout.isHalfSheet && layout.spec.questionCount in 51..100
         val baseRowStepPx = if (layout.rowsPerColumn >= 2 && layout.questionRows.size >= 2) {
             abs(layout.questionRows[1].bubbles.first().cy - layout.questionRows[0].bubbles.first().cy) * canonH
         } else 28f
-        val segMaxShiftY = (baseRowStepPx * 0.44f).roundToInt().coerceIn(8, 28)
+        val segMaxShiftY = (baseRowStepPx * (if (isHundredQ) 0.50f else 0.44f))
+            .roundToInt()
+            .coerceIn(8, if (isHundredQ) 24 else 28)
         for (colIdx in 0 until layout.columnCount) {
             val startIdx = colIdx * layout.rowsPerColumn
             val endIdx = min(layout.questionRows.size, (colIdx + 1) * layout.rowsPerColumn)
@@ -1691,9 +1720,11 @@ object OmrVisionEngine {
             }
             val colAvgRPx = (colSampleSlots.map { it.radius }.average().toFloat() * canonW).coerceAtLeast(4f)
             val colMaxShiftX = (colAvgRPx * 1.40f).roundToInt().coerceIn(16, 30)
+            val colSpanY = if (isHundredQ) segMaxShiftY else null
             val (colDxF, colDyF) = calibrateSlotGroupOffset(
                 pixels, w, h, canonToSrc, colSampleSlots, canonW, canonH,
-                maxShiftX = colMaxShiftX, maxShiftY = segMaxShiftY, priorDx = 0, priorDy = 0, priorWeight = 0.14f
+                maxShiftX = colMaxShiftX, maxShiftY = segMaxShiftY, priorDx = 0, priorDy = 0, priorWeight = 0.14f,
+                maxSearchSpanY = colSpanY
             )
             val colDx = colDxF.roundToInt()
             val colDy = colDyF.roundToInt()
@@ -1733,6 +1764,7 @@ object OmrVisionEngine {
                             pixels, w, h, canonToSrc, slots, canonW, canonH,
                             maxShiftX = colMaxShiftX, maxShiftY = segMaxShiftY,
                             priorDx = colDx, priorDy = colDy, priorWeight = segPriorWeight,
+                            maxSearchSpanY = colSpanY,
                             minImprovement = segMinImprove
                         )
                     )
@@ -1751,7 +1783,11 @@ object OmrVisionEngine {
                 }
 
                 // Track column curl smoothly all the way to the top/bottom boundary rows with bounded slope extrapolation
-                val maxExtrapStep = min(4.2f * (colAvgRPx / 15f), colAvgRPx * 0.35f)
+                val maxExtrapStep = if (isHundredQ) {
+                    min(6.5f * (colAvgRPx / 15f), colAvgRPx * 0.46f)
+                } else {
+                    min(4.2f * (colAvgRPx / 15f), colAvgRPx * 0.35f)
+                }
                 fun extrapolateEdgeShift(cBase: Float, cNbr: Float, sBase: Pair<Float, Float>, sNbr: Pair<Float, Float>, rf: Float): Pair<Float, Float> {
                     val t = ((rf - cBase) / (cNbr - cBase).let { if (abs(it) < 1f) (if (it < 0f) -1f else 1f) else it }).coerceIn(-0.65f, 0f)
                     val stepX = ((sNbr.first - sBase.first) * t).coerceIn(-maxExtrapStep, maxExtrapStep)
@@ -1783,7 +1819,12 @@ object OmrVisionEngine {
                     }
                     // Fine per-row micro-alignment on 50Q/100Q sheets eliminates residual local paper buckle
                     // while skipping high-density 150Q/200Q tiny bubbles where 4-row anchors already stay exact.
-                    val fineRad = if (colAvgRPx >= 18f) 3 else 2
+                    val fineRad = when {
+                        colAvgRPx >= 18f -> 3
+                        isHundredQ && colAvgRPx >= 13f -> 4
+                        else -> 2
+                    }
+                    val fineMinImprove = if (isHundredQ && colAvgRPx >= 13f) 4.2f else 5.5f
                     rowOffsets[rowIdx] = if (colAvgRPx >= 11.8f) {
                         calibrateSlotGroupOffset(
                             pixels = pixels,
@@ -1801,7 +1842,7 @@ object OmrVisionEngine {
                             stepSize = 1,
                             searchRadiusX = fineRad,
                             searchRadiusY = fineRad,
-                            minImprovement = 5.5f
+                            minImprovement = fineMinImprove
                         )
                     } else {
                         baseShift
@@ -1809,6 +1850,19 @@ object OmrVisionEngine {
                 }
             }
         }
+        return rowOffsets
+    }
+
+    private fun readQuestions(
+        pixels: IntArray,
+        w: Int,
+        h: Int,
+        canonToSrc: DoubleArray?,
+        layout: OmrTemplateLayout,
+        canonW: Int,
+        canonH: Int
+    ): List<QuestionBubbleRead> {
+        val rowOffsets = computeQuestionRowOffsets(pixels, w, h, canonToSrc, layout, canonW, canonH)
 
         val allMetrics = layout.questionRows.mapIndexed { rowIdx, row ->
             val (dx, dy) = rowOffsets[rowIdx]

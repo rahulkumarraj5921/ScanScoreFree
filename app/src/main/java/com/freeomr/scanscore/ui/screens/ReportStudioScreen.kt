@@ -18,6 +18,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -67,7 +68,9 @@ fun ReportStudioScreen(
     workspace: WorkspaceEntity?,
     initialScanId: Long? = null,
     onClose: () -> Unit,
-    onGeneratePdf: (options: ReportOptions, audience: String, selectedScan: ScanResultEntity?) -> Unit
+    onGeneratePdf: (options: ReportOptions, audience: String, selectedScan: ScanResultEntity?) -> Unit,
+    checkedOmrExportProgress: String? = null,
+    onGenerateCheckedOmrPdf: ((options: ReportOptions) -> Unit)? = null
 ) {
     val presentScans = remember(scans) {
         scans.filter { it.attendanceStatus != AttendanceStatus.ABSENT.name }
@@ -132,14 +135,27 @@ fun ReportStudioScreen(
                         icon = Icons.Rounded.Groups,
                         selected = audience == "ALL"
                     ) { audience = "ALL" }
+                    if (onGenerateCheckedOmrPdf != null) {
+                        AudienceOptionRow(
+                            label = "All Checked OMR Sheets (Preview)",
+                            subtitle = "Every student's scanned sheet with green/red rings",
+                            icon = Icons.Rounded.FactCheck,
+                            selected = audience == "CHECKED_OMR"
+                        ) { audience = "CHECKED_OMR" }
+                    }
                 }
             }
 
-            if (audience == "CLASS") {
+            if (audience == "CLASS" || audience == "CHECKED_OMR") {
                 item {
                     ScanCard(containerColor = ScanColors.SoftSurface) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Text("Sort Class List PDF By", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = ScanColors.InkText)
+                            Text(
+                                if (audience == "CHECKED_OMR") "Sort Checked OMR PDF By" else "Sort Class List PDF By",
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = ScanColors.InkText
+                            )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf("RANK" to "Merit Rank", "ROLL" to "Roll No", "NAME" to "Name A–Z").forEach { (key, label) ->
                                     val active = classSortBy == key
@@ -244,9 +260,14 @@ fun ReportStudioScreen(
         }
 
         Surface(shadowElevation = 8.dp, color = ScanColors.CardWhite) {
-            val canGenerate = presentScans.isNotEmpty() && (audience != "STUDENT" || selectedScan != null)
+            val isExportingChecked = audience == "CHECKED_OMR" && checkedOmrExportProgress != null
+            val canGenerate = presentScans.isNotEmpty() &&
+                (audience != "STUDENT" || selectedScan != null) &&
+                !isExportingChecked
             val btnLabel = when {
                 presentScans.isEmpty() -> "Scan a Sheet First"
+                isExportingChecked -> checkedOmrExportProgress ?: "Preparing Checked OMR..."
+                audience == "CHECKED_OMR" -> "Download All Checked OMR PDF"
                 audience == "CLASS" -> "Download Class Merit List PDF"
                 audience == "ALL" -> "Download All Report Cards PDF"
                 else -> "Download Student Result PDF"
@@ -259,11 +280,12 @@ fun ReportStudioScreen(
             ) {
                 Button(
                     onClick = {
-                        onGeneratePdf(
-                            ReportOptions(includeOrgBranding = includeOrgBranding, classSortBy = classSortBy),
-                            audience,
-                            selectedScan
-                        )
+                        val opts = ReportOptions(includeOrgBranding = includeOrgBranding, classSortBy = classSortBy)
+                        if (audience == "CHECKED_OMR" && onGenerateCheckedOmrPdf != null) {
+                            onGenerateCheckedOmrPdf(opts)
+                        } else {
+                            onGeneratePdf(opts, audience, selectedScan)
+                        }
                     },
                     enabled = canGenerate,
                     modifier = Modifier.fillMaxWidth().height(52.dp),

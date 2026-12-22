@@ -201,6 +201,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
     val presentScanCountsByExam by vm.presentScanCountsByExam.collectAsStateWithLifecycle()
     val scannedKeyHolder by vm.scannedKeyHolder.collectAsStateWithLifecycle()
     val pendingPreviewScan by vm.pendingPreviewScan.collectAsStateWithLifecycle()
+    val checkedOmrExportProgress by vm.checkedOmrExportProgress.collectAsStateWithLifecycle()
     val statusMsg by vm.statusMessage.collectAsStateWithLifecycle()
     val rootScope = rememberCoroutineScope()
     val navSafeHandler = remember {
@@ -907,7 +908,15 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                             },
                             onOpenHardwareScanner = { showHardwareScanner = true },
                             onOpenStudentsList = { navController.navigate(Routes.students(exam.className)) },
-                            onSyncStudentNames = { vm.syncExamStudentNames(examId) }
+                            onSyncStudentNames = { vm.syncExamStudentNames(examId) },
+                            checkedOmrExportProgress = checkedOmrExportProgress,
+                            onDownloadAllCheckedOmr = {
+                                vm.generateAndOpenCheckedOmrSheetsPdf(
+                                    context = context,
+                                    exam = exam.toDomain(),
+                                    scans = scans
+                                )
+                            }
                         )
                         if (showHardwareScanner) {
                             HardwareScannerDialog(
@@ -947,6 +956,15 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                                     options = opts,
                                     audience = audience,
                                     selectedScan = selScan
+                                )
+                            },
+                            checkedOmrExportProgress = checkedOmrExportProgress,
+                            onGenerateCheckedOmrPdf = { opts ->
+                                vm.generateAndOpenCheckedOmrSheetsPdf(
+                                    context = context,
+                                    exam = exam.toDomain(),
+                                    scans = scans,
+                                    options = opts
                                 )
                             }
                         )

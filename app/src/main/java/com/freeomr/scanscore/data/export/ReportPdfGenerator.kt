@@ -23,6 +23,8 @@ import com.freeomr.scanscore.domain.model.ClassAnalysisSummary
 import com.freeomr.scanscore.domain.model.ExamConfig
 import com.freeomr.scanscore.domain.model.StudentRosterParser
 import com.freeomr.scanscore.domain.omr.GradingEngine
+import com.freeomr.scanscore.domain.omr.OmrTemplateGeometry
+import com.freeomr.scanscore.domain.omr.OmrVisionEngine
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
@@ -59,6 +61,16 @@ private data class ResponseCellStyle(
     val label: String
 )
 
+enum class CheckedBubbleRing {
+    NONE,
+    MULTI_MARKED,
+    CORRECT,
+    WRONG,
+    MARKED_NO_KEY,
+    MISSED_KEY,
+    DOUBTFUL
+}
+
 object ReportPdfGenerator {
 
     private const val PAGE_W = 595
@@ -66,6 +78,375 @@ object ReportPdfGenerator {
     private const val MARGIN_X = 32f
     private const val CONTENT_W = PAGE_W - MARGIN_X * 2f
     private const val MAX_BULK_STUDENT_PAGES = 250
+
+    internal fun computeCheckedOmrTargetMaxDim(studentCount: Int): Int = when {
+        studentCount <= 40 -> 1440
+        studentCount <= 120 -> 1200
+        else -> 1000
+    }
+
+    internal fun sortScansForCheckedExport(
+        scans: List<ScanResultEntity>,
+        classSortBy: String
+    ): Pair<List<ScanResultEntity>, Map<Long, Int>> {
+        val ranked = scans
+            .filter { it.attendanceStatus != AttendanceStatus.ABSENT.name }
+            .sortedWith(
+                compareByDescending<ScanResultEntity> { it.totalScore }
+                    .thenComparator { a, b -> StudentRosterParser.compareRollNumbers(a.rollNumber, b.rollNumber) }
+            )
+        val meritRanks = HashMap<Long, Int>(ranked.size)
+        ranked.forEachIndexed { idx, s -> meritRanks[s.id] = idx + 1 }
+        val ordered = when (classSortBy) {
+            "ROLL" -> ranked.sortedWith { a, b -> StudentRosterParser.compareRollNumbers(a.rollNumber, b.rollNumber) }
+            "NAME" -> ranked.sortedWith(
+                compareBy<ScanResultEntity> { it.studentNameSnapshot.lowercase(Locale.getDefault()) }
+                    .thenComparator { a, b -> StudentRosterParser.compareRollNumbers(a.rollNumber, b.rollNumber) }
+            )
+            else -> ranked
+        }
+        return ordered to meritRanks
+    }
+
+    /**
+     * Pure classification matching ScanResultScreen.kt preview overlay rules byte-for-byte.
+     */
+    internal fun classifyCheckedBubble(
+        optIdx: Int,
+        marked: List<Int>,
+        correctOpt: Int?,
+        isDoubtful: Boolean
+    ): CheckedBubbleRing = when {
+        marked.size > 1 && optIdx in marked -> CheckedBubbleRing.MULTI_MARKED
+        optIdx in marked && correctOpt != null && optIdx == correctOpt -> CheckedBubbleRing.CORRECT
+        optIdx in marked && correctOpt != null && optIdx != correctOpt -> CheckedBubbleRing.WRONG
+        optIdx in marked && correctOpt == null -> CheckedBubbleRing.MARKED_NO_KEY
+        optIdx == correctOpt && optIdx !in marked -> CheckedBubbleRing.MISSED_KEY
+        isDoubtful -> CheckedBubbleRing.DOUBTFUL
+        else -> CheckedBubbleRing.NONE
+    }
+
+    /**
+     * Exports ALL present students' checked/annotated OMR preview sheets (exact calibrated
+     * green/red/amber bubble rings) together in a single combined PDF — one sheet per page.
+     * Uses landscape A4 for 50Q half-sheets and portrait A4 for 100Q/150Q/200Q full sheets.
+     */
+    fun generateCheckedOmrSheetsPdf(
+        context: Context,
+        exam: ExamConfig,
+        scans: List<ScanResultEntity>,
+        workspace: WorkspaceEntity?,
+        options: ReportOptions = ReportOptions(),
+        answerKeysBySet: Map<String, Map<Int, Int>> = emptyMap(),
+        onProgress: (current: Int, total: Int) -> Unit = { _, _ -> }
+    ): File {
+        val (orderedAll, meritRanks) = sortScansForCheckedExport(scans, options.classSortBy)
+        val targets = orderedAll.take(MAX_BULK_STUDENT_PAGES)
+        val targetMaxDim = computeCheckedOmrTargetMaxDim(targets.size)
+        val layout = OmrTemplateGeometry.computeLayout(exam.toTemplateSpec())
+        val isLandscape = layout.sheetAspectWOverH > 1.15f
+        val pageW = if (isLandscape) PAGE_H else PAGE_W
+        val pageH = if (isLandscape) PAGE_W else PAGE_H
+        val marginX = 22f
+        val contentW = pageW - marginX * 2f
+
+        val doc = PdfDocument()
+        val logoBmp = loadLogoBitmap(workspace, options.includeOrgBranding)
+        val palette = DEFAULT_PALETTE
+        val brandName = resolveBrandName(workspace, options.includeOrgBranding)
+        val totalTargets = targets.size
+
+        val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+        val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+
+        try {
+            if (targets.isEmpty()) {
+                val page = doc.startPage(PdfDocument.PageInfo.Builder(PAGE_W, PAGE_H, 1).create())
+                val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { textSize = 14f; color = Color.DKGRAY }
+                page.canvas.drawText("No scanned OMR sheets available yet for ${exam.title}", 40f, 100f, p)
+                doc.finishPage(page)
+            } else {
+                targets.forEachIndexed { idx, scan ->
+                    onProgress(idx + 1, totalTargets)
+                    val page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, idx + 1).create())
+                    val canvas = page.canvas
+                    val rank = meritRanks[scan.id] ?: (idx + 1)
+                    val activeKey = answerKeysBySet[scan.detectedSetCode]
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: answerKeysBySet["A"]
+                        ?: emptyMap()
+                    val markedMap = JsonCodec.fromMarkedOptionsJson(scan.markedOptionsJson)
+                    val doubtfulSet = JsonCodec.fromIntListJson(scan.doubtfulQuestionsJson).toSet()
+
+                    // Compact branded header bar (keeps maximum page area for crisp OMR sheet preview)
+                    val headerH = 54f
+                    val headerRect = RectF(0f, 0f, pageW.toFloat(), headerH)
+                    canvas.drawRect(headerRect, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = palette.primary })
+
+                    var textLeft = marginX
+                    if (logoBmp != null) {
+                        val logoSize = 34f
+                        drawCircularLogo(canvas, logoBmp, RectF(marginX, 10f, marginX + logoSize, 10f + logoSize))
+                        textLeft = marginX + logoSize + 9f
+                    }
+                    val rightChipText = "CHECKED OMR  •  Rank #$rank/${orderedAll.size}"
+                    val chipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = palette.dark; textSize = 8.2f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                    }
+                    val chipW = chipPaint.measureText(rightChipText) + 14f
+                    val chipRect = RectF(pageW - marginX - chipW, 10f, pageW - marginX, 27f)
+                    canvas.drawRoundRect(chipRect, 8.5f, 8.5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(236, 253, 245) })
+                    chipPaint.textAlign = Paint.Align.CENTER
+                    canvas.drawText(rightChipText, chipRect.centerX(), chipRect.centerY() + 2.8f, chipPaint)
+
+                    val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.WHITE; textSize = 11.5f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                    }
+                    val rollStr = scan.rollNumber.ifBlank { "—" }
+                    val studentTitle = "${scan.studentNameSnapshot.ifBlank { "Student" }}  •  Roll: $rollStr  •  Set ${scan.detectedSetCode}"
+                    drawEllipsizedText(canvas, studentTitle, textLeft, 23f, chipRect.left - textLeft - 10f, namePaint)
+
+                    val subPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = palette.subOnPrimary; textSize = 8.7f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.NORMAL)
+                    }
+                    val scoreLine = "$brandName  •  ${exam.title}  •  Score: ${GradingEngine.formatScore(scan.totalScore)}/${GradingEngine.formatScore(scan.maxScore)} (${GradingEngine.formatScore(scan.percentage)}% • ${scan.letterGrade})"
+                    drawEllipsizedText(canvas, scoreLine, textLeft, 39f, pageW - marginX - textLeft, subPaint)
+
+                    // Compact stats & legend bar right beneath the header
+                    val barTop = headerH + 4f
+                    val barH = 19f
+                    val barRect = RectF(marginX, barTop, pageW - marginX, barTop + barH)
+                    canvas.drawRoundRect(barRect, 5f, 5f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = palette.softTint })
+                    canvas.drawRoundRect(barRect, 5f, 5f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = palette.borderTint; style = Paint.Style.STROKE; strokeWidth = 0.7f
+                    })
+                    val statP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = palette.dark; textSize = 8.2f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                    }
+                    val multiPart = if (scan.multiMarkedCount > 0) "   •   Multi: ${scan.multiMarkedCount}" else ""
+                    val bonusPart = if (scan.cancelledAwardedCount > 0) "   •   Bonus: ${scan.cancelledAwardedCount}" else ""
+                    canvas.drawText(
+                        "Correct: ${scan.correctCount}   •   Wrong: ${scan.wrongCount}   •   Skipped: ${scan.skippedCount}$multiPart$bonusPart",
+                        marginX + 9f,
+                        barRect.centerY() + 2.8f,
+                        statP
+                    )
+                    // Right-aligned color legend dots
+                    val legP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = Color.rgb(51, 65, 85); textSize = 7.4f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                    }
+                    val legendItems = listOf(
+                        "Multi/Doubt" to Color.rgb(217, 119, 6),
+                        "Key" to Color.rgb(22, 163, 74),
+                        "Wrong" to Color.rgb(220, 38, 38),
+                        "Correct" to Color.rgb(22, 163, 74)
+                    )
+                    var lx = barRect.right - 8f
+                    legendItems.forEach { (lbl, col) ->
+                        val tw = legP.measureText(lbl)
+                        lx -= tw
+                        canvas.drawText(lbl, lx, barRect.centerY() + 2.4f, legP)
+                        lx -= 7f
+                        if (lbl == "Key") {
+                            strokePaint.color = col
+                            strokePaint.strokeWidth = 1.0f
+                            canvas.drawCircle(lx, barRect.centerY(), 2.8f, strokePaint)
+                        } else {
+                            fillPaint.color = col
+                            canvas.drawCircle(lx, barRect.centerY(), 2.8f, fillPaint)
+                        }
+                        lx -= 9f
+                    }
+
+                    // Compute maximal centered RectF preserving exact sheet aspect ratio
+                    val availTop = barRect.bottom + 6f
+                    val availBot = pageH - 22f
+                    val availH = (availBot - availTop).coerceAtLeast(100f)
+                    val targetAspect = layout.sheetAspectWOverH.coerceIn(0.5f, 2.0f)
+                    val sheetW: Float
+                    val sheetH: Float
+                    if (contentW / availH > targetAspect) {
+                        sheetH = availH
+                        sheetW = sheetH * targetAspect
+                    } else {
+                        sheetW = contentW
+                        sheetH = sheetW / targetAspect
+                    }
+                    val sheetLeft = (pageW - sheetW) * 0.5f
+                    val sheetTop = availTop + (availH - sheetH) * 0.5f
+                    val sheetRect = RectF(sheetLeft, sheetTop, sheetLeft + sheetW, sheetTop + sheetH)
+
+                    var sheetBmp: Bitmap? = null
+                    try {
+                        sheetBmp = loadWarpedSheetBitmap(scan.imagePath, targetMaxDim)
+                        if (sheetBmp != null) {
+                            val bmpW = sheetBmp.width
+                            val bmpH = sheetBmp.height
+                            val calibratedOffsets = try {
+                                val px = IntArray(bmpW * bmpH)
+                                sheetBmp.getPixels(px, 0, bmpW, 0, 0, bmpW, bmpH)
+                                OmrVisionEngine.calibrateQuestionRowOffsets(px, bmpW, bmpH, exam.toTemplateSpec())
+                            } catch (_: OutOfMemoryError) {
+                                System.gc()
+                                emptyList()
+                            } catch (_: Throwable) {
+                                emptyList()
+                            }
+
+                            val drawPaint = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
+                            canvas.drawBitmap(sheetBmp, null, sheetRect, drawPaint)
+
+                            // Border frame around sheet
+                            strokePaint.color = Color.rgb(187, 217, 201)
+                            strokePaint.strokeWidth = 0.9f
+                            canvas.drawRect(sheetRect, strokePaint)
+
+                            // Draw exact calibrated green/red/amber preview rings
+                            val ringStrokeMain = (sheetW * 0.0022f).coerceAtLeast(0.95f)
+                            val ringStrokeThin = (sheetW * 0.0018f).coerceAtLeast(0.8f)
+
+                            for (row in layout.questionRows) {
+                                val marked = markedMap[row.questionNumber].orEmpty()
+                                val correct = activeKey[row.questionNumber]
+                                val isDoubt = row.questionNumber in doubtfulSet
+                                val rowOff = calibratedOffsets.getOrNull(row.questionNumber - 1)
+                                val offX = rowOff?.x ?: 0f
+                                val offY = rowOff?.y ?: 0f
+
+                                row.bubbles.forEachIndexed { optIdx, slot ->
+                                    val kind = classifyCheckedBubble(optIdx, marked, correct, isDoubt)
+                                    if (kind == CheckedBubbleRing.NONE) return@forEachIndexed
+                                    val cx = sheetRect.left + (slot.cx + offX) * sheetW
+                                    val cy = sheetRect.top + (slot.cy + offY) * sheetH
+                                    val r = slot.radius * sheetW * 1.04f
+
+                                    when (kind) {
+                                        CheckedBubbleRing.MULTI_MARKED -> {
+                                            fillPaint.color = Color.argb(107, 217, 119, 6)
+                                            strokePaint.color = Color.rgb(217, 119, 6)
+                                            strokePaint.strokeWidth = ringStrokeMain
+                                            canvas.drawCircle(cx, cy, r, fillPaint)
+                                            canvas.drawCircle(cx, cy, r, strokePaint)
+                                        }
+                                        CheckedBubbleRing.CORRECT -> {
+                                            fillPaint.color = Color.argb(112, 22, 163, 74)
+                                            strokePaint.color = Color.rgb(22, 163, 74)
+                                            strokePaint.strokeWidth = ringStrokeMain
+                                            canvas.drawCircle(cx, cy, r, fillPaint)
+                                            canvas.drawCircle(cx, cy, r, strokePaint)
+                                        }
+                                        CheckedBubbleRing.WRONG -> {
+                                            fillPaint.color = Color.argb(112, 220, 38, 38)
+                                            strokePaint.color = Color.rgb(220, 38, 38)
+                                            strokePaint.strokeWidth = ringStrokeMain
+                                            canvas.drawCircle(cx, cy, r, fillPaint)
+                                            canvas.drawCircle(cx, cy, r, strokePaint)
+                                        }
+                                        CheckedBubbleRing.MARKED_NO_KEY -> {
+                                            fillPaint.color = Color.argb(102, 21, 71, 56)
+                                            strokePaint.color = Color.rgb(21, 71, 56)
+                                            strokePaint.strokeWidth = ringStrokeMain
+                                            canvas.drawCircle(cx, cy, r, fillPaint)
+                                            canvas.drawCircle(cx, cy, r, strokePaint)
+                                        }
+                                        CheckedBubbleRing.MISSED_KEY -> {
+                                            strokePaint.color = Color.argb(184, 22, 163, 74)
+                                            strokePaint.strokeWidth = ringStrokeThin
+                                            canvas.drawCircle(cx, cy, r, strokePaint)
+                                        }
+                                        CheckedBubbleRing.DOUBTFUL -> {
+                                            strokePaint.color = Color.argb(115, 217, 119, 6)
+                                            strokePaint.strokeWidth = ringStrokeThin
+                                            canvas.drawCircle(cx, cy, r, strokePaint)
+                                        }
+                                        CheckedBubbleRing.NONE -> Unit
+                                    }
+                                }
+                            }
+                        } else {
+                            // Graceful placeholder if image file was deleted or unavailable
+                            fillPaint.color = Color.rgb(248, 250, 252)
+                            strokePaint.color = Color.rgb(203, 213, 225)
+                            strokePaint.strokeWidth = 1f
+                            canvas.drawRoundRect(sheetRect, 10f, 10f, fillPaint)
+                            canvas.drawRoundRect(sheetRect, 10f, 10f, strokePaint)
+                            val missP = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = Color.rgb(100, 116, 139)
+                                textSize = 11.5f
+                                textAlign = Paint.Align.CENTER
+                                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+                            }
+                            canvas.drawText(
+                                "Scanned OMR image not available on device",
+                                sheetRect.centerX(),
+                                sheetRect.centerY() - 6f,
+                                missP
+                            )
+                            missP.textSize = 9.5f
+                            missP.typeface = Typeface.DEFAULT
+                            canvas.drawText(
+                                "Score & grading data are preserved in the header above.",
+                                sheetRect.centerX(),
+                                sheetRect.centerY() + 12f,
+                                missP
+                            )
+                        }
+                    } finally {
+                        sheetBmp?.let { if (!it.isRecycled) it.recycle() }
+                    }
+
+                    // Compact page footer matching dynamic page dimensions
+                    val footY = pageH - 8f
+                    val fp = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.rgb(100, 116, 139); textSize = 7.5f }
+                    canvas.drawText("$brandName  •  Generated offline by ScanScore Free", marginX, footY, fp)
+                    fp.textAlign = Paint.Align.RIGHT
+                    canvas.drawText("Checked OMR Sheet  •  Page ${idx + 1} / $totalTargets", pageW - marginX, footY, fp)
+
+                    doc.finishPage(page)
+                }
+            }
+
+            val dir = File(context.filesDir, "exports").apply { mkdirs() }
+            val safeTitle = ShareAndExportHelper.sanitizeFilenamePart(exam.title, "Exam")
+            val outFile = File(dir, "Checked_OMR_Sheets_${safeTitle}_${System.currentTimeMillis()}.pdf")
+            FileOutputStream(outFile).use { doc.writeTo(it) }
+            return outFile
+        } finally {
+            runCatching { logoBmp?.recycle() }
+            runCatching { doc.close() }
+        }
+    }
+
+    private fun loadWarpedSheetBitmap(imagePath: String, maxDim: Int): Bitmap? {
+        if (imagePath.isBlank()) return null
+        val file = File(imagePath)
+        if (!file.exists()) return null
+        return runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+            var sample = 1
+            val rawMax = maxOf(bounds.outWidth, bounds.outHeight)
+            while (rawMax / (sample * 2) >= maxDim) sample *= 2
+            var bmp: Bitmap? = null
+            var attempts = 0
+            while (bmp == null && attempts < 3) {
+                try {
+                    val opts = BitmapFactory.Options().apply {
+                        inSampleSize = sample
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                    }
+                    bmp = BitmapFactory.decodeFile(file.absolutePath, opts)
+                        ?.takeIf { !it.isRecycled && it.width > 0 && it.height > 0 }
+                } catch (_: OutOfMemoryError) {
+                    System.gc()
+                    sample *= 2
+                }
+                attempts++
+            }
+            bmp
+        }.getOrNull()
+    }
 
     fun generateStudentReportPdf(
         context: Context,

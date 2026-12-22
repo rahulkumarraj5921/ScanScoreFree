@@ -108,6 +108,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _pendingPreviewScan = MutableStateFlow<ScanResultEntity?>(null)
     val pendingPreviewScan: StateFlow<ScanResultEntity?> = _pendingPreviewScan.asStateFlow()
 
+    // Live progress indicator for the standalone All Checked OMR Sheets PDF exporter
+    private val _checkedOmrExportProgress = MutableStateFlow<String?>(null)
+    val checkedOmrExportProgress: StateFlow<String?> = _checkedOmrExportProgress.asStateFlow()
+
     init {
         viewModelScope.launch(safeHandler) {
             repository.ensureSeeded()
@@ -508,6 +512,46 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 audience = audience,
                 selectedScan = targetScans.firstOrNull()
             )
+        }
+    }
+
+    fun generateAndOpenCheckedOmrSheetsPdf(
+        context: Context,
+        exam: ExamConfig,
+        scans: List<ScanResultEntity>,
+        options: ReportOptions = ReportOptions()
+    ) {
+        if (_checkedOmrExportProgress.value != null) return
+        val presentCount = scans.count { it.attendanceStatus != AttendanceStatus.ABSENT.name }
+        if (presentCount == 0) {
+            _statusMessage.value = "No scanned OMR sheets found yet for this exam."
+            return
+        }
+        val cappedCount = minOf(presentCount, 250)
+        _checkedOmrExportProgress.value = "Preparing Checked OMR 0 / $cappedCount..."
+        if (presentCount > 250) {
+            _statusMessage.value = "Exporting first 250 checked OMR sheets (of $presentCount)"
+        }
+        viewModelScope.launch(safeHandler) {
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    val keysBySet = repository.getAnswerKeysBySet(exam.id)
+                    ReportPdfGenerator.generateCheckedOmrSheetsPdf(
+                        context = context,
+                        exam = exam,
+                        scans = scans,
+                        workspace = currentWorkspace.value,
+                        options = options,
+                        answerKeysBySet = keysBySet,
+                        onProgress = { cur, tot ->
+                            _checkedOmrExportProgress.value = "Preparing Checked OMR $cur / $tot..."
+                        }
+                    )
+                }
+                ShareAndExportHelper.openOrPrintPdf(context, file)
+            } finally {
+                _checkedOmrExportProgress.value = null
+            }
         }
     }
 

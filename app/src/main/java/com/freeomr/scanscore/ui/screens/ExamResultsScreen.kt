@@ -28,6 +28,7 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DocumentScanner
+import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.HowToReg
@@ -115,7 +116,9 @@ fun ExamResultsScreen(
     onDeleteScan: (ScanResultEntity) -> Unit,
     onOpenHardwareScanner: (() -> Unit)? = null,
     onOpenStudentsList: (() -> Unit)? = null,
-    onSyncStudentNames: (() -> Unit)? = null
+    onSyncStudentNames: (() -> Unit)? = null,
+    checkedOmrExportProgress: String? = null,
+    onDownloadAllCheckedOmr: (() -> Unit)? = null
 ) {
     val exam = remember(examEntity) { examEntity.toDomain() }
     var selectedTab by remember { mutableIntStateOf(0) }
@@ -235,6 +238,72 @@ fun ExamResultsScreen(
                     color = ScanColors.EmeraldPrimary,
                     modifier = Modifier.weight(1f)
                 )
+            }
+        }
+
+        if (onDownloadAllCheckedOmr != null) {
+            val isExportingChecked = checkedOmrExportProgress != null
+            val canDownloadChecked = presentScans.isNotEmpty() && !isExportingChecked
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                onClick = { if (canDownloadChecked) onDownloadAllCheckedOmr() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = if (presentScans.isNotEmpty()) ScanColors.EmeraldSoft else ScanColors.SoftSurface,
+                border = BorderStroke(1.dp, if (presentScans.isNotEmpty()) ScanColors.EmeraldPrimary.copy(alpha = 0.35f) else ScanColors.BorderSage)
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            Icons.Rounded.FactCheck,
+                            contentDescription = null,
+                            tint = if (presentScans.isNotEmpty()) ScanColors.EmeraldDark else ScanColors.MutedText,
+                            modifier = Modifier.size(19.dp)
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = checkedOmrExportProgress ?: "Download All Checked OMR Sheets PDF (${presentScans.size})",
+                                fontSize = 12.8.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (presentScans.isNotEmpty()) ScanColors.EmeraldDark else ScanColors.MutedText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (isExportingChecked) "Generating preview sheets with green/red rings..."
+                                else "All students' preview-checked sheets together • 1 per page",
+                                fontSize = 11.sp,
+                                color = ScanColors.MutedText,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (isExportingChecked) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp,
+                                color = ScanColors.EmeraldPrimary
+                            )
+                        } else {
+                            Icon(
+                                Icons.Rounded.PictureAsPdf,
+                                contentDescription = null,
+                                tint = if (presentScans.isNotEmpty()) ScanColors.WrongRed else ScanColors.MutedText,
+                                modifier = Modifier.size(17.dp)
+                            )
+                        }
+                    }
+                    if (isExportingChecked) {
+                        Spacer(Modifier.height(6.dp))
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = ScanColors.EmeraldPrimary
+                        )
+                    }
+                }
             }
         }
 

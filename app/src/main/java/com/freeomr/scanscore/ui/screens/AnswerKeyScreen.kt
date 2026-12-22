@@ -118,7 +118,7 @@ fun AnswerKeyScreen(
         val draftHasChanges = draft != null && (draft.answers != savedAnswers || draft.topicTags != savedTopics)
         answersMap.clear()
         topicMap.clear()
-        if (draftHasChanges && draft != null) {
+        if (draftHasChanges) {
             answersMap.putAll(draft.answers)
             topicMap.putAll(draft.topicTags)
             restoredDraftBanner = true

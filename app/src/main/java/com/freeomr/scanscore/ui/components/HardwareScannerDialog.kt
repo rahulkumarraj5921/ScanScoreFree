@@ -523,23 +523,46 @@ fun HardwareScannerDialog(
                             }
                             lastSummary?.let { summary ->
                                 val hasSkipped = summary.failedNotes.isNotEmpty()
+                                val hasDups = summary.duplicateCount > 0
+                                val hasConflicts = summary.rollConflictNotes.isNotEmpty()
+                                val summaryText = buildString {
+                                    append("Printer Pages: ${summary.totalInputPages}  •  Graded: ${summary.savedCount}")
+                                    if (hasDups) append("  •  Dup Skipped: ${summary.duplicateCount}")
+                                    append("  •  Skipped: ${summary.failedNotes.size}")
+                                }
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = if (hasSkipped) Color(0xFFFFFBEB) else Color.White,
+                                    color = if (hasSkipped || hasConflicts) Color(0xFFFFFBEB) else Color.White,
                                     border = BorderStroke(
                                         1.dp,
-                                        if (hasSkipped) ScanColors.AmberWarn else ScanColors.BorderSage
+                                        if (hasSkipped || hasConflicts) ScanColors.AmberWarn else ScanColors.BorderSage
                                     )
                                 ) {
                                     Text(
-                                        text = "Printer Pages: ${summary.totalInputPages}  •  Graded: ${summary.savedCount}  •  Skipped: ${summary.failedNotes.size}",
+                                        text = summaryText,
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (hasSkipped) ScanColors.AmberWarn else ScanColors.EmeraldDark,
+                                        color = if (hasSkipped || hasConflicts) ScanColors.AmberWarn else ScanColors.EmeraldDark,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 10.dp, vertical = 6.dp)
                                     )
+                                }
+                                if (hasDups) {
+                                    summary.duplicateNotes.take(3).forEach { note ->
+                                        Text("↺ $note", fontSize = 11.sp, color = ScanColors.MutedText)
+                                    }
+                                    if (summary.duplicateNotes.size > 3) {
+                                        Text("↺ +${summary.duplicateNotes.size - 3} more duplicate(s) skipped", fontSize = 11.sp, color = ScanColors.MutedText)
+                                    }
+                                }
+                                if (hasConflicts) {
+                                    summary.rollConflictNotes.take(3).forEach { note ->
+                                        Text("⚠ $note", fontSize = 11.sp, color = ScanColors.AmberWarn)
+                                    }
+                                    if (summary.rollConflictNotes.size > 3) {
+                                        Text("⚠ +${summary.rollConflictNotes.size - 3} more roll conflict warning(s)", fontSize = 11.sp, color = ScanColors.AmberWarn)
+                                    }
                                 }
                                 if (hasSkipped) {
                                     summary.failedNotes.take(4).forEach { note ->

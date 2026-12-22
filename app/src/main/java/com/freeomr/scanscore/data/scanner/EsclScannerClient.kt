@@ -3,6 +3,7 @@ package com.freeomr.scanscore.data.scanner
 import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
+import android.net.wifi.WifiManager
 import android.os.Build
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +28,7 @@ import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.URI
 import java.net.URL
+import java.security.MessageDigest
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -83,12 +85,22 @@ data class EsclScannerStatus(
 
     fun findJob(jobUrl: String): EsclJobStatusInfo? {
         if (jobs.isEmpty()) return null
-        val jobTail = jobUrl.trimEnd('/').substringAfterLast('/')
-        return jobs.firstOrNull { j ->
+        val normalizedTarget = jobUrl.trimEnd('/')
+        val jobTail = normalizedTarget.substringAfterLast('/')
+        val exact = jobs.firstOrNull { j ->
             val u = j.jobUri.trimEnd('/')
-            u.isNotEmpty() && (u.equals(jobUrl.trimEnd('/'), ignoreCase = true) ||
-                u.substringAfterLast('/') == jobTail)
+            u.isNotEmpty() && (u.equals(normalizedTarget, ignoreCase = true) ||
+                u.substringAfterLast('/').equals(jobTail, ignoreCase = true))
         }
+        if (exact != null) return exact
+        // Some printer firmwares omit JobUri or rewrite its prefix; fall back safely to the sole job or sole active job
+        if (jobs.size == 1) return jobs[0]
+        val activeJobs = jobs.filter {
+            it.jobState.equals("Processing", ignoreCase = true) ||
+                it.jobState.equals("Pending", ignoreCase = true) ||
+                it.imagesToTransfer > 0
+        }
+        return if (activeJobs.size == 1) activeJobs[0] else null
     }
 }
 
@@ -520,6 +532,13 @@ object EsclNetworkClient {
     ): List<DiscoveredEsclScanner> = withContext(Dispatchers.IO) {
         val nsd = context.applicationContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
             ?: return@withContext emptyList()
+        val wifiMgr = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
+        val multicastLock = runCatching {
+            wifiMgr?.createMulticastLock("ScanScoreFree:EsclMdns")?.apply {
+                setReferenceCounted(false)
+                acquire()
+            }
+        }.getOrNull()
 
         val resolveMutex = Mutex()
         val listeners = ArrayList<NsdManager.DiscoveryListener>()
@@ -609,6 +628,9 @@ object EsclNetworkClient {
             listeners.forEach { listener ->
                 runCatching { nsd.stopServiceDiscovery(listener) }
             }
+            runCatching {
+                if (multicastLock?.isHeld == true) multicastLock.release()
+            }
         }
     }
 
@@ -690,15 +712,29 @@ object EsclNetworkClient {
         val mimeType: String
     )
 
+    private fun sha256Hex(bytes: ByteArray): String {
+        val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
+        val hex = CharArray(digest.size * 2)
+        val chars = "0123456789abcdef"
+        for (i in digest.indices) {
+            val v = digest[i].toInt() and 0xFF
+            hex[i * 2] = chars[v ushr 4]
+            hex[i * 2 + 1] = chars[v and 0x0F]
+        }
+        return String(hex)
+    }
+
     /**
      * Triggers an ADF / Platen eSCL scan job at 300 DPI and pipelines page pulls into a bounded buffer
      * so printer RAM never stalls or times out while the phone grades previous sheets.
+     * Protects against duplicate NextDocument replays (SHA-256) and premature ADF stops on status/network blips.
      */
     suspend fun executeScanJob(
         scanner: DiscoveredEsclScanner,
         preferredSource: EsclInputSource,
         cacheDir: File? = null,
         onProgressStatus: (String) -> Unit,
+        onDuplicatePageSkipped: (Int) -> Unit = {},
         onDocumentPage: suspend (EsclScannedDocument) -> Unit
     ): Result<Int> = withContext(Dispatchers.IO) {
         var jobUrl: String? = null
@@ -723,10 +759,10 @@ object EsclNetworkClient {
             if ((postResult.first == 400 || postResult.first == 422) && activeConfig.intent != "Document") {
                 activeConfig = activeConfig.copy(intent = "Document")
                 postResult = httpPostXml(scanJobsEndpoint, EsclProtocol.buildScanSettingsXml(activeConfig), timeoutMs = 15000)
-                if ((postResult.first == 400 || postResult.first == 422) && activeConfig.duplex != null) {
-                    activeConfig = activeConfig.copy(duplex = null)
-                    postResult = httpPostXml(scanJobsEndpoint, EsclProtocol.buildScanSettingsXml(activeConfig), timeoutMs = 15000)
-                }
+            }
+            if ((postResult.first == 400 || postResult.first == 422) && activeConfig.duplex != null) {
+                activeConfig = activeConfig.copy(duplex = null)
+                postResult = httpPostXml(scanJobsEndpoint, EsclProtocol.buildScanSettingsXml(activeConfig), timeoutMs = 15000)
             }
             val (postCode, postLocation, postErrBody) = postResult
 
@@ -739,8 +775,9 @@ object EsclNetworkClient {
                 return@withContext Result.failure(IllegalStateException(hint))
             }
 
-            jobUrl = EsclProtocol.resolveJobLocationUrl(scanJobsEndpoint, postLocation)
-            val nextDocUrl = "$jobUrl/NextDocument"
+            val activeJobUrl = EsclProtocol.resolveJobLocationUrl(scanJobsEndpoint, postLocation)
+            jobUrl = activeJobUrl
+            val nextDocUrl = "$activeJobUrl/NextDocument"
             val pulledPageNo = AtomicInteger(0)
             val processedPageNo = AtomicInteger(0)
             val pullError = AtomicReference<Throwable?>(null)
@@ -753,7 +790,61 @@ object EsclNetworkClient {
                     var busyRetries = 0
                     var emptyGapRetries = 0
                     var ioRetries = 0
-                    var triedAdfIdleConfirm = false
+                    var nullStatusRetries = 0
+                    var adfLoadedRetries = 0
+                    var consecutiveDuplicates = 0
+                    val seenDocHashes = HashSet<String>()
+                    val duplicatePages = AtomicInteger(0)
+
+                    suspend fun shouldKeepPollingAfterNoPage(): Boolean {
+                        if (activeConfig.inputSource == EsclInputSource.PLATEN) return false
+                        val st = runCatching { refreshStatus(scanner.baseUrl) }.getOrNull()
+                        if (st != null && st.hasAdfError) {
+                            pullError.compareAndSet(
+                                null,
+                                IllegalStateException("Printer ADF stopped after ${pulledPageNo.get()} sheet(s): ${st.adfState}.")
+                            )
+                            return false
+                        }
+                        val jobInfo = st?.findJob(activeJobUrl)
+                        if (jobInfo?.jobState?.equals("Aborted", ignoreCase = true) == true) {
+                            pullError.compareAndSet(
+                                null,
+                                IllegalStateException("Printer scan job aborted after ${pulledPageNo.get()} sheet(s). Check paper feeder.")
+                            )
+                            return false
+                        }
+                        val completedAhead = jobInfo != null && jobInfo.imagesCompleted > pulledPageNo.get()
+                        val jobExplicitlyDone = jobInfo != null &&
+                            jobInfo.jobState.equals("Completed", ignoreCase = true) &&
+                            jobInfo.imagesToTransfer == 0 &&
+                            !completedAhead
+                        if (jobExplicitlyDone) return false
+
+                        val jobStillRunning = jobInfo != null && (
+                            jobInfo.jobState.equals("Processing", ignoreCase = true) ||
+                                jobInfo.jobState.equals("Pending", ignoreCase = true) ||
+                                jobInfo.imagesToTransfer > 0 ||
+                                completedAhead
+                            )
+                        val scannerStillScanning = st != null && st.jobs.isEmpty() &&
+                            st.state.equals("Processing", ignoreCase = true)
+                        if ((jobStillRunning || scannerStillScanning) && emptyGapRetries < 80) {
+                            emptyGapRetries++
+                            return true
+                        }
+                        if (st == null && pulledPageNo.get() > 0 && nullStatusRetries < 4) {
+                            nullStatusRetries++
+                            return true
+                        }
+                        val adfStillLoaded = st != null && st.isAdfLoaded && !st.isAdfEmpty && !st.hasAdfError
+                        if (adfStillLoaded && pulledPageNo.get() > 0 && adfLoadedRetries < 4) {
+                            adfLoadedRetries++
+                            return true
+                        }
+                        return false
+                    }
+
                     try {
                         while (true) {
                             coroutineContext.ensureActive()
@@ -770,13 +861,13 @@ object EsclNetworkClient {
                                 throw ce
                             } catch (t: Throwable) {
                                 val st = runCatching { refreshStatus(scanner.baseUrl) }.getOrNull()
-                                val jobInfo = st?.findJob(jobUrl)
+                                val jobInfo = st?.findJob(activeJobUrl)
                                 val stillActive = jobInfo?.jobState?.let {
                                     it.equals("Processing", ignoreCase = true) || it.equals("Pending", ignoreCase = true)
                                 } == true || (jobInfo?.imagesToTransfer ?: 0) > 0
-                                if (ioRetries < 2 && (stillActive || curPulled == 0)) {
+                                if (ioRetries < 3 && (stillActive || st == null || curPulled == 0)) {
                                     ioRetries++
-                                    delay(650L)
+                                    delay(850L)
                                     continue
                                 }
                                 throw t
@@ -784,10 +875,27 @@ object EsclNetworkClient {
                             when (docResp.code) {
                                 in 200..299 -> {
                                     busyRetries = 0
-                                    emptyGapRetries = 0
                                     ioRetries = 0
-                                    triedAdfIdleConfirm = false
                                     if (docResp.bytes.isNotEmpty()) {
+                                        val docHash = sha256Hex(docResp.bytes)
+                                        if (!seenDocHashes.add(docHash)) {
+                                            val dupCount = duplicatePages.incrementAndGet()
+                                            consecutiveDuplicates++
+                                            onDuplicatePageSkipped(dupCount)
+                                            if (consecutiveDuplicates >= 8) {
+                                                pullError.compareAndSet(
+                                                    null,
+                                                    IllegalStateException("Printer repeatedly re-sent the same page ($dupCount duplicate(s) skipped). Check feeder and retry.")
+                                                )
+                                                break
+                                            }
+                                            delay(450L)
+                                            continue
+                                        }
+                                        emptyGapRetries = 0
+                                        nullStatusRetries = 0
+                                        adfLoadedRetries = 0
+                                        consecutiveDuplicates = 0
                                         val nextNo = pulledPageNo.incrementAndGet()
                                         val mime = docResp.contentType.ifBlank { activeConfig.documentFormat }
                                         val tmp = cacheDir?.let { dir ->
@@ -809,45 +917,16 @@ object EsclNetworkClient {
                                         }
                                         if (activeConfig.inputSource == EsclInputSource.PLATEN) break
                                     } else {
+                                        if (shouldKeepPollingAfterNoPage()) {
+                                            delay(700L)
+                                            continue
+                                        }
                                         break
                                     }
                                 }
                                 204, 404, 410 -> {
-                                    if (activeConfig.inputSource == EsclInputSource.PLATEN) break
-                                    val st = runCatching { refreshStatus(scanner.baseUrl) }.getOrNull()
-                                    if (st != null && st.hasAdfError) {
-                                        pullError.compareAndSet(
-                                            null,
-                                            IllegalStateException("Printer ADF stopped after ${pulledPageNo.get()} sheet(s): ${st.adfState}.")
-                                        )
-                                        break
-                                    }
-                                    val jobInfo = st?.findJob(jobUrl)
-                                    val jobStillRunning = jobInfo != null && (
-                                        jobInfo.jobState.equals("Processing", ignoreCase = true) ||
-                                            jobInfo.jobState.equals("Pending", ignoreCase = true) ||
-                                            jobInfo.imagesToTransfer > 0
-                                        )
-                                    val jobAborted = jobInfo?.jobState?.equals("Aborted", ignoreCase = true) == true
-                                    if (jobAborted) {
-                                        pullError.compareAndSet(
-                                            null,
-                                            IllegalStateException("Printer scan job aborted after ${pulledPageNo.get()} sheet(s). Check paper feeder.")
-                                        )
-                                        break
-                                    }
-                                    val scannerStillScanning = st != null && st.jobs.isEmpty() &&
-                                        st.state.equals("Processing", ignoreCase = true)
-                                    if ((jobStillRunning || scannerStillScanning) && emptyGapRetries < 60) {
-                                        emptyGapRetries++
-                                        delay(750L)
-                                        continue
-                                    }
-                                    val canConfirmAdfLoadedOnce = st != null && st.jobs.isEmpty() &&
-                                        st.isAdfLoaded && pulledPageNo.get() > 0 && !triedAdfIdleConfirm
-                                    if (canConfirmAdfLoadedOnce) {
-                                        triedAdfIdleConfirm = true
-                                        delay(250L)
+                                    if (shouldKeepPollingAfterNoPage()) {
+                                        delay(700L)
                                         continue
                                     }
                                     break

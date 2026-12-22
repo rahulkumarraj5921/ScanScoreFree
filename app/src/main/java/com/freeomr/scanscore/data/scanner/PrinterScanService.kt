@@ -484,8 +484,13 @@ object HardwareScanCoordinator {
 
             val allSaved = ArrayList<ScanResultEntity>()
             val allFails = ArrayList<String>()
+            val allDups = ArrayList<String>()
+            val allConflicts = ArrayList<String>()
+            val batchDeduplicator = BatchScanDeduplicator()
+            val esclDuplicates = java.util.concurrent.atomic.AtomicInteger(0)
             var pulledPages = 0
             var evalTotal = 0
+            var batchDupTotal = 0
 
             val saveScanFn: suspend (com.freeomr.scanscore.domain.model.OmrReadResult) -> ScanResultEntity? = { read ->
                 val saved = withContext(NonCancellable) {
@@ -506,6 +511,12 @@ object HardwareScanCoordinator {
                         _state.update { it.copy(liveStatus = msg) }
                         PrinterScanForegroundService.updateProgress(appCtx, msg)
                     },
+                    onDuplicatePageSkipped = { count ->
+                        esclDuplicates.set(count)
+                        val msg = "Duplicate printer replay skipped ($count) — pulling next sheet..."
+                        _state.update { it.copy(liveStatus = msg) }
+                        PrinterScanForegroundService.updateProgress(appCtx, msg)
+                    },
                     onDocumentPage = { doc ->
                         val pageSummary = BatchOmrImportEngine.processDocumentBytes(
                             context = appCtx,
@@ -515,6 +526,7 @@ object HardwareScanCoordinator {
                             spec = spec,
                             splitTwoPerA4For50Q = splitTwoPerA4,
                             saveScan = saveScanFn,
+                            deduplicator = batchDeduplicator,
                             onStatus = { msg ->
                                 _state.update { it.copy(liveStatus = msg) }
                                 PrinterScanForegroundService.updateProgress(appCtx, msg)
@@ -524,24 +536,36 @@ object HardwareScanCoordinator {
                         evalTotal += pageSummary.evaluatedSheets
                         allSaved.addAll(pageSummary.savedScans)
                         allFails.addAll(pageSummary.failedNotes)
+                        batchDupTotal += pageSummary.duplicateCount
+                        allDups.addAll(pageSummary.duplicateNotes)
+                        allConflicts.addAll(pageSummary.rollConflictNotes)
                         _state.update { it.copy(liveGradedCount = allSaved.size) }
                         PrinterScanForegroundService.updateProgress(
                             appCtx,
-                            "Graded ${allSaved.size} sheet(s) from $pulledPages page(s)..."
+                            "Graded ${allSaved.size} unique sheet(s) from $pulledPages page(s)..."
                         )
                     }
                 )
+
+                val totalDupCount = esclDuplicates.get() + batchDupTotal
+                val totalPrinterPages = pulledPages + esclDuplicates.get()
+                val dupNotesFinal = if (esclDuplicates.get() > 0) {
+                    listOf("Printer re-sent ${esclDuplicates.get()} exact duplicate page(s) — skipped automatically") + allDups
+                } else allDups
 
                 jobResult.onSuccess {
                     completeBatch(
                         exam = exam,
                         summary = BatchScanSummary(
                             sourceLabel = scanner.name,
-                            totalInputPages = pulledPages,
+                            totalInputPages = totalPrinterPages,
                             evaluatedSheets = evalTotal,
                             savedCount = allSaved.size,
                             failedNotes = allFails,
-                            savedScans = allSaved
+                            savedScans = allSaved,
+                            duplicateCount = totalDupCount,
+                            duplicateNotes = dupNotesFinal,
+                            rollConflictNotes = allConflicts
                         )
                     )
                 }.onFailure { err ->
@@ -550,11 +574,14 @@ object HardwareScanCoordinator {
                             exam = exam,
                             summary = BatchScanSummary(
                                 sourceLabel = scanner.name,
-                                totalInputPages = pulledPages,
+                                totalInputPages = totalPrinterPages,
                                 evaluatedSheets = evalTotal,
                                 savedCount = allSaved.size,
                                 failedNotes = allFails + (err.localizedMessage ?: "Stopped mid-job"),
-                                savedScans = allSaved
+                                savedScans = allSaved,
+                                duplicateCount = totalDupCount,
+                                duplicateNotes = dupNotesFinal,
+                                rollConflictNotes = allConflicts
                             )
                         )
                     } else {
@@ -567,18 +594,23 @@ object HardwareScanCoordinator {
                     }
                 }
             } catch (_: CancellationException) {
+                val totalDupCount = esclDuplicates.get() + batchDupTotal
+                val totalPrinterPages = pulledPages + esclDuplicates.get()
                 if (allSaved.isNotEmpty()) {
                     _state.update { cur ->
                         cur.copy(
                             lastSummary = BatchScanSummary(
                                 sourceLabel = scanner.name,
-                                totalInputPages = pulledPages,
+                                totalInputPages = totalPrinterPages,
                                 evaluatedSheets = evalTotal,
                                 savedCount = allSaved.size,
                                 failedNotes = allFails,
-                                savedScans = allSaved
+                                savedScans = allSaved,
+                                duplicateCount = totalDupCount,
+                                duplicateNotes = allDups,
+                                rollConflictNotes = allConflicts
                             ),
-                            liveStatus = "Stopped scan after ${allSaved.size} sheet(s)."
+                            liveStatus = "Stopped scan after ${allSaved.size} unique sheet(s)."
                         )
                     }
                 } else {
@@ -731,9 +763,17 @@ object HardwareScanCoordinator {
                         "${summary.failedNotes.size} skipped/issue(s) while grading ${summary.totalInputPages} printer page(s). Review below before exporting."
                     } else null,
                     liveStatus = if (hasIssues) {
-                        "Attention: ${summary.savedCount} graded, ${summary.failedNotes.size} skipped/issue."
+                        buildString {
+                            append("Attention: ${summary.savedCount} graded")
+                            if (summary.duplicateCount > 0) append(", ${summary.duplicateCount} dup skipped")
+                            append(", ${summary.failedNotes.size} skipped/issue.")
+                        }
                     } else {
-                        "This Scan: ${summary.savedCount} sheet(s) graded at 100% accuracy."
+                        buildString {
+                            append("Done: ${summary.savedCount} unique sheet(s) graded")
+                            if (summary.duplicateCount > 0) append(" (${summary.duplicateCount} duplicate skipped)")
+                            append(".")
+                        }
                     },
                     pendingAutoPdf = autoPdf
                 )

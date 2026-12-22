@@ -1,7 +1,9 @@
 package com.freeomr.scanscore.data.scanner
 
+import com.freeomr.scanscore.domain.model.BubbleState
 import com.freeomr.scanscore.domain.model.NormalizedPoint
 import com.freeomr.scanscore.domain.model.OmrReadResult
+import com.freeomr.scanscore.domain.model.QuestionBubbleRead
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -602,5 +604,224 @@ class EsclProtocolTest {
             runCatching { serverThread.join(1000) }
             tempCacheDir.deleteRecursively()
         }
+    }
+
+    @Test
+    fun `skips exact duplicate HTTP replay pages and keeps pulling remaining unique ADF sheets`() = runBlocking {
+        val page1 = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x11, 0x22, 0x33)
+        val page2 = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x44, 0x55, 0x66)
+        val page3 = byteArrayOf(0xFF.toByte(), 0xD8.toByte(), 0x77, 0x88.toByte(), 0x99.toByte())
+        val pullStep = AtomicInteger(0)
+        val dupCallbackCount = AtomicInteger(0)
+        val running = AtomicBoolean(true)
+
+        val capsBytes = """
+            <scan:ScannerCapabilities xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm" xmlns:scan="http://schemas.hp.com/schemas/imaging/con/eSCL/2014/05">
+              <pwg:MakeAndModel>Dup Replay ADF</pwg:MakeAndModel>
+              <scan:Adf><scan:AdfSimplexInputCaps><scan:MaxWidth>2550</scan:MaxWidth><scan:MaxHeight>3508</scan:MaxHeight></scan:AdfSimplexInputCaps></scan:Adf>
+            </scan:ScannerCapabilities>
+        """.trimIndent().toByteArray(Charsets.UTF_8)
+        fun buildStatusBytes(jobStarted: Boolean): ByteArray {
+            val adfState = if (jobStarted) "ScannerAdfEmpty" else "ScannerAdfLoaded"
+            val state = if (jobStarted) "Idle" else "Idle"
+            val jobBlock = if (jobStarted) {
+                """
+                  <scan:Jobs>
+                    <scan:JobInfo>
+                      <pwg:JobUri>/eSCL/ScanJobs/555</pwg:JobUri>
+                      <pwg:JobState>Completed</pwg:JobState>
+                      <scan:ImagesCompleted>3</scan:ImagesCompleted>
+                      <scan:ImagesToTransfer>0</scan:ImagesToTransfer>
+                    </scan:JobInfo>
+                  </scan:Jobs>
+                """.trimIndent()
+            } else ""
+            return """
+                <scan:ScannerStatus xmlns:pwg="http://www.pwg.org/schemas/2010/12/sm" xmlns:scan="http://schemas.hp.com/schemas/imaging/con/eSCL/2014/05">
+                  <pwg:State>$state</pwg:State>
+                  <scan:AdfState>$adfState</scan:AdfState>
+                  $jobBlock
+                </scan:ScannerStatus>
+            """.trimIndent().toByteArray(Charsets.UTF_8)
+        }
+
+        val serverSocket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+        val serverThread = thread(isDaemon = true) {
+            while (running.get()) {
+                val client = runCatching { serverSocket.accept() }.getOrNull() ?: break
+                thread(isDaemon = true) {
+                    client.use { sock ->
+                        val input = BufferedInputStream(sock.getInputStream())
+                        val out = sock.getOutputStream()
+                        val headerSb = StringBuilder()
+                        var prev4 = 0
+                        while (true) {
+                            val b = input.read()
+                            if (b == -1) break
+                            headerSb.append(b.toChar())
+                            prev4 = ((prev4 shl 8) or (b and 0xFF))
+                            if (prev4 == 0x0D0A0D0A) break
+                        }
+                        val lines = headerSb.toString().split("\r\n")
+                        val requestLine = lines.firstOrNull().orEmpty().split(' ')
+                        val method = requestLine.getOrElse(0) { "" }
+                        val path = requestLine.getOrElse(1) { "" }
+                        val contentLength = lines.firstOrNull { it.startsWith("Content-Length:", ignoreCase = true) }
+                            ?.substringAfter(':')?.trim()?.toIntOrNull() ?: 0
+                        if (contentLength > 0) {
+                            val skipped = ByteArray(contentLength)
+                            var read = 0
+                            while (read < contentLength) {
+                                val r = input.read(skipped, read, contentLength - read)
+                                if (r <= 0) break
+                                read += r
+                            }
+                        }
+                        fun writeHttp(status: String, headers: String, body: ByteArray) {
+                            val hdr = "HTTP/1.1 $status\r\n${headers}Content-Length: ${body.size}\r\nConnection: close\r\n\r\n"
+                            out.write(hdr.toByteArray(Charsets.US_ASCII))
+                            if (body.isNotEmpty()) out.write(body)
+                            out.flush()
+                        }
+                        when {
+                            method == "GET" && path == "/eSCL/ScannerCapabilities" ->
+                                writeHttp("200 OK", "Content-Type: text/xml\r\n", capsBytes)
+                            method == "GET" && path == "/eSCL/ScannerStatus" ->
+                                writeHttp("200 OK", "Content-Type: text/xml\r\n", buildStatusBytes(pullStep.get() > 0))
+                            method == "POST" && path == "/eSCL/ScanJobs" ->
+                                writeHttp("201 Created", "Location: /eSCL/ScanJobs/555\r\n", ByteArray(0))
+                            method == "GET" && path == "/eSCL/ScanJobs/555/NextDocument" -> {
+                                when (pullStep.incrementAndGet()) {
+                                    1 -> writeHttp("200 OK", "Content-Type: image/jpeg\r\n", page1)
+                                    2 -> writeHttp("200 OK", "Content-Type: image/jpeg\r\n", page2)
+                                    3 -> writeHttp("200 OK", "Content-Type: image/jpeg\r\n", page2) // firmware replay dup!
+                                    4 -> writeHttp("200 OK", "Content-Type: image/jpeg\r\n", ByteArray(0)) // empty 200 glitch while imagesCompleted=3 > pulled=2
+                                    5 -> writeHttp("200 OK", "Content-Type: image/jpeg\r\n", page3)
+                                    else -> writeHttp("404 Not Found", "", ByteArray(0))
+                                }
+                            }
+                            method == "DELETE" && path.startsWith("/eSCL/ScanJobs/555") ->
+                                writeHttp("200 OK", "", ByteArray(0))
+                            else -> writeHttp("404 Not Found", "", ByteArray(0))
+                        }
+                    }
+                }
+            }
+        }
+
+        try {
+            val scanner = EsclNetworkClient.connectManual("127.0.0.1:${serverSocket.localPort}").getOrThrow()
+            val received = ArrayList<EsclScannedDocument>()
+            val res = EsclNetworkClient.executeScanJob(
+                scanner = scanner,
+                preferredSource = EsclInputSource.ADF,
+                onProgressStatus = {},
+                onDuplicatePageSkipped = { c -> dupCallbackCount.set(c) },
+                onDocumentPage = { doc -> received.add(doc) }
+            )
+            assertTrue("Expected replay-guarded scan to succeed: ${res.exceptionOrNull()}", res.isSuccess)
+            assertEquals(3, res.getOrThrow())
+            assertEquals(1, dupCallbackCount.get())
+            assertEquals(listOf(0x11.toByte(), 0x44.toByte(), 0x77.toByte()), received.map { it.bytes[2] })
+        } finally {
+            running.set(false)
+            runCatching { serverSocket.close() }
+            runCatching { serverThread.join(1000) }
+        }
+    }
+
+    @Test
+    fun `BatchScanDeduplicator blocks duplicates safely without dropping distinct or conflicted students`() {
+        fun makeRead(
+            roll: String,
+            setCode: String,
+            answers: List<Int>,
+            warpedPatternSeed: Int = 0
+        ): OmrReadResult {
+            val w = 32
+            val h = 32
+            val px = IntArray(w * h) { idx ->
+                val x = idx % w
+                val y = idx / w
+                val v = ((x * 7 + y * 5 + warpedPatternSeed * 37) and 0xFF)
+                (0xFF shl 24) or (v shl 16) or (v shl 8) or v
+            }
+            return OmrReadResult(
+                success = true,
+                rollNumber = roll,
+                detectedSetCode = setCode,
+                questionReads = answers.mapIndexed { i, opt ->
+                    QuestionBubbleRead(
+                        questionNumber = i + 1,
+                        selectedOption = if (opt >= 0) opt else null,
+                        markedOptions = if (opt >= 0) listOf(opt) else emptyList(),
+                        state = if (opt >= 0) BubbleState.FILLED else BubbleState.EMPTY,
+                        optionScores = List(4) { o -> if (o == opt) 0.9f else 0.05f },
+                        confidence = 0.95f
+                    )
+                },
+                warpedPixels = px,
+                warpedWidth = w,
+                warpedHeight = h
+            )
+        }
+
+        val dedup = BatchScanDeduplicator()
+        // Raw bytes dedup
+        assertEquals(null, dedup.checkAndRecordRawBytes("Sheet #1", byteArrayOf(1, 2, 3, 4)))
+        assertEquals("Sheet #1", dedup.checkAndRecordRawBytes("Sheet #2", byteArrayOf(1, 2, 3, 4)))
+
+        val baseAns = List(50) { it % 4 }
+        val oneBubbleDiff = baseAns.toMutableList().apply { this[10] = (this[10] + 1) % 4 }
+        val differentAns = List(50) { (it + 2) % 4 }
+
+        // First valid Roll 46 Set B accepted
+        val r1 = makeRead("46", "B", baseAns, warpedPatternSeed = 1)
+        assertTrue(dedup.inspectRead("Sheet #1", r1) is DuplicateCheckVerdict.Unique)
+        dedup.recordAccepted("Sheet #1", r1)
+
+        // Exact & 1-bubble-diff re-scan of Roll 046 Set B -> DUPLICATE
+        val r2 = makeRead("046", "B", oneBubbleDiff, warpedPatternSeed = 2)
+        assertTrue(dedup.inspectRead("Sheet #2", r2) is DuplicateCheckVerdict.Duplicate)
+
+        // Different student mistakenly bubbling Roll 46 with different answers -> ROLL_CONFLICT (KEPT!)
+        val r3 = makeRead("46", "B", differentAns, warpedPatternSeed = 3)
+        assertTrue(dedup.inspectRead("Sheet #3", r3) is DuplicateCheckVerdict.RollConflict)
+        dedup.recordAccepted("Sheet #3", r3)
+
+        // Two distinct blank-roll ("000") students with different sheet images -> BOTH KEPT!
+        val b1 = makeRead("000", "A", baseAns, warpedPatternSeed = 10)
+        val b2 = makeRead("000", "A", baseAns, warpedPatternSeed = 25)
+        assertTrue(dedup.inspectRead("Sheet #4", b1) is DuplicateCheckVerdict.Unique)
+        dedup.recordAccepted("Sheet #4", b1)
+        assertTrue(dedup.inspectRead("Sheet #5", b2) is DuplicateCheckVerdict.Unique)
+
+        // Same blank-roll physical sheet re-scanned (same warped dHash + answers) -> DUPLICATE!
+        val b1Replay = makeRead("000", "A", baseAns, warpedPatternSeed = 10)
+        assertTrue(dedup.inspectRead("Sheet #6", b1Replay) is DuplicateCheckVerdict.Duplicate)
+    }
+
+    @Test
+    fun `BatchHalfSheetHelper isDuplicateHalfSheet catches vertical overlap across skewed crops`() {
+        val existingRanges = listOf(0.08f to 0.48f)
+        val existingCenters = listOf(0.28f)
+        // Skewed slip overlapping ~60% vertically even though center shifted by 0.25f
+        assertTrue(
+            BatchHalfSheetHelper.isDuplicateHalfSheet(
+                existingRanges = existingRanges,
+                existingCentersY = existingCenters,
+                candidateRange = 0.24f to 0.82f,
+                candidateCenterY = 0.53f
+            )
+        )
+        // Distinct bottom 50Q half-sheet has zero overlap and large center separation
+        assertFalse(
+            BatchHalfSheetHelper.isDuplicateHalfSheet(
+                existingRanges = existingRanges,
+                existingCentersY = existingCenters,
+                candidateRange = 0.54f to 0.94f,
+                candidateCenterY = 0.74f
+            )
+        )
     }
 }

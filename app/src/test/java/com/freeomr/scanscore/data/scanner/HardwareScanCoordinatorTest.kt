@@ -96,4 +96,35 @@ class HardwareScanCoordinatorTest {
         assertEquals(32, cleanState.pendingAutoPdf?.batchScans?.size)
         HardwareScanCoordinator.consumePendingAutoPdf()
     }
+
+    @Test
+    fun completeBatch_reportsSkippedDuplicatesAndExportsCleanDeduplicatedPdf() {
+        val exam = ExamConfig(id = 88L, title = "Class Test", subject = "Science")
+        val uniqueScans = List(30) { idx ->
+            ScanResultEntity(id = (idx + 1).toLong(), examId = 88L, rollNumber = "${201 + idx}")
+        }
+        HardwareScanCoordinator.setAutoGeneratePdf(true)
+        HardwareScanCoordinator.setAutoPdfAudience("CLASS")
+        HardwareScanCoordinator.consumePendingAutoPdf()
+
+        HardwareScanCoordinator.completeBatch(
+            exam = exam,
+            summary = BatchScanSummary(
+                sourceLabel = "HP ADF",
+                totalInputPages = 32,
+                evaluatedSheets = 32,
+                savedCount = 30,
+                failedNotes = emptyList(),
+                savedScans = uniqueScans,
+                duplicateCount = 2,
+                duplicateNotes = listOf("Sheet #10: Duplicate of Sheet #9 (Roll 209, Set A)")
+            )
+        )
+        val state = HardwareScanCoordinator.state.value
+        assertNull(state.liveErrorText)
+        assertEquals(2, state.lastSummary?.duplicateCount)
+        assertEquals(30, state.pendingAutoPdf?.batchScans?.size)
+        assertTrue(state.liveStatus.contains("2 duplicate skipped"))
+        HardwareScanCoordinator.consumePendingAutoPdf()
+    }
 }

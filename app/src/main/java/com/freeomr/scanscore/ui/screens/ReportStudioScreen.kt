@@ -16,9 +16,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -139,7 +139,7 @@ fun ReportStudioScreen(
                         AudienceOptionRow(
                             label = "All Checked OMR Sheets (Preview)",
                             subtitle = "Every student's scanned sheet with green/red rings",
-                            icon = Icons.Rounded.FactCheck,
+                            icon = Icons.AutoMirrored.Rounded.FactCheck,
                             selected = audience == "CHECKED_OMR"
                         ) { audience = "CHECKED_OMR" }
                     }

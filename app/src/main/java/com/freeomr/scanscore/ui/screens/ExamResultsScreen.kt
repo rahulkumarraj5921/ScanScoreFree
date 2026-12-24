@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -21,6 +22,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.FactCheck
 import androidx.compose.material.icons.automirrored.rounded.TrendingDown
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Assessment
@@ -28,7 +30,6 @@ import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Delete
 import androidx.compose.material.icons.rounded.DocumentScanner
-import androidx.compose.material.icons.rounded.FactCheck
 import androidx.compose.material.icons.rounded.FileDownload
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.HowToReg
@@ -49,6 +50,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -88,6 +90,7 @@ import com.freeomr.scanscore.ui.components.MetricTile
 import com.freeomr.scanscore.ui.components.ScanCard
 import com.freeomr.scanscore.ui.components.StatusPill
 import com.freeomr.scanscore.ui.theme.ScanColors
+import com.freeomr.scanscore.ui.theme.ScanTouchTargets
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -120,6 +123,7 @@ fun ExamResultsScreen(
     checkedOmrExportProgress: String? = null,
     onDownloadAllCheckedOmr: (() -> Unit)? = null
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     val exam = remember(examEntity) { examEntity.toDomain() }
     var selectedTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
@@ -170,7 +174,7 @@ fun ExamResultsScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(ScanColors.SageBackground)
+            .background(colorScheme.background)
     ) {
         // Header (mirrors rank.webp)
         Row(
@@ -180,37 +184,39 @@ fun ExamResultsScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colorScheme.onBackground)
             }
             Text(
                 text = exam.title,
                 fontSize = 19.sp,
                 fontWeight = FontWeight.Bold,
+                color = colorScheme.onBackground,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
             Surface(
                 onClick = { onOpenReportStudio(null) },
+                modifier = Modifier.heightIn(min = 44.dp),
                 shape = RoundedCornerShape(10.dp),
-                color = ScanColors.CardWhite,
-                border = BorderStroke(1.dp, ScanColors.BorderSage)
+                color = colorScheme.surface,
+                border = BorderStroke(1.dp, colorScheme.outline)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
-                    Icon(Icons.Rounded.PictureAsPdf, null, tint = ScanColors.WrongRed, modifier = Modifier.size(16.dp))
-                    Text("Export PDF", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                    Icon(Icons.Rounded.PictureAsPdf, null, tint = colorScheme.error, modifier = Modifier.size(16.dp))
+                    Text("Export PDF", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = colorScheme.onSurface)
                 }
             }
             IconButton(onClick = onExportCsv) {
-                Icon(Icons.Rounded.FileDownload, contentDescription = "Export CSV", tint = ScanColors.EmeraldPrimary)
+                Icon(Icons.Rounded.FileDownload, contentDescription = "Export CSV", tint = colorScheme.primary)
             }
             if (onOpenHardwareScanner != null) {
                 IconButton(onClick = onOpenHardwareScanner) {
-                    Icon(Icons.Rounded.Print, contentDescription = "Wi-Fi / ADF Scanner", tint = ScanColors.EmeraldPrimary)
+                    Icon(Icons.Rounded.Print, contentDescription = "Wi-Fi / ADF Scanner", tint = colorScheme.primary)
                 }
             }
         }
@@ -220,22 +226,23 @@ fun ExamResultsScreen(
             onClick = onExportCsv,
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = ScanTouchTargets.MinSize)
                 .padding(horizontal = 16.dp),
             shape = RoundedCornerShape(12.dp),
-            color = ScanColors.CardWhite,
-            border = BorderStroke(1.dp, ScanColors.BorderSage)
+            color = colorScheme.surface,
+            border = BorderStroke(1.dp, colorScheme.outline)
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(Icons.Rounded.Share, null, tint = ScanColors.EmeraldPrimary, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Share, null, tint = colorScheme.primary, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
                 Text(
                     "Export CSV spreadsheet & share full marks",
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = ScanColors.EmeraldPrimary,
+                    color = colorScheme.primary,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -249,17 +256,18 @@ fun ExamResultsScreen(
                 onClick = { if (canDownloadChecked) onDownloadAllCheckedOmr() },
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = ScanTouchTargets.MinSize)
                     .padding(horizontal = 16.dp),
                 shape = RoundedCornerShape(12.dp),
-                color = if (presentScans.isNotEmpty()) ScanColors.EmeraldSoft else ScanColors.SoftSurface,
-                border = BorderStroke(1.dp, if (presentScans.isNotEmpty()) ScanColors.EmeraldPrimary.copy(alpha = 0.35f) else ScanColors.BorderSage)
+                color = if (presentScans.isNotEmpty()) colorScheme.primaryContainer else colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, if (presentScans.isNotEmpty()) colorScheme.primary.copy(alpha = 0.35f) else colorScheme.outline)
             ) {
                 Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            Icons.Rounded.FactCheck,
+                            Icons.AutoMirrored.Rounded.FactCheck,
                             contentDescription = null,
-                            tint = if (presentScans.isNotEmpty()) ScanColors.EmeraldDark else ScanColors.MutedText,
+                            tint = if (presentScans.isNotEmpty()) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(19.dp)
                         )
                         Spacer(Modifier.width(8.dp))
@@ -268,7 +276,7 @@ fun ExamResultsScreen(
                                 text = checkedOmrExportProgress ?: "Download All Checked OMR Sheets PDF (${presentScans.size})",
                                 fontSize = 12.8.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (presentScans.isNotEmpty()) ScanColors.EmeraldDark else ScanColors.MutedText,
+                                color = if (presentScans.isNotEmpty()) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -276,7 +284,7 @@ fun ExamResultsScreen(
                                 text = if (isExportingChecked) "Generating preview sheets with green/red rings..."
                                 else "All students' preview-checked sheets together • 1 per page",
                                 fontSize = 11.sp,
-                                color = ScanColors.MutedText,
+                                color = colorScheme.onSurfaceVariant,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
@@ -285,13 +293,13 @@ fun ExamResultsScreen(
                             CircularProgressIndicator(
                                 modifier = Modifier.size(16.dp),
                                 strokeWidth = 2.dp,
-                                color = ScanColors.EmeraldPrimary
+                                color = colorScheme.primary
                             )
                         } else {
                             Icon(
                                 Icons.Rounded.PictureAsPdf,
                                 contentDescription = null,
-                                tint = if (presentScans.isNotEmpty()) ScanColors.WrongRed else ScanColors.MutedText,
+                                tint = if (presentScans.isNotEmpty()) colorScheme.error else colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(17.dp)
                             )
                         }
@@ -300,7 +308,7 @@ fun ExamResultsScreen(
                         Spacer(Modifier.height(6.dp))
                         LinearProgressIndicator(
                             modifier = Modifier.fillMaxWidth(),
-                            color = ScanColors.EmeraldPrimary
+                            color = colorScheme.primary
                         )
                     }
                 }
@@ -312,12 +320,12 @@ fun ExamResultsScreen(
         // Tabs: Students (N) | Class analysis
         TabRow(
             selectedTabIndex = selectedTab,
-            containerColor = ScanColors.SageBackground,
-            contentColor = ScanColors.EmeraldPrimary,
+            containerColor = colorScheme.background,
+            contentColor = colorScheme.primary,
             indicator = { tabPositions ->
                 SecondaryIndicator(
                     modifier = Modifier.tabIndicatorOffset(tabPositions[selectedTab]),
-                    color = ScanColors.EmeraldPrimary
+                    color = colorScheme.primary
                 )
             }
         ) {
@@ -353,10 +361,10 @@ fun ExamResultsScreen(
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = Color.White,
-                                unfocusedContainerColor = Color.White,
-                                focusedBorderColor = ScanColors.EmeraldPrimary,
-                                unfocusedBorderColor = ScanColors.BorderSage
+                                focusedContainerColor = colorScheme.surface,
+                                unfocusedContainerColor = colorScheme.surface,
+                                focusedBorderColor = colorScheme.primary,
+                                unfocusedBorderColor = colorScheme.outline
                             ),
                             modifier = Modifier.weight(1f)
                         )
@@ -365,17 +373,18 @@ fun ExamResultsScreen(
                                 val entries = ResultSortMode.entries
                                 sortMode = entries[(entries.indexOf(sortMode) + 1) % entries.size]
                             },
+                            modifier = Modifier.heightIn(min = ScanTouchTargets.MinSize),
                             shape = RoundedCornerShape(14.dp),
-                            color = Color.White,
-                            border = BorderStroke(1.dp, ScanColors.BorderSage)
+                            color = colorScheme.surface,
+                            border = BorderStroke(1.dp, colorScheme.outline)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Icon(Icons.Rounded.SwapVert, null, modifier = Modifier.size(18.dp))
-                                Text(sortMode.label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                Icon(Icons.Rounded.SwapVert, null, modifier = Modifier.size(18.dp), tint = colorScheme.onSurface)
+                                Text(sortMode.label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface)
                             }
                         }
                     }
@@ -391,23 +400,25 @@ fun ExamResultsScreen(
                             if (onSyncStudentNames != null) {
                                 Surface(
                                     onClick = onSyncStudentNames,
-                                    modifier = Modifier.weight(1f),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = ScanTouchTargets.MinSize),
                                     shape = RoundedCornerShape(12.dp),
-                                    color = ScanColors.EmeraldSoft,
-                                    border = BorderStroke(1.dp, ScanColors.EmeraldPrimary.copy(alpha = 0.25f))
+                                    color = colorScheme.primaryContainer,
+                                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.25f))
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.Center
                                     ) {
-                                        Icon(Icons.Rounded.Sync, null, tint = ScanColors.EmeraldPrimary, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Rounded.Sync, null, tint = colorScheme.onPrimaryContainer, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(5.dp))
                                         Text(
                                             if (exam.className.isNotBlank()) "Match Names (${exam.className})" else "Match Class Names",
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = ScanColors.EmeraldPrimary,
+                                            color = colorScheme.onPrimaryContainer,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
@@ -417,17 +428,18 @@ fun ExamResultsScreen(
                             if (onOpenStudentsList != null) {
                                 Surface(
                                     onClick = onOpenStudentsList,
+                                    modifier = Modifier.heightIn(min = ScanTouchTargets.MinSize),
                                     shape = RoundedCornerShape(12.dp),
-                                    color = Color.White,
-                                    border = BorderStroke(1.dp, ScanColors.BorderSage)
+                                    color = colorScheme.surface,
+                                    border = BorderStroke(1.dp, colorScheme.outline)
                                 ) {
                                     Row(
                                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                                     ) {
-                                        Icon(Icons.Rounded.Groups, null, tint = ScanColors.InkText, modifier = Modifier.size(16.dp))
-                                        Text("Class List", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ScanColors.InkText)
+                                        Icon(Icons.Rounded.Groups, null, tint = colorScheme.onSurface, modifier = Modifier.size(16.dp))
+                                        Text("Class List", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface)
                                     }
                                 }
                             }
@@ -442,7 +454,7 @@ fun ExamResultsScreen(
                     val highStr = analysis?.let { GradingEngine.formatScore(it.highestScore) } ?: "…"
                     val passPctStr = analysis?.let { "${GradingEngine.formatScore(it.passRatePercent)}%" } ?: "…"
                     val passSubStr = analysis?.let { "${it.passCount} of ${it.totalGraded}" } ?: "${presentScans.size} sheets"
-                    ScanCard {
+                    ScanCard(containerColor = colorScheme.surface, borderColor = colorScheme.outline) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -450,38 +462,38 @@ fun ExamResultsScreen(
                             horizontalArrangement = Arrangement.SpaceEvenly
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("Class Avg", fontSize = 12.sp, color = ScanColors.MutedText)
+                                Text("Class Avg", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
                                 Text(
                                     avgPctStr,
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = ScanColors.EmeraldPrimary
+                                    color = colorScheme.primary
                                 )
                                 Text(
                                     "$avgScoreStr/${GradingEngine.formatScore(exam.questionCount * exam.markingScheme.positiveMarks)}",
                                     fontSize = 11.sp,
-                                    color = ScanColors.MutedText
+                                    color = colorScheme.onSurfaceVariant
                                 )
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("Top Score", fontSize = 12.sp, color = ScanColors.MutedText)
+                                Text("Top Score", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
                                 Text(
                                     highStr,
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = ScanColors.PassGreen
+                                    color = ScanColors.PassGreenText
                                 )
-                                Text("marks", fontSize = 11.sp, color = ScanColors.MutedText)
+                                Text("marks", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                             }
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                Text("Pass Rate", fontSize = 12.sp, color = ScanColors.MutedText)
+                                Text("Pass Rate", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
                                 Text(
                                     passPctStr,
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = ScanColors.AmberWarn
+                                    color = ScanColors.AmberWarnText
                                 )
-                                Text(passSubStr, fontSize = 11.sp, color = ScanColors.MutedText)
+                                Text(passSubStr, fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -497,21 +509,21 @@ fun ExamResultsScreen(
                                 Button(
                                     onClick = onScanMore,
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = ScanColors.EmeraldPrimary,
-                                        contentColor = Color.White
+                                        containerColor = colorScheme.primary,
+                                        contentColor = colorScheme.onPrimary
                                     )
                                 ) {
-                                    Text("Scan Sheets Now", color = Color.White, fontWeight = FontWeight.Bold)
+                                    Text("Scan Sheets Now", color = colorScheme.onPrimary, fontWeight = FontWeight.Bold)
                                 }
                                 if (onOpenHardwareScanner != null) {
                                     Spacer(Modifier.height(8.dp))
                                     OutlinedButton(
                                         onClick = onOpenHardwareScanner,
-                                        border = BorderStroke(1.dp, ScanColors.EmeraldPrimary)
+                                        border = BorderStroke(1.dp, colorScheme.primary)
                                     ) {
-                                        Icon(Icons.Rounded.Print, null, tint = ScanColors.EmeraldPrimary, modifier = Modifier.size(16.dp))
+                                        Icon(Icons.Rounded.Print, null, tint = colorScheme.primary, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(6.dp))
-                                        Text("Wi-Fi Printer / ADF Scanner", color = ScanColors.EmeraldPrimary, fontWeight = FontWeight.SemiBold)
+                                        Text("Wi-Fi Printer / ADF Scanner", color = colorScheme.primary, fontWeight = FontWeight.SemiBold)
                                     }
                                 }
                             }
@@ -539,8 +551,8 @@ fun ExamResultsScreen(
             if (analysis == null) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        CircularProgressIndicator(color = ScanColors.EmeraldPrimary)
-                        Text("Computing class & item diagnostics...", color = ScanColors.MutedText, fontSize = 13.5.sp)
+                        CircularProgressIndicator(color = colorScheme.primary)
+                        Text("Computing class & item diagnostics...", color = colorScheme.onSurfaceVariant, fontSize = 13.5.sp)
                     }
                 }
             } else {
@@ -550,15 +562,15 @@ fun ExamResultsScreen(
             ) {
                 // Class Average Highlight Card
                 item {
-                    ScanCard {
+                    ScanCard(containerColor = colorScheme.surface, borderColor = colorScheme.outline) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Class average", fontSize = 13.5.sp, color = ScanColors.MutedText)
-                                Text(exam.subject, fontWeight = FontWeight.Bold, color = ScanColors.EmeraldPrimary)
+                                Text("Class average", fontSize = 13.5.sp, color = colorScheme.onSurfaceVariant)
+                                Text(exam.subject, fontWeight = FontWeight.Bold, color = colorScheme.primary)
                             }
                             Spacer(Modifier.height(6.dp))
                             Row(
@@ -570,21 +582,21 @@ fun ExamResultsScreen(
                                     "${GradingEngine.formatScore(analysis.averagePercent)}%",
                                     fontSize = 32.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = ScanColors.InkText
+                                    color = colorScheme.onSurface
                                 )
-                                Text("${analysis.totalGraded} students", color = ScanColors.EmeraldPrimary, fontWeight = FontWeight.SemiBold)
+                                Text("${analysis.totalGraded} students", color = colorScheme.primary, fontWeight = FontWeight.SemiBold)
                             }
                             Text(
                                 "${GradingEngine.formatScore(analysis.averageScore)} average marks",
                                 fontSize = 13.sp,
-                                color = ScanColors.MutedText
+                                color = colorScheme.onSurfaceVariant
                             )
                             Spacer(Modifier.height(10.dp))
                             LinearProgressIndicator(
                                 progress = { (analysis.averagePercent / 100.0).toFloat().coerceIn(0f, 1f) },
                                 modifier = Modifier.fillMaxWidth().height(8.dp).clip(RoundedCornerShape(50)),
-                                color = ScanColors.EmeraldPrimary,
-                                trackColor = ScanColors.EmeraldSoft
+                                color = colorScheme.primary,
+                                trackColor = colorScheme.primaryContainer
                             )
                         }
                     }
@@ -592,7 +604,7 @@ fun ExamResultsScreen(
 
                 // Class overview 2x2 grid
                 item {
-                    Text("Class overview", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Text("Class overview", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colorScheme.onBackground)
                     Spacer(Modifier.height(8.dp))
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -610,7 +622,7 @@ fun ExamResultsScreen(
                                 value = GradingEngine.formatScore(analysis.medianScore),
                                 subtitle = "middle",
                                 icon = Icons.AutoMirrored.Rounded.ShowChart,
-                                iconTint = ScanColors.InfoBlue,
+                                iconTint = ScanColors.InfoBlueText,
                                 iconBg = ScanColors.InfoBlueSoft,
                                 modifier = Modifier.weight(1f)
                             )
@@ -621,7 +633,7 @@ fun ExamResultsScreen(
                                 value = GradingEngine.formatScore(analysis.highestScore),
                                 subtitle = "top",
                                 icon = Icons.AutoMirrored.Rounded.TrendingUp,
-                                iconTint = ScanColors.PassGreen,
+                                iconTint = ScanColors.PassGreenText,
                                 iconBg = ScanColors.PassGreenSoft,
                                 modifier = Modifier.weight(1f)
                             )
@@ -630,7 +642,7 @@ fun ExamResultsScreen(
                                 value = GradingEngine.formatScore(analysis.lowestScore),
                                 subtitle = "min",
                                 icon = Icons.AutoMirrored.Rounded.TrendingDown,
-                                iconTint = ScanColors.AmberWarn,
+                                iconTint = ScanColors.AmberWarnText,
                                 iconBg = ScanColors.AmberWarnSoft,
                                 modifier = Modifier.weight(1f)
                             )
@@ -640,7 +652,7 @@ fun ExamResultsScreen(
 
                 // Attendance Card
                 item {
-                    ScanCard {
+                    ScanCard(containerColor = colorScheme.surface, borderColor = colorScheme.outline) {
                         Column(modifier = Modifier.padding(16.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -650,16 +662,16 @@ fun ExamResultsScreen(
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     Surface(shape = RoundedCornerShape(10.dp), color = ScanColors.InfoBlueSoft, modifier = Modifier.size(38.dp)) {
                                         Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Rounded.HowToReg, null, tint = ScanColors.InfoBlue)
+                                            Icon(Icons.Rounded.HowToReg, null, tint = ScanColors.InfoBlueText)
                                         }
                                     }
                                     Column {
-                                        Text("Attendance", fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                                        Text("${presentScans.size} of $totalStudentsCount sat this exam", fontSize = 12.5.sp, color = ScanColors.MutedText)
+                                        Text("Attendance", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colorScheme.onSurface)
+                                        Text("${presentScans.size} of $totalStudentsCount sat this exam", fontSize = 12.5.sp, color = colorScheme.onSurfaceVariant)
                                     }
                                 }
                                 TextButton(onClick = { showAttendanceDialog = true }) {
-                                    Text("Take attendance", fontWeight = FontWeight.SemiBold, color = ScanColors.EmeraldPrimary)
+                                    Text("Take attendance", fontWeight = FontWeight.SemiBold, color = colorScheme.primary)
                                 }
                             }
                             Spacer(Modifier.height(10.dp))
@@ -667,9 +679,9 @@ fun ExamResultsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("● Graded: ${presentScans.size}", fontSize = 12.5.sp, color = ScanColors.PassGreen, fontWeight = FontWeight.SemiBold)
-                                Text("● Awaiting: $awaitingCount", fontSize = 12.5.sp, color = ScanColors.AmberWarn, fontWeight = FontWeight.SemiBold)
-                                Text("● Absent: ${absentScans.size}", fontSize = 12.5.sp, color = ScanColors.WrongRed, fontWeight = FontWeight.SemiBold)
+                                Text("● Graded: ${presentScans.size}", fontSize = 12.5.sp, color = ScanColors.PassGreenText, fontWeight = FontWeight.SemiBold)
+                                Text("● Awaiting: $awaitingCount", fontSize = 12.5.sp, color = ScanColors.AmberWarnText, fontWeight = FontWeight.SemiBold)
+                                Text("● Absent: ${absentScans.size}", fontSize = 12.5.sp, color = colorScheme.error, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -678,10 +690,10 @@ fun ExamResultsScreen(
                 // Topic Mastery Breakdown (100% Free!)
                 if (analysis.topicMastery.isNotEmpty()) {
                     item {
-                        Text("Topic Mastery & Weakness Map", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("Topic Mastery & Weakness Map", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colorScheme.onBackground)
                     }
                     item {
-                        ScanCard {
+                        ScanCard(containerColor = colorScheme.surface, borderColor = colorScheme.outline) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 analysis.topicMastery.forEach { t ->
                                     Column {
@@ -689,20 +701,20 @@ fun ExamResultsScreen(
                                             modifier = Modifier.fillMaxWidth(),
                                             horizontalArrangement = Arrangement.SpaceBetween
                                         ) {
-                                            Text(t.topic, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                                            Text(t.topic, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = colorScheme.onSurface)
                                             Text(
                                                 "${GradingEngine.formatScore(t.accuracyPercent)}% (${t.correct}/${t.totalQuestions})",
                                                 fontSize = 12.5.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (t.accuracyPercent >= 60.0) ScanColors.PassGreen else ScanColors.WrongRed
+                                                color = if (t.accuracyPercent >= 60.0) ScanColors.PassGreenText else colorScheme.error
                                             )
                                         }
                                         Spacer(Modifier.height(4.dp))
                                         LinearProgressIndicator(
                                             progress = { (t.accuracyPercent / 100.0).toFloat().coerceIn(0f, 1f) },
                                             modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
-                                            color = if (t.accuracyPercent >= 60.0) ScanColors.PassGreen else ScanColors.AmberWarn,
-                                            trackColor = ScanColors.SoftSurface
+                                            color = if (t.accuracyPercent >= 60.0) ScanColors.PassGreenText else ScanColors.AmberWarnText,
+                                            trackColor = colorScheme.surfaceVariant
                                         )
                                     }
                                 }
@@ -715,13 +727,14 @@ fun ExamResultsScreen(
                 if (analysis.itemDiagnostics.isNotEmpty()) {
                     item {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Rounded.Assessment, null, tint = ScanColors.AmberWarn, modifier = Modifier.size(20.dp))
-                            Text("Item Analysis & Diagnostics", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Icon(Icons.Rounded.Assessment, null, tint = ScanColors.AmberWarnText, modifier = Modifier.size(20.dp))
+                            Text("Item Analysis & Diagnostics", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colorScheme.onBackground)
                         }
                     }
                     itemsIndexed(analysis.itemDiagnostics, key = { _, d -> d.questionNumber }) { _, diag ->
                         ScanCard(
-                            containerColor = if (diag.isCancelled) ScanColors.AmberWarnSoft else ScanColors.CardWhite
+                            containerColor = if (diag.isCancelled) ScanColors.AmberWarnSoft else colorScheme.surface,
+                            borderColor = colorScheme.outline
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Row(
@@ -732,14 +745,15 @@ fun ExamResultsScreen(
                                     Text(
                                         "Q${diag.questionNumber} • Key: ${diag.correctOption?.let { ('A' + it).toString() } ?: "-"}",
                                         fontWeight = FontWeight.Bold,
-                                        fontSize = 14.sp
+                                        fontSize = 14.sp,
+                                        color = if (diag.isCancelled) ScanColors.InkText else colorScheme.onSurface
                                     )
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Text(
                                             "${GradingEngine.formatScore(diag.accuracyPercent)}% correct",
                                             fontSize = 12.5.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = if (diag.accuracyPercent >= 50.0) ScanColors.PassGreen else ScanColors.WrongRed
+                                            color = if (diag.accuracyPercent >= 50.0) ScanColors.PassGreenText else colorScheme.error
                                         )
                                         IconButton(
                                             onClick = {
@@ -748,18 +762,22 @@ fun ExamResultsScreen(
                                                     if (diag.isCancelled) null else CancelMode.GIVE_TO_ALL
                                                 )
                                             },
-                                            modifier = Modifier.size(26.dp)
+                                            modifier = Modifier.size(ScanTouchTargets.MinSize)
                                         ) {
                                             Icon(
                                                 Icons.Rounded.Block,
-                                                contentDescription = "Cancel faulty question",
-                                                tint = if (diag.isCancelled) ScanColors.AmberWarn else ScanColors.MutedText,
-                                                modifier = Modifier.size(18.dp)
+                                                contentDescription = if (diag.isCancelled) {
+                                                    "Q${diag.questionNumber} cancelled, tap to restore"
+                                                } else {
+                                                    "Cancel faulty Q${diag.questionNumber}"
+                                                },
+                                                tint = if (diag.isCancelled) ScanColors.AmberWarnText else colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
                                             )
                                         }
                                     }
                                 }
-                                Spacer(Modifier.height(6.dp))
+                                Spacer(Modifier.height(4.dp))
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     diag.optionCounts.forEachIndexed { optIdx, cnt ->
                                         val isKey = diag.correctOption == optIdx
@@ -767,7 +785,7 @@ fun ExamResultsScreen(
                                             "${'A' + optIdx}: $cnt",
                                             fontSize = 12.sp,
                                             fontWeight = if (isKey) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (isKey) ScanColors.PassGreen else ScanColors.MutedText
+                                            color = if (isKey) ScanColors.PassGreenText else if (diag.isCancelled) ScanColors.InkText else colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -816,24 +834,32 @@ fun ExamResultsScreen(
                             }
                         },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = ScanColors.EmeraldPrimary,
-                            contentColor = Color.White
+                            containerColor = colorScheme.primary,
+                            contentColor = colorScheme.onPrimary
                         ),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier.fillMaxWidth().heightIn(min = ScanTouchTargets.MinSize)
                     ) {
-                        Text("Mark Roll Absent", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("Mark Roll Absent", color = colorScheme.onPrimary, fontWeight = FontWeight.Bold)
                     }
                     if (absentScans.isNotEmpty()) {
                         LazyColumn(modifier = Modifier.height(140.dp)) {
                             itemsIndexed(absentScans) { _, ab ->
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                                    modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Text("${ab.studentNameSnapshot} (Roll ${ab.rollNumber})", fontSize = 13.sp)
-                                    IconButton(onClick = { onDeleteScan(ab) }, modifier = Modifier.size(28.dp)) {
-                                        Icon(Icons.Rounded.Delete, contentDescription = "Remove", tint = ScanColors.WrongRed, modifier = Modifier.size(16.dp))
+                                    Text("${ab.studentNameSnapshot} (Roll ${ab.rollNumber})", fontSize = 13.sp, color = colorScheme.onSurface, modifier = Modifier.weight(1f))
+                                    IconButton(
+                                        onClick = { onDeleteScan(ab) },
+                                        modifier = Modifier.size(ScanTouchTargets.MinSize)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.Delete,
+                                            contentDescription = "Remove Roll ${ab.rollNumber} from absent list",
+                                            tint = colorScheme.error,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
                                 }
                             }
@@ -857,28 +883,29 @@ private fun RankedStudentCard(
     onWhatsApp: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     var menuOpen by remember { mutableStateOf(false) }
     val timeFmt = remember { SimpleDateFormat("dd MMM HH:mm", Locale.getDefault()) }
 
     val medalColor = when (rank) {
-        1 -> Color(0xFFD97706)
-        2 -> Color(0xFF64748B)
-        3 -> Color(0xFFB45309)
-        else -> ScanColors.MutedText
+        1 -> ScanColors.MedalGoldFg
+        2 -> ScanColors.MedalSilverFg
+        3 -> ScanColors.MedalBronzeFg
+        else -> colorScheme.onSurfaceVariant
     }
     val medalBg = when (rank) {
-        1 -> Color(0xFFFEF3C7)
-        2 -> Color(0xFFF1F5F9)
-        3 -> Color(0xFFFFEDD5)
-        else -> ScanColors.SoftSurface
+        1 -> ScanColors.MedalGoldBg
+        2 -> ScanColors.MedalSilverBg
+        3 -> ScanColors.MedalBronzeBg
+        else -> colorScheme.surfaceVariant
     }
     val scoreColor = when {
-        scan.percentage >= 75.0 -> ScanColors.PassGreen
-        scan.percentage >= 40.0 -> ScanColors.AmberWarn
-        else -> ScanColors.WrongRed
+        scan.percentage >= 75.0 -> ScanColors.PassGreenText
+        scan.percentage >= 40.0 -> ScanColors.AmberWarnText
+        else -> colorScheme.error
     }
 
-    ScanCard(onClick = onInspect) {
+    ScanCard(onClick = onInspect, containerColor = colorScheme.surface, borderColor = colorScheme.outline) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
@@ -896,14 +923,15 @@ private fun RankedStudentCard(
                         scan.studentNameSnapshot,
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp,
+                        color = colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Spacer(Modifier.height(3.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        StatusPill("Roll ${scan.rollNumber}", ScanColors.SoftSurface, ScanColors.InkText)
+                        StatusPill("Roll ${scan.rollNumber}", colorScheme.surfaceVariant, colorScheme.onSurface)
                         StatusPill("Set ${scan.detectedSetCode}", ScanColors.SetPurpleSoft, ScanColors.SetPurple)
-                        Text(timeFmt.format(Date(scan.scannedAt)), fontSize = 11.sp, color = ScanColors.MutedText)
+                        Text(timeFmt.format(Date(scan.scannedAt)), fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                     }
                 }
                 Column(horizontalAlignment = Alignment.End) {
@@ -921,14 +949,18 @@ private fun RankedStudentCard(
                 }
                 Box {
                     IconButton(onClick = { menuOpen = true }) {
-                        Icon(Icons.Rounded.MoreVert, contentDescription = "More")
+                        Icon(
+                            Icons.Rounded.MoreVert,
+                            contentDescription = "More options for ${scan.studentNameSnapshot}",
+                            tint = colorScheme.onSurfaceVariant
+                        )
                     }
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(text = { Text("Inspect / Correct Bubbles") }, onClick = { menuOpen = false; onInspect() })
                         DropdownMenuItem(text = { Text("Share on WhatsApp") }, onClick = { menuOpen = false; onWhatsApp() })
                         DropdownMenuItem(
-                            text = { Text("Delete Scan", color = ScanColors.WrongRed) },
-                            leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = ScanColors.WrongRed) },
+                            text = { Text("Delete Scan", color = colorScheme.error) },
+                            leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = colorScheme.error) },
                             onClick = { menuOpen = false; onDelete() }
                         )
                     }
@@ -940,7 +972,7 @@ private fun RankedStudentCard(
                 progress = { (scan.percentage / 100.0).toFloat().coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
                 color = scoreColor,
-                trackColor = ScanColors.SoftSurface
+                trackColor = colorScheme.surfaceVariant
             )
 
             Spacer(Modifier.height(10.dp))
@@ -951,24 +983,26 @@ private fun RankedStudentCard(
             ) {
                 OutlinedButton(
                     onClick = onWhatsApp,
+                    modifier = Modifier.heightIn(min = ScanTouchTargets.MinSize),
                     shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    border = BorderStroke(1.dp, ScanColors.BorderSage)
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    border = BorderStroke(1.dp, colorScheme.outline)
                 ) {
-                    Icon(Icons.Rounded.Share, null, modifier = Modifier.size(15.dp), tint = ScanColors.EmeraldPrimary)
+                    Icon(Icons.Rounded.Share, null, modifier = Modifier.size(15.dp), tint = colorScheme.primary)
                     Spacer(Modifier.width(5.dp))
-                    Text("WhatsApp", fontSize = 12.5.sp, color = ScanColors.EmeraldPrimary, fontWeight = FontWeight.SemiBold)
+                    Text("WhatsApp", fontSize = 12.5.sp, color = colorScheme.primary, fontWeight = FontWeight.SemiBold)
                 }
                 Spacer(Modifier.width(8.dp))
                 OutlinedButton(
                     onClick = onViewReport,
+                    modifier = Modifier.heightIn(min = ScanTouchTargets.MinSize),
                     shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp),
-                    border = BorderStroke(1.dp, ScanColors.BorderSage)
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    border = BorderStroke(1.dp, colorScheme.outline)
                 ) {
-                    Icon(Icons.Rounded.PictureAsPdf, null, modifier = Modifier.size(15.dp), tint = ScanColors.WrongRed)
+                    Icon(Icons.Rounded.PictureAsPdf, null, modifier = Modifier.size(15.dp), tint = colorScheme.error)
                     Spacer(Modifier.width(5.dp))
-                    Text("Result PDF", fontSize = 12.5.sp, color = ScanColors.InkText, fontWeight = FontWeight.SemiBold)
+                    Text("Result PDF", fontSize = 12.5.sp, color = colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
                 }
             }
         }

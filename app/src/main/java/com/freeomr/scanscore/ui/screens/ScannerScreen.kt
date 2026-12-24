@@ -54,6 +54,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -119,6 +120,10 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -136,6 +141,7 @@ import com.freeomr.scanscore.domain.omr.OmrVisionEngine
 import com.freeomr.scanscore.ui.components.HardwareScannerDialog
 import com.freeomr.scanscore.ui.components.StatusPill
 import com.freeomr.scanscore.ui.theme.ScanColors
+import com.freeomr.scanscore.ui.theme.ScanTouchTargets
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.isActive
@@ -710,9 +716,9 @@ fun ScannerScreen(
                     lineTo(pts[3].x, pts[3].y)
                     close()
                 }
-                drawPath(path, color = Color(0xFF22C55E), style = Stroke(width = 6f))
+                drawPath(path, color = ScanColors.ScannerHudGreen, style = Stroke(width = 6f))
                 pts.forEach { pt ->
-                    drawCircle(color = Color(0xFF22C55E), radius = 14f, center = pt)
+                    drawCircle(color = ScanColors.ScannerHudGreen, radius = 14f, center = pt)
                     drawCircle(color = Color.White, radius = 6f, center = pt)
                 }
             }
@@ -759,8 +765,8 @@ fun ScannerScreen(
                         IconButton(onClick = { batchModeEnabled = !batchModeEnabled }) {
                             Icon(
                                 Icons.Rounded.Layers,
-                                contentDescription = "Batch Mode",
-                                tint = if (batchModeEnabled) Color(0xFF4ADE80) else Color.White
+                                contentDescription = if (batchModeEnabled) "Batch mode, on" else "Batch mode, off",
+                                tint = if (batchModeEnabled) ScanColors.ScannerHudGreenSoft else Color.White
                             )
                         }
                     }
@@ -770,7 +776,7 @@ fun ScannerScreen(
                     IconButton(onClick = { soundEnabled = !soundEnabled }) {
                         Icon(
                             if (soundEnabled) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
-                            contentDescription = "Sound",
+                            contentDescription = if (soundEnabled) "Beep sound, on" else "Beep sound, off",
                             tint = Color.White
                         )
                     }
@@ -780,8 +786,8 @@ fun ScannerScreen(
                     }) {
                         Icon(
                             if (torchEnabled) Icons.Rounded.FlashOn else Icons.Rounded.FlashOff,
-                            contentDescription = "Flash",
-                            tint = if (torchEnabled) Color(0xFFFACC15) else Color.White
+                            contentDescription = if (torchEnabled) "Flashlight, on" else "Flashlight, off",
+                            tint = if (torchEnabled) ScanColors.ScannerHudAmber else Color.White
                         )
                     }
                 }
@@ -791,8 +797,8 @@ fun ScannerScreen(
                     batchBannerScan?.let { saved ->
                         Surface(
                             shape = RoundedCornerShape(16.dp),
-                            color = Color(0xEB101B16),
-                            border = BorderStroke(1.5.dp, Color(0xFF22C55E))
+                            color = ScanColors.ScannerHudToastDark,
+                            border = BorderStroke(1.5.dp, ScanColors.ScannerHudGreen)
                         ) {
                             Row(
                                 modifier = Modifier
@@ -803,7 +809,7 @@ fun ScannerScreen(
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         "SAVED • Roll ${saved.rollNumber} • Set ${saved.detectedSetCode}",
-                                        color = Color(0xFF86EFAC),
+                                        color = ScanColors.ScannerHudMint,
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -815,10 +821,10 @@ fun ScannerScreen(
                                     )
                                 }
                                 TextButton(onClick = { onOpenScanResult(saved.id) }) {
-                                    Text("Preview", color = Color(0xFF93C5FD), fontWeight = FontWeight.Bold)
+                                    Text("Preview", color = ScanColors.ScannerHudBlue, fontWeight = FontWeight.Bold)
                                 }
                                 TextButton(onClick = { batchBannerScan = null }) {
-                                    Text("Next", color = Color(0xFF4ADE80), fontWeight = FontWeight.Bold)
+                                    Text("Next", color = ScanColors.ScannerHudGreenSoft, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -843,7 +849,7 @@ fun ScannerScreen(
 
                     Box(modifier = Modifier.size(boxW.dp, boxH.dp)) {
                         val locked = autoCaptureEnabled && detectedCorners.size == 4
-                        val guideColor = if (locked) Color(0xFF22C55E) else Color.White.copy(alpha = 0.85f)
+                        val guideColor = if (locked) ScanColors.ScannerHudGreen else Color.White.copy(alpha = 0.85f)
                         Canvas(modifier = Modifier.fillMaxSize()) {
                             val arm = size.width * 0.12f
                             val st = Stroke(width = 6f, cap = StrokeCap.Round, join = StrokeJoin.Round)
@@ -869,13 +875,13 @@ fun ScannerScreen(
                             val ly = size.height * laserProgress
                             drawRect(
                                 brush = Brush.horizontalGradient(
-                                    listOf(Color.Transparent, Color(0xFF22C55E).copy(alpha = 0.25f), Color.Transparent)
+                                    listOf(Color.Transparent, ScanColors.ScannerHudGreen.copy(alpha = 0.25f), Color.Transparent)
                                 ),
                                 topLeft = Offset(size.width * 0.04f, ly - 5f),
                                 size = Size(size.width * 0.92f, 10f)
                             )
                             drawLine(
-                                color = Color(0xFF22C55E).copy(alpha = 0.85f),
+                                color = ScanColors.ScannerHudGreen.copy(alpha = 0.85f),
                                 start = Offset(size.width * 0.04f, ly),
                                 end = Offset(size.width * 0.96f, ly),
                                 strokeWidth = 2.5f
@@ -887,7 +893,7 @@ fun ScannerScreen(
                                 .align(Alignment.BottomCenter)
                                 .padding(bottom = 14.dp, start = 12.dp, end = 12.dp),
                             shape = RoundedCornerShape(10.dp),
-                            color = if (locked) Color(0xCC14532D) else Color(0xB3000000)
+                            color = if (locked) ScanColors.ScannerHudLockedBg else ScanColors.ScannerHudOverlayDark
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -897,7 +903,7 @@ fun ScannerScreen(
                                 Icon(
                                     if (locked) Icons.Rounded.CheckCircle else Icons.Rounded.CenterFocusStrong,
                                     contentDescription = null,
-                                    tint = if (locked) Color(0xFF86EFAC) else Color.White,
+                                    tint = if (locked) ScanColors.ScannerHudMint else Color.White,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
@@ -941,15 +947,16 @@ fun ScannerScreen(
                             Surface(
                                 onClick = { onOpenScanResult(item.id) },
                                 shape = RoundedCornerShape(12.dp),
-                                color = Color(0xCC111815)
+                                color = ScanColors.ScannerHudChipDark
                             ) {
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
+                                        .heightIn(min = ScanTouchTargets.MinSize)
                                         .padding(horizontal = 12.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Rounded.CheckCircle, null, tint = Color(0xFF4ADE80), modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Rounded.CheckCircle, null, tint = ScanColors.ScannerHudGreenSoft, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(8.dp))
                                     Text(
                                         "Roll ${item.rollNumber} • Set ${item.detectedSetCode}",
@@ -960,7 +967,7 @@ fun ScannerScreen(
                                     )
                                     Text(
                                         "${GradingEngine.formatScore(item.totalScore)}/${GradingEngine.formatScore(item.maxScore)}",
-                                        color = Color(0xFF4ADE80),
+                                        color = ScanColors.ScannerHudGreenSoft,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 13.5.sp
                                     )
@@ -975,7 +982,7 @@ fun ScannerScreen(
                 if (!isKeyScanMode) {
                     Surface(
                         shape = RoundedCornerShape(50),
-                        color = Color(0xAA18181B),
+                        color = ScanColors.ScannerHudPillDark,
                         border = BorderStroke(1.dp, Color.White.copy(alpha = 0.16f))
                     ) {
                         Row(modifier = Modifier.padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -986,6 +993,12 @@ fun ScannerScreen(
                                     prevCornersForStability = emptyList()
                                     statusTip = if (isHalfSheet) "Auto mode: align 50Q cut half-sheet" else "Auto mode: align all 4 corners"
                                 },
+                                modifier = Modifier
+                                    .heightIn(min = ScanTouchTargets.MinSize)
+                                    .semantics {
+                                        role = Role.Tab
+                                        selected = autoCaptureEnabled
+                                    },
                                 shape = RoundedCornerShape(50),
                                 color = if (autoCaptureEnabled) Color.White else Color.Transparent
                             ) {
@@ -1016,6 +1029,12 @@ fun ScannerScreen(
                                     prevCornersForStability = emptyList()
                                     statusTip = "Manual mode: align sheet & tap shutter"
                                 },
+                                modifier = Modifier
+                                    .heightIn(min = ScanTouchTargets.MinSize)
+                                    .semantics {
+                                        role = Role.Tab
+                                        selected = !autoCaptureEnabled
+                                    },
                                 shape = RoundedCornerShape(50),
                                 color = if (!autoCaptureEnabled) Color.White else Color.Transparent
                             ) {
@@ -1044,6 +1063,7 @@ fun ScannerScreen(
                                         showHardwareScannerDialog = true
                                     }
                                 },
+                                modifier = Modifier.heightIn(min = ScanTouchTargets.MinSize),
                                 shape = RoundedCornerShape(50),
                                 color = Color.Transparent
                             ) {
@@ -1055,12 +1075,12 @@ fun ScannerScreen(
                                     Icon(
                                         Icons.Rounded.Print,
                                         null,
-                                        tint = Color(0xFF86EFAC),
+                                        tint = ScanColors.ScannerHudMint,
                                         modifier = Modifier.size(15.dp)
                                     )
                                     Text(
                                         "ADF / Wi-Fi",
-                                        color = Color(0xFF86EFAC),
+                                        color = ScanColors.ScannerHudMint,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.Bold
                                     )
@@ -1083,21 +1103,22 @@ fun ScannerScreen(
                 ) {
                     Row(
                         modifier = Modifier
+                            .heightIn(min = ScanTouchTargets.MinSize)
                             .clip(RoundedCornerShape(50))
                             .clickable { if (!isKeyScanMode) batchModeEnabled = !batchModeEnabled }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
                     ) {
                         Icon(
                             Icons.Rounded.Layers,
-                            contentDescription = "Batch",
-                            tint = if (batchModeEnabled) Color(0xFF4ADE80) else Color.White,
+                            contentDescription = null,
+                            tint = if (batchModeEnabled) ScanColors.ScannerHudGreenSoft else Color.White,
                             modifier = Modifier.size(18.dp)
                         )
                         Text(
                             text = if (batchModeEnabled) "Batch ON" else "Batch",
-                            color = if (batchModeEnabled) Color(0xFF4ADE80) else Color.White,
+                            color = if (batchModeEnabled) ScanColors.ScannerHudGreenSoft else Color.White,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.SemiBold
                         )
@@ -1131,16 +1152,19 @@ fun ScannerScreen(
 
                     Surface(
                         onClick = onBack,
+                        modifier = Modifier.heightIn(min = ScanTouchTargets.MinSize),
                         shape = RoundedCornerShape(50),
                         color = Color.White.copy(alpha = 0.16f)
                     ) {
-                        Text(
-                            text = "Finish",
-                            color = Color.White,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "Finish",
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                                fontSize = 13.sp,
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
+                            )
+                        }
                     }
                 }
             }
@@ -1158,7 +1182,7 @@ fun ScannerScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(Color(0x99000000))
+                        .background(ScanColors.ScannerHudScrim)
                         .clickable(enabled = false) {}
                 ) {
                     Surface(
@@ -1168,8 +1192,8 @@ fun ScannerScreen(
                             .navigationBarsPadding()
                             .padding(16.dp),
                         shape = RoundedCornerShape(24.dp),
-                        color = Color(0xFF141C19),
-                        border = BorderStroke(1.5.dp, Color(0xFF22C55E).copy(alpha = 0.7f))
+                        color = ScanColors.ScannerHudSurface,
+                        border = BorderStroke(1.5.dp, ScanColors.ScannerHudGreen.copy(alpha = 0.7f))
                     ) {
                         Column(
                             modifier = Modifier.padding(18.dp),
@@ -1182,12 +1206,12 @@ fun ScannerScreen(
                             ) {
                                 StatusPill(
                                     "Not saved",
-                                    Color(0xFF422006),
-                                    Color(0xFFFCD34D),
+                                    ScanColors.ScannerPillAmberBg,
+                                    ScanColors.ScannerPillAmberFg,
                                     icon = Icons.Rounded.Schedule
                                 )
                                 Spacer(Modifier.width(8.dp))
-                                StatusPill("Roll ${draft.rollNumber.ifBlank { "—" }}", Color(0xFF1E293B), Color(0xFFE2E8F0))
+                                StatusPill("Roll ${draft.rollNumber.ifBlank { "—" }}", ScanColors.ScannerPillSlateBg, ScanColors.ScannerPillSlateFg)
                                 Spacer(Modifier.width(6.dp))
                                 StatusPill("Set ${draft.detectedSetCode}", ScanColors.SetPurple, Color.White)
                                 Spacer(Modifier.weight(1f))
@@ -1196,9 +1220,9 @@ fun ScannerScreen(
                                         onDiscardPendingScan()
                                         statusTip = "Discarded • Ready for next sheet"
                                     },
-                                    modifier = Modifier.size(30.dp)
+                                    modifier = Modifier.size(ScanTouchTargets.MinSize)
                                 ) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Discard", tint = Color.White.copy(alpha = 0.7f))
+                                    Icon(Icons.Rounded.Close, contentDescription = "Discard scanned sheet", tint = Color.White.copy(alpha = 0.78f))
                                 }
                             }
 
@@ -1219,7 +1243,7 @@ fun ScannerScreen(
                                     Row(verticalAlignment = Alignment.Bottom) {
                                         Text(
                                             text = GradingEngine.formatScore(draft.totalScore),
-                                            color = if (draft.passed) Color(0xFF4ADE80) else Color(0xFFF87171),
+                                            color = if (draft.passed) ScanColors.ScannerHudGreenSoft else ScanColors.ScannerHudRed,
                                             fontSize = 36.sp,
                                             fontWeight = FontWeight.ExtraBold
                                         )
@@ -1234,7 +1258,7 @@ fun ScannerScreen(
                                 }
                                 StatusPill(
                                     "${GradingEngine.formatScore(draft.percentage)}% • ${draft.letterGrade}",
-                                    if (draft.passed) Color(0xFF14532D) else Color(0xFF7F1D1D),
+                                    if (draft.passed) ScanColors.ScannerPillGreenBg else ScanColors.ScannerPillRedBg,
                                     Color.White
                                 )
                             }
@@ -1243,11 +1267,11 @@ fun ScannerScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                StatusPill("✓ ${draft.correctCount} Correct", Color(0xFF14532D), Color(0xFFBBF7D0))
-                                StatusPill("✕ ${draft.wrongCount} Wrong", Color(0xFF7F1D1D), Color(0xFFFECACA))
-                                StatusPill("${draft.skippedCount} Skip", Color(0xFF1E293B), Color(0xFFCBD5E1))
+                                StatusPill("✓ ${draft.correctCount} Correct", ScanColors.ScannerPillGreenBg, ScanColors.ScannerPillGreenFg)
+                                StatusPill("✕ ${draft.wrongCount} Wrong", ScanColors.ScannerPillRedBg, ScanColors.ScannerPillRedFg)
+                                StatusPill("${draft.skippedCount} Skip", ScanColors.ScannerPillSlateBg, ScanColors.ScannerPillMutedFg)
                                 if (draft.multiMarkedCount > 0) {
-                                    StatusPill("${draft.multiMarkedCount} Multi", Color(0xFF451A03), Color(0xFFFDE68A))
+                                    StatusPill("${draft.multiMarkedCount} Multi", ScanColors.ScannerPillMultiBg, ScanColors.ScannerPillMultiFg)
                                 }
                             }
 
@@ -1258,13 +1282,13 @@ fun ScannerScreen(
                             ) {
                                 OutlinedButton(
                                     onClick = { onOpenScanResult(0L) },
-                                    modifier = Modifier.weight(1f).height(48.dp),
+                                    modifier = Modifier.weight(1f).height(ScanTouchTargets.MinSize),
                                     shape = RoundedCornerShape(14.dp),
-                                    border = BorderStroke(1.2.dp, Color(0xFF6EE7B7).copy(alpha = 0.65f))
+                                    border = BorderStroke(1.2.dp, ScanColors.ScannerHudCyan.copy(alpha = 0.65f))
                                 ) {
-                                    Icon(Icons.Rounded.Visibility, null, tint = Color(0xFF6EE7B7), modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.Visibility, null, tint = ScanColors.ScannerHudCyan, modifier = Modifier.size(18.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Preview", color = Color(0xFF6EE7B7), fontWeight = FontWeight.Bold)
+                                    Text("Preview", color = ScanColors.ScannerHudCyan, fontWeight = FontWeight.Bold)
                                 }
                                 Button(
                                     onClick = {
@@ -1276,10 +1300,10 @@ fun ScannerScreen(
                                             }
                                         }
                                     },
-                                    modifier = Modifier.weight(1f).height(48.dp),
+                                    modifier = Modifier.weight(1f).height(ScanTouchTargets.MinSize),
                                     shape = RoundedCornerShape(14.dp),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = ScanColors.PassGreen,
+                                        containerColor = ScanColors.PassGreenText,
                                         contentColor = Color.White
                                     )
                                 ) {
@@ -1294,49 +1318,54 @@ fun ScannerScreen(
                                     onDiscardPendingScan()
                                     statusTip = "Discarded • Ready for next sheet"
                                 },
-                                modifier = Modifier.align(Alignment.CenterHorizontally)
+                                modifier = Modifier
+                                    .align(Alignment.CenterHorizontally)
+                                    .heightIn(min = ScanTouchTargets.MinSize)
                             ) {
-                                Icon(Icons.Rounded.DeleteOutline, null, tint = Color(0xFFFCA5A5), modifier = Modifier.size(16.dp))
+                                Icon(Icons.Rounded.DeleteOutline, null, tint = ScanColors.ScannerHudRedSoft, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
-                                Text("Discard sheet", color = Color(0xFFFCA5A5), fontSize = 12.5.sp)
+                                Text("Discard sheet", color = ScanColors.ScannerHudRedSoft, fontSize = 12.5.sp)
                             }
                         }
                     }
                 }
             }
         }
-        // Clear Gallery / Capture Problem Popup Dialog (shows exact issue & recovery action)
+        // Clear Gallery / Capture Problem Popup Dialog (dark-themed to match camera HUD)
         scanProblemDialog?.let { (errTitle, errMsg) ->
             AlertDialog(
                 onDismissRequest = { scanProblemDialog = null },
+                containerColor = ScanColors.ScannerHudSurface,
+                titleContentColor = Color.White,
+                textContentColor = ScanColors.ScannerPillSlateFg,
                 icon = {
                     Icon(
                         Icons.Rounded.WarningAmber,
                         contentDescription = null,
-                        tint = ScanColors.AmberWarn,
+                        tint = ScanColors.ScannerHudAmber,
                         modifier = Modifier.size(34.dp)
                     )
                 },
-                title = { Text(errTitle, fontWeight = FontWeight.Bold) },
+                title = { Text(errTitle, fontWeight = FontWeight.Bold, color = Color.White) },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Text(errMsg, fontSize = 14.sp, color = ScanColors.InkText)
+                        Text(errMsg, fontSize = 14.sp, color = ScanColors.ScannerPillSlateFg)
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = ScanColors.SoftSurface,
-                            border = BorderStroke(1.dp, ScanColors.BorderSage)
+                            color = ScanColors.ScannerPillSlateBg,
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.14f))
                         ) {
                             Column(
                                 modifier = Modifier.padding(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
-                                Text("Quick Checklist (${spec.questionCount}Q Exam):", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = ScanColors.EmeraldPrimary)
+                                Text("Quick Checklist (${spec.questionCount}Q Exam):", fontWeight = FontWeight.Bold, fontSize = 12.sp, color = ScanColors.ScannerHudMint)
                                 if (isHalfSheet) {
-                                    Text("• Print 2-per-A4 & cut along the dotted middle line first", fontSize = 11.5.sp, color = ScanColors.MutedText)
-                                    Text("• All 4 solid black corner squares must be inside the photo", fontSize = 11.5.sp, color = ScanColors.MutedText)
+                                    Text("• Print 2-per-A4 & cut along the dotted middle line first", fontSize = 11.5.sp, color = ScanColors.ScannerPillMutedFg)
+                                    Text("• All 4 solid black corner squares must be inside the photo", fontSize = 11.5.sp, color = ScanColors.ScannerPillMutedFg)
                                 } else {
-                                    Text("• All 4 black corner squares must be uncropped & well lit", fontSize = 11.5.sp, color = ScanColors.MutedText)
-                                    Text("• Confirm this exam (${spec.questionCount}Q) matches the printed sheet", fontSize = 11.5.sp, color = ScanColors.MutedText)
+                                    Text("• All 4 black corner squares must be uncropped & well lit", fontSize = 11.5.sp, color = ScanColors.ScannerPillMutedFg)
+                                    Text("• Confirm this exam (${spec.questionCount}Q) matches the printed sheet", fontSize = 11.5.sp, color = ScanColors.ScannerPillMutedFg)
                                 }
                             }
                         }
@@ -1349,7 +1378,7 @@ fun ScannerScreen(
                             galleryLauncher.launch("image/*")
                         },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = ScanColors.EmeraldPrimary,
+                            containerColor = ScanColors.PassGreenText,
                             contentColor = Color.White
                         )
                     ) {
@@ -1360,7 +1389,7 @@ fun ScannerScreen(
                 },
                 dismissButton = {
                     TextButton(onClick = { scanProblemDialog = null }) {
-                        Text("Use Camera")
+                        Text("Use Camera", color = ScanColors.ScannerHudMint)
                     }
                 }
             )

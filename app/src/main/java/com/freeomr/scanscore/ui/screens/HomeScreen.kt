@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,6 +21,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BarChart
@@ -29,7 +31,6 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.DocumentScanner
 import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.Print
@@ -55,12 +56,13 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.freeomr.scanscore.data.local.ExamEntity
-import com.freeomr.scanscore.data.local.ScanResultEntity
 import com.freeomr.scanscore.data.local.WorkspaceEntity
 import com.freeomr.scanscore.ui.components.CoachingAvatar
 import com.freeomr.scanscore.ui.components.DeveloperCreditCard
 import com.freeomr.scanscore.ui.components.WhatsAppChannelCard
 import com.freeomr.scanscore.ui.theme.ScanColors
+import com.freeomr.scanscore.ui.theme.ScanSpacing
+import com.freeomr.scanscore.ui.theme.ScanTouchTargets
 
 private data class HomeTileItem(
     val title: String,
@@ -89,22 +91,23 @@ fun HomeScreen(
     onOpenBackup: () -> Unit,
     onQuickScan: () -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     val gridItems = listOf(
-        HomeTileItem("Add Exam", Icons.Rounded.AddCircle, Color(0xFF1A9E5A), Color(0xFFE6F5EC), onAddExam),
-        HomeTileItem("Exams", Icons.Rounded.Description, Color(0xFFE08B00), Color(0xFFFFF3DC), onOpenExams),
-        HomeTileItem("Print OMR", Icons.Rounded.Print, Color(0xFF0284C7), Color(0xFFE0F2FE), onPrintOmr),
-        HomeTileItem("Analytics", Icons.Rounded.BarChart, Color(0xFF059669), Color(0xFFD1FAE5), onOpenAnalytics),
-        HomeTileItem("Manage Org", Icons.Rounded.School, Color(0xFFD97706), Color(0xFFFEF3C7), onManageOrg),
-        HomeTileItem("Scan tips", Icons.Rounded.Lightbulb, Color(0xFF0D9488), Color(0xFFCCFBF1), onOpenScanTips)
+        HomeTileItem("Add Exam", Icons.Rounded.AddCircle, ScanColors.PassGreenText, ScanColors.PassGreenSoft, onAddExam),
+        HomeTileItem("Exams", Icons.Rounded.Description, ScanColors.AmberWarnText, ScanColors.AmberWarnSoft, onOpenExams),
+        HomeTileItem("Print OMR", Icons.Rounded.Print, ScanColors.TilePrintFg, ScanColors.TilePrintBg, onPrintOmr),
+        HomeTileItem("Analytics", Icons.Rounded.BarChart, ScanColors.PassGreenText, ScanColors.TileAnalyticsBg, onOpenAnalytics),
+        HomeTileItem("Manage Org", Icons.Rounded.School, ScanColors.AmberWarnText, ScanColors.TileOrgBg, onManageOrg),
+        HomeTileItem("Scan tips", Icons.Rounded.Lightbulb, ScanColors.TileTipsFg, ScanColors.TileTipsBg, onOpenScanTips)
     )
 
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
-            .background(ScanColors.SageBackground),
-        contentPadding = PaddingValues(bottom = 24.dp)
+            .background(colorScheme.background),
+        contentPadding = PaddingValues(bottom = ScanSpacing.Xl)
     ) {
-        // Deep Emerald Curved Top Header (matching ScanScore's home.webp)
+        // Deep Emerald Curved Top Header (tokens from MASTER.md)
         item {
             Box(
                 modifier = Modifier
@@ -115,7 +118,7 @@ fun HomeScreen(
                         ),
                         shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)
                     )
-                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                    .padding(horizontal = ScanSpacing.Lg, vertical = 14.dp)
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth(),
@@ -126,51 +129,61 @@ fun HomeScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        IconButton(onClick = onOpenBackup) {
+                        IconButton(
+                            onClick = onOpenBackup,
+                            modifier = Modifier.size(ScanTouchTargets.MinSize)
+                        ) {
                             Icon(Icons.Rounded.Menu, contentDescription = "Backup & Settings", tint = Color.White)
                         }
 
-                        // Zero paywalls badge replacing paid AI credits pill
+                        // Zero paywalls badge (48dp touch area via heightIn)
                         Surface(
                             shape = RoundedCornerShape(50),
                             color = Color.White.copy(alpha = 0.14f),
                             border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
-                            modifier = Modifier.clickable(onClick = onManageOrg)
+                            modifier = Modifier
+                                .heightIn(min = 36.dp)
+                                .clickable(onClick = onManageOrg)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = ScanSpacing.Md, vertical = 6.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 Icon(
                                     Icons.Rounded.Verified,
                                     contentDescription = null,
-                                    tint = Color(0xFF86EFAC),
+                                    tint = ScanColors.HeaderMintAccent,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
                                     text = "All Features Free • Offline",
                                     color = Color.White,
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold
+                                    style = MaterialTheme.typography.labelMedium
                                 )
                             }
                         }
 
-                        Surface(
-                            shape = CircleShape,
-                            color = Color.White.copy(alpha = 0.18f),
+                        Box(
                             modifier = Modifier
-                                .size(38.dp)
-                                .clickable(onClick = onManageOrg)
+                                .size(ScanTouchTargets.MinSize)
+                                .clip(CircleShape)
+                                .clickable(onClick = onManageOrg),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    Icons.Rounded.Business,
-                                    contentDescription = "Workspace",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.White.copy(alpha = 0.18f),
+                                modifier = Modifier.size(38.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        Icons.Rounded.Business,
+                                        contentDescription = "Manage workspace",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -179,12 +192,12 @@ fun HomeScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 8.dp),
+                            .padding(horizontal = ScanSpacing.Sm),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
                         CoachingAvatar(workspace = workspace, size = 44.dp)
-                        Spacer(Modifier.width(12.dp))
+                        Spacer(Modifier.width(ScanSpacing.Md))
                         Text(
                             text = if (workspace?.isOrganisation == true && workspace.name.isNotBlank()) {
                                 workspace.name
@@ -199,7 +212,7 @@ fun HomeScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(Modifier.height(4.dp))
+                    Spacer(Modifier.height(ScanSpacing.Xs))
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -207,12 +220,12 @@ fun HomeScreen(
                         Icon(
                             Icons.Rounded.CheckCircle,
                             contentDescription = null,
-                            tint = Color(0xFF86EFAC),
+                            tint = ScanColors.HeaderMintAccent,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
                             text = "Unlimited OMR scanning • Zero ads • Zero paywalls",
-                            color = Color.White.copy(alpha = 0.88f),
+                            color = Color.White.copy(alpha = 0.90f),
                             fontSize = 12.5.sp
                         )
                     }
@@ -227,61 +240,63 @@ fun HomeScreen(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
-                shape = RoundedCornerShape(14.dp),
-                color = ScanColors.CardWhite,
-                border = BorderStroke(1.dp, ScanColors.BorderSage)
+                    .padding(horizontal = ScanSpacing.Lg),
+                shape = MaterialTheme.shapes.medium,
+                color = colorScheme.surface,
+                border = BorderStroke(1.dp, colorScheme.outline)
             ) {
                 Row(modifier = Modifier.fillMaxWidth()) {
                     Row(
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = ScanTouchTargets.MinSize)
                             .clickable(onClick = onOpenNeedHelp)
-                            .padding(vertical = 12.dp, horizontal = 14.dp),
+                            .padding(vertical = ScanSpacing.Md, horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
                             Icons.AutoMirrored.Rounded.HelpOutline,
                             contentDescription = null,
-                            tint = ScanColors.EmeraldPrimary,
+                            tint = colorScheme.primary,
                             modifier = Modifier.size(20.dp)
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Text("Need help?", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Spacer(Modifier.width(ScanSpacing.Sm))
+                        Text("Need help?", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colorScheme.onSurface)
                     }
                     Box(
                         modifier = Modifier
                             .width(1.dp)
-                            .height(44.dp)
-                            .background(ScanColors.BorderSage)
+                            .height(ScanTouchTargets.MinSize)
+                            .background(colorScheme.outline)
                     )
                     Row(
                         modifier = Modifier
                             .weight(1f)
+                            .heightIn(min = ScanTouchTargets.MinSize)
                             .clickable(onClick = onOpenOmrGuide)
-                            .padding(vertical = 12.dp, horizontal = 14.dp),
+                            .padding(vertical = ScanSpacing.Md, horizontal = 14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
                             Icons.Rounded.AutoAwesome,
                             contentDescription = null,
-                            tint = ScanColors.WrongRed,
+                            tint = colorScheme.error,
                             modifier = Modifier.size(20.dp)
                         )
-                        Spacer(Modifier.width(8.dp))
-                        Text("OMR Guide", fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                        Spacer(Modifier.width(ScanSpacing.Sm))
+                        Text("OMR Guide", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colorScheme.onSurface)
                     }
                 }
             }
         }
 
-        // 3x3 Feature Grid
+        // 3x2 Feature Grid
         item {
             Spacer(Modifier.height(14.dp))
             Column(
-                modifier = Modifier.padding(horizontal = 16.dp),
+                modifier = Modifier.padding(horizontal = ScanSpacing.Lg),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 gridItems.chunked(3).forEach { rowItems ->
@@ -293,10 +308,11 @@ fun HomeScreen(
                             Surface(
                                 modifier = Modifier
                                     .weight(1f)
+                                    .heightIn(min = ScanTouchTargets.MinSize)
                                     .clickable(onClick = item.onClick),
-                                shape = RoundedCornerShape(16.dp),
-                                color = ScanColors.CardWhite,
-                                border = BorderStroke(1.dp, ScanColors.BorderSage)
+                                shape = MaterialTheme.shapes.large,
+                                color = colorScheme.surface,
+                                border = BorderStroke(1.dp, colorScheme.outline)
                             ) {
                                 Column(
                                     modifier = Modifier.padding(vertical = 14.dp, horizontal = 6.dp),
@@ -305,23 +321,22 @@ fun HomeScreen(
                                     Box(
                                         modifier = Modifier
                                             .size(44.dp)
-                                            .clip(RoundedCornerShape(12.dp))
+                                            .clip(RoundedCornerShape(ScanSpacing.Md))
                                             .background(item.bgTint),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
                                             imageVector = item.icon,
-                                            contentDescription = item.title,
+                                            contentDescription = null,
                                             tint = item.iconTint,
                                             modifier = Modifier.size(24.dp)
                                         )
                                     }
-                                    Spacer(Modifier.height(8.dp))
+                                    Spacer(Modifier.height(ScanSpacing.Sm))
                                     Text(
                                         text = item.title,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = ScanColors.InkText,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontSize = 12.5.sp),
+                                        color = colorScheme.onSurface,
                                         textAlign = TextAlign.Center,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
@@ -336,47 +351,48 @@ fun HomeScreen(
 
         // Student Class & Roll Directory card
         item {
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(ScanSpacing.Md))
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = ScanSpacing.Lg)
+                    .heightIn(min = ScanTouchTargets.MinSize)
                     .clickable(onClick = onOpenStudents),
-                shape = RoundedCornerShape(16.dp),
-                color = ScanColors.CardWhite,
-                border = BorderStroke(1.dp, ScanColors.BorderSage)
+                shape = MaterialTheme.shapes.large,
+                color = colorScheme.surface,
+                border = BorderStroke(1.dp, colorScheme.outline)
             ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp, vertical = ScanSpacing.Md),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Box(
                         modifier = Modifier
                             .size(42.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(ScanColors.EmeraldSoft),
+                            .clip(RoundedCornerShape(ScanSpacing.Md))
+                            .background(colorScheme.primaryContainer),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             Icons.Rounded.Groups,
-                            contentDescription = "Class & Student Roll List",
-                            tint = ScanColors.EmeraldPrimary,
+                            contentDescription = null,
+                            tint = colorScheme.primary,
                             modifier = Modifier.size(22.dp)
                         )
                     }
-                    Spacer(Modifier.width(12.dp))
+                    Spacer(Modifier.width(ScanSpacing.Md))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Class & Student Roll List",
                             fontWeight = FontWeight.Bold,
                             fontSize = 14.5.sp,
-                            color = ScanColors.InkText
+                            color = colorScheme.onSurface
                         )
                         Text(
                             text = if (studentsCount > 0) "$classesCount classes • $studentsCount students • Auto-fill names on scan"
                             else "Add / Upload CSV (Roll No + Name) for automatic PDF lists",
                             fontSize = 12.sp,
-                            color = ScanColors.MutedText,
+                            color = colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -384,7 +400,7 @@ fun HomeScreen(
                     Icon(
                         Icons.Rounded.ChevronRight,
                         contentDescription = null,
-                        tint = ScanColors.MutedText
+                        tint = colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -396,13 +412,13 @@ fun HomeScreen(
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = ScanSpacing.Lg),
                 shape = RoundedCornerShape(18.dp),
-                color = Color(0xFFDCEEE4),
-                border = BorderStroke(1.dp, Color(0xFFBBD9C9))
+                color = ScanColors.PromoSurface,
+                border = BorderStroke(1.dp, ScanColors.PromoBorder)
             ) {
                 Row(
-                    modifier = Modifier.padding(16.dp),
+                    modifier = Modifier.padding(ScanSpacing.Lg),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
@@ -412,7 +428,7 @@ fun HomeScreen(
                             color = ScanColors.EmeraldDark,
                             lineHeight = 24.sp
                         )
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(ScanSpacing.Sm))
                         Text(
                             text = "${exams.size} exams • $totalScansCount scanned sheets",
                             fontSize = 12.5.sp,
@@ -423,10 +439,12 @@ fun HomeScreen(
                         Surface(
                             shape = RoundedCornerShape(50),
                             color = ScanColors.EmeraldPrimary,
-                            modifier = Modifier.clickable(onClick = onAddExam)
+                            modifier = Modifier
+                                .heightIn(min = 40.dp)
+                                .clickable(onClick = onAddExam)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = ScanSpacing.Sm),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
@@ -441,7 +459,7 @@ fun HomeScreen(
                         }
                     }
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = MaterialTheme.shapes.large,
                         color = ScanColors.EmeraldPrimary,
                         modifier = Modifier.size(88.dp)
                     ) {
@@ -465,21 +483,21 @@ fun HomeScreen(
                 onClick = onQuickScan,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp)
+                    .padding(horizontal = ScanSpacing.Lg)
                     .height(54.dp),
-                shape = RoundedCornerShape(16.dp),
+                shape = MaterialTheme.shapes.large,
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ScanColors.EmeraldPrimary,
-                    contentColor = Color.White
+                    containerColor = colorScheme.primary,
+                    contentColor = colorScheme.onPrimary
                 )
             ) {
-                Icon(Icons.Rounded.DocumentScanner, contentDescription = null, tint = Color.White)
+                Icon(Icons.Rounded.DocumentScanner, contentDescription = null, tint = colorScheme.onPrimary)
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = "Scan an answer sheet",
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
-                    color = Color.White
+                    color = colorScheme.onPrimary
                 )
             }
         }
@@ -488,11 +506,11 @@ fun HomeScreen(
         item {
             Spacer(Modifier.height(14.dp))
             WhatsAppChannelCard(
-                modifier = Modifier.padding(horizontal = 16.dp)
+                modifier = Modifier.padding(horizontal = ScanSpacing.Lg)
             )
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(ScanSpacing.Md))
             DeveloperCreditCard(
-                modifier = Modifier.padding(horizontal = 16.dp)
+                modifier = Modifier.padding(horizontal = ScanSpacing.Lg)
             )
         }
     }

@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ScanScoreFree — Design System Preview</title>
+  <style>
+    :root {
+      --bg: #F1F5F2;
+      --card: #FFFFFF;
+      --soft: #F7FAF8;
+      --border: #DCE6E0;
+      --ink: #16221C;
+      --muted: #5D6F66;
+      --primary: #154738;
+      --primary-dark: #0E3328;
+      --primary-soft: #E2EFE9;
+      --on-primary: #FFFFFF;
+      --promo-bg: #DCEEE4;
+      --promo-border: #BBD9C9;
+      --pass-text: #137A45;
+      --pass-soft: #E4F6EC;
+      --amber-text: #9A5B00;
+      --amber-soft: #FFF3DA;
+      --red: #D9383A;
+      --red-soft: #FDEAEA;
+      --purple: #6B46B5;
+      --purple-soft: #EDE7F8;
+      --blue: #1D4ED8;
+      --blue-soft: #E8F0FE;
+    }
+    [data-theme="dark"] {
+      --bg: #0D1511;
+      --card: #15211B;
+      --soft: #1E2E26;
+      --border: #2C4136;
+      --ink: #E6EEE9;
+      --muted: #A3B5AB;
+      --primary: #5CD69A;
+      --primary-dark: #12382B;
+      --primary-soft: #12382B;
+      --on-primary: #0A261B;
+      --promo-bg: #12382B;
+      --promo-border: #2C4136;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: Inter, system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--ink);
+      transition: background 180ms ease, color 180ms ease;
+    }
+    .wrap { max-width: 960px; margin: 0 auto; padding: 20px 16px 48px; }
+    .hero {
+      background: linear-gradient(180deg, #0E3328, #154738);
+      color: #FFFFFF;
+      border-radius: 24px;
+      padding: 24px;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 16px;
+    }
+    .hero h1 { margin: 0 0 6px; font-size: 24px; }
+    .hero p { margin: 0; opacity: 0.9; font-size: 14px; }
+    .toggle {
+      background: rgba(255,255,255,0.16);
+      color: #FFFFFF;
+      border: 1px solid rgba(255,255,255,0.3);
+      border-radius: 999px;
+      padding: 10px 18px;
+      font-weight: 600;
+      cursor: pointer;
+      min-height: 44px;
+    }
+    h2 { margin: 28px 0 12px; font-size: 18px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(175px, 1fr)); gap: 12px; }
+    .swatch {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      overflow: hidden;
+    }
+    .chip { height: 64px; }
+    .meta { padding: 10px 12px; font-size: 12.5px; }
+    .meta strong { display: block; margin-bottom: 2px; }
+    .meta span { color: var(--muted); font-family: monospace; font-size: 12px; }
+    .badge {
+      display: inline-block;
+      margin-top: 6px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: var(--pass-soft);
+      color: var(--pass-text);
+      font-weight: 700;
+      font-size: 11px;
+    }
+    .badge.warn { background: var(--amber-soft); color: var(--amber-text); }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+    }
+    .type-row { padding: 10px 0; border-bottom: 1px solid var(--border); display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+    .type-row:last-child { border-bottom: none; }
+    .space-row { display: flex; align-items: center; gap: 12px; margin: 8px 0; font-size: 13px; }
+    .space-bar { height: 14px; border-radius: 6px; background: var(--primary); }
+    .cta-preview {
+      background: var(--primary);
+      color: var(--on-primary);
+      border: none;
+      border-radius: 16px;
+      min-height: 54px;
+      width: 100%;
+      font-size: 16px;
+      font-weight: 700;
+      cursor: pointer;
+    }
+    .tile-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 12px 0; }
+    .tile { background: var(--card); border: 1px solid var(--border); border-radius: 16px; padding: 14px 8px; text-align: center; font-size: 12.5px; font-weight: 600; }
+    .tile-dot { width: 44px; height: 44px; border-radius: 12px; margin: 0 auto 8px; display: flex; align-items: center; justify-content: center; font-weight: 800; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hero">
+      <div>
+        <h1>ScanScoreFree Design System</h1>
+        <p>Minimalism &amp; Swiss Style • Jetpack Compose Material 3 • Emerald &amp; Sage Brand Adaptation</p>
+      </div>
+      <button class="toggle" onclick="document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark'">Toggle Light / Dark</button>
+    </div>
+
+    <h2>Color Tokens (WCAG 2.1 Verified)</h2>
+    <div class="grid">
+      <div class="swatch"><div class="chip" style="background:#154738"></div><div class="meta"><strong>EmeraldPrimary</strong><span>#154738</span><div><span class="badge">10.55:1 AA</span></div></div></div>
+      <div class="swatch"><div class="chip" style="background:#0E3328"></div><div class="meta"><strong>EmeraldDark</strong><span>#0E3328</span><div><span class="badge">11.66:1 AA</span></div></div></div>
+      <div class="swatch"><div class="chip" style="background:#E2EFE9"></div><div class="meta"><strong>EmeraldSoft</strong><span>#E2EFE9</span></div></div>
+      <div class="swatch"><div class="chip" style="background:#F1F5F2"></div><div class="meta"><strong>SageBackground</strong><span>#F1F5F2</span></div></div>
+      <div class="swatch"><div class="chip" style="background:#16221C"></div><div class="meta"><strong>InkText</strong><span>#16221C</span><div><span class="badge">16.41:1 AA</span></div></div></div>
+      <div class="swatch"><div class="chip" style="background:#5D6F66"></div><div class="meta"><strong>MutedText</strong><span>#5D6F66</span><div><span class="badge">5.34:1 AA</span></div></div></div>
+      <div class="swatch"><div class="chip" style="background:#137A45"></div><div class="meta"><strong>PassGreenText</strong><span>#137A45</span><div><span class="badge">5.39:1 AA</span></div></div></div>
+      <div class="swatch"><div class="chip" style="background:#9A5B00"></div><div class="meta"><strong>AmberWarnText</strong><span>#9A5B00</span><div><span class="badge warn">4.93:1 AA</span></div></div></div>
+      <div class="swatch"><div class="chip" style="background:#D9383A"></div><div class="meta"><strong>WrongRed</strong><span>#D9383A</span><div><span class="badge">4.59:1 AA</span></div></div></div>
+      <div class="swatch"><div class="chip" style="background:#6B46B5"></div><div class="meta"><strong>SetPurple</strong><span>#6B46B5</span><div><span class="badge">5.49:1 AA</span></div></div></div>
+      <div class="swatch"><div class="chip" style="background:#0369A1"></div><div class="meta"><strong>TilePrintFg</strong><span>#0369A1</span><div><span class="badge">5.17:1 AA</span></div></div></div>
+      <div class="swatch"><div class="chip" style="background:#0F766E"></div><div class="meta"><strong>TileTipsFg</strong><span>#0F766E</span><div><span class="badge">4.86:1 AA</span></div></div></div>
+    </div>
+
+    <h2>Typography Scale (Inter / Sans-Serif)</h2>
+    <div class="card">
+      <div class="type-row"><span style="font-size:24px;font-weight:700">Headline Medium — ScanScore Free</span><span style="color:var(--muted);font-size:12px">Bold 24sp / 30sp</span></div>
+      <div class="type-row"><span style="font-size:20px;font-weight:700">Title Large — Scan. Evaluate. Save Time.</span><span style="color:var(--muted);font-size:12px">Bold 20sp / 26sp</span></div>
+      <div class="type-row"><span style="font-size:16px;font-weight:600">Title Medium — Class &amp; Student Roll List</span><span style="color:var(--muted);font-size:12px">SemiBold 16sp / 22sp</span></div>
+      <div class="type-row"><span style="font-size:15px">Body Large — Unlimited offline OMR scanning</span><span style="color:var(--muted);font-size:12px">Regular 15sp / 21sp</span></div>
+      <div class="type-row"><span style="font-size:13.5px;color:var(--muted)">Body Medium — 50Q, 100Q, 150Q &amp; 200Q support</span><span style="color:var(--muted);font-size:12px">Regular 13.5sp / 19sp</span></div>
+      <div class="type-row"><span style="font-size:12px;font-weight:600">Label Medium — Set B • 94% • Grade A+</span><span style="color:var(--muted);font-size:12px">SemiBold 12sp / 16sp</span></div>
+    </div>
+
+    <h2>4/8dp Spacing Rhythm &amp; 48dp Touch Targets</h2>
+    <div class="card">
+      <div class="space-row"><code style="width:42px">4dp</code><div class="space-bar" style="width:12px"></div><span>xs — tight icon/text gap</span></div>
+      <div class="space-row"><code style="width:42px">8dp</code><div class="space-bar" style="width:24px"></div><span>sm — chip &amp; adjacent target gap</span></div>
+      <div class="space-row"><code style="width:42px">12dp</code><div class="space-bar" style="width:36px"></div><span>md — card internal spacing</span></div>
+      <div class="space-row"><code style="width:42px">16dp</code><div class="space-bar" style="width:48px"></div><span>lg — screen horizontal gutter</span></div>
+      <div class="space-row"><code style="width:42px">24dp</code><div class="space-bar" style="width:72px"></div><span>xl — section breathing room</span></div>
+      <div class="space-row"><code style="width:42px">48dp</code><div class="space-bar" style="width:144px;background:var(--pass-text)"></div><span>Min Android touch target</span></div>
+    </div>
+
+    <h2>Home Feature Grid &amp; Primary CTA Sample</h2>
+    <div class="tile-grid">
+      <div class="tile"><div class="tile-dot" style="background:#E4F6EC;color:#137A45">+</div>Add Exam</div>
+      <div class="tile"><div class="tile-dot" style="background:#FFF3DA;color:#9A5B00">E</div>Exams</div>
+      <div class="tile"><div class="tile-dot" style="background:#E0F2FE;color:#0369A1">P</div>Print OMR</div>
+      <div class="tile"><div class="tile-dot" style="background:#D1FAE5;color:#137A45">A</div>Analytics</div>
+      <div class="tile"><div class="tile-dot" style="background:#FEF3C7;color:#9A5B00">O</div>Manage Org</div>
+      <div class="tile"><div class="tile-dot" style="background:#CCFBF1;color:#0F766E">T</div>Scan tips</div>
+    </div>
+    <button class="cta-preview">Scan an answer sheet</button>
+  </div>
+</body>
+</html>

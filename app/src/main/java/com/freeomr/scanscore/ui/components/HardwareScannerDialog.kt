@@ -5,10 +5,17 @@ import android.net.Uri
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -18,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -59,7 +67,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -160,36 +171,110 @@ fun HardwareScannerDialog(
 
         val colorScheme = MaterialTheme.colorScheme
         val palette = ScanTheme.colors
+        val headerPulseTransition = rememberInfiniteTransition(label = "scannerPopupPulse")
+        val radarScale by headerPulseTransition.animateFloat(
+            initialValue = 0.90f,
+            targetValue = 1.24f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(1100, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "radarScale"
+        )
+        val badgeText = when {
+            isScanningJob -> "SCANNING"
+            isDiscovering -> "SEARCHING"
+            liveErrorText != null -> "ERROR"
+            lastSummary != null -> "DONE"
+            else -> "READY"
+        }
+        val badgeColor = when {
+            isScanningJob -> Color(0xFF4ADE80)
+            isDiscovering -> Color(0xFF7DD3FC)
+            liveErrorText != null -> Color(0xFFFCA5A5)
+            lastSummary != null -> palette.headerMintAccent
+            else -> palette.headerMintAccent
+        }
+
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 20.dp)
-                .heightIn(max = 720.dp),
-            shape = RoundedCornerShape(22.dp),
+                .heightIn(max = 730.dp),
+            shape = RoundedCornerShape(26.dp),
             color = colorScheme.surface,
-            border = BorderStroke(1.dp, colorScheme.outline)
+            border = BorderStroke(1.dp, colorScheme.outline),
+            shadowElevation = 18.dp
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
-                // Header
+                // Sleek Emerald-to-Blue Gradient Header with Live Status Pill & Radar Pulse
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(palette.headerEnd)
+                        .background(
+                            Brush.linearGradient(
+                                colors = listOf(palette.headerStart, palette.headerEnd, Color(0xFF1557A0))
+                            )
+                        )
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Icon(Icons.Rounded.Print, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(44.dp)) {
+                        if (isScanningJob || isDiscovering) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .graphicsLayer {
+                                        scaleX = radarScale
+                                        scaleY = radarScale
+                                    }
+                                    .clip(CircleShape)
+                                    .background(badgeColor.copy(alpha = 0.28f))
+                            )
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(13.dp),
+                            color = Color.White.copy(alpha = 0.16f),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(Icons.Rounded.Print, contentDescription = null, tint = Color.White, modifier = Modifier.size(21.dp))
+                            }
+                        }
+                    }
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            "ADF & Wi-Fi Printer Scanner",
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 16.sp
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Text(
+                                "ADF & Wi-Fi Scanner",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 16.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color.White.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, badgeColor.copy(alpha = 0.55f))
+                            ) {
+                                Text(
+                                    text = badgeText,
+                                    color = badgeColor,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    letterSpacing = 0.6.sp,
+                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                         Text(
                             "${exam.title} • ${exam.questionCount}Q (${if (isHalfSheet) "Cut Half-A4 or Split" else "Full A4"})",
-                            color = Color.White.copy(alpha = 0.8f),
+                            color = Color.White.copy(alpha = 0.84f),
                             fontSize = 11.5.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -222,8 +307,9 @@ fun HardwareScannerDialog(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Rounded.Wifi, null, tint = colorScheme.primary, modifier = Modifier.size(18.dp))
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                    StepNumberBadge("1")
+                                    Icon(Icons.Rounded.Wifi, null, tint = colorScheme.primary, modifier = Modifier.size(17.dp))
                                     Text("Mopria / AirScan (eSCL) Wi-Fi", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = colorScheme.onSurface)
                                 }
                                 TextButton(
@@ -397,6 +483,10 @@ fun HardwareScannerDialog(
                             modifier = Modifier.padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                StepNumberBadge("2")
+                                Text("Scan Options & Auto Result PDF", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = colorScheme.onSurface)
+                            }
                             if (isHalfSheet) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
@@ -470,7 +560,10 @@ fun HardwareScannerDialog(
                             modifier = Modifier.padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Or Import Batch PDF / Photos (USB / Any Scanner)", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = colorScheme.onSurface)
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                                StepNumberBadge("3")
+                                Text("Import Batch PDF / Photos (USB / Any Scanner)", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = colorScheme.onSurface)
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -540,27 +633,41 @@ fun HardwareScannerDialog(
                                 val hasSkipped = summary.failedNotes.isNotEmpty()
                                 val hasDups = summary.duplicateCount > 0
                                 val hasConflicts = summary.rollConflictNotes.isNotEmpty()
-                                val summaryText = buildString {
-                                    append("Printer Pages: ${summary.totalInputPages}  •  Graded: ${summary.savedCount}")
-                                    if (hasDups) append("  •  Dup Skipped: ${summary.duplicateCount}")
-                                    append("  •  Skipped: ${summary.failedNotes.size}")
-                                }
-                                Surface(
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = if (hasSkipped || hasConflicts) palette.amberBg else colorScheme.surface,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (hasSkipped || hasConflicts) palette.amberBorder else colorScheme.outline
-                                    )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
-                                    Text(
-                                        text = summaryText,
-                                        fontSize = 11.5.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = if (hasSkipped || hasConflicts) palette.amberFg else colorScheme.onSurface,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                                    ScannerStatChip(
+                                        label = "Pages",
+                                        value = summary.totalInputPages.toString(),
+                                        bgColor = colorScheme.surface,
+                                        fgColor = colorScheme.onSurface,
+                                        borderColor = colorScheme.outline,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    ScannerStatChip(
+                                        label = "Graded",
+                                        value = summary.savedCount.toString(),
+                                        bgColor = palette.passBg,
+                                        fgColor = palette.passFg,
+                                        borderColor = palette.passFg.copy(alpha = 0.25f),
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    ScannerStatChip(
+                                        label = "Dup Skip",
+                                        value = summary.duplicateCount.toString(),
+                                        bgColor = if (hasDups) palette.blueBg else colorScheme.surface,
+                                        fgColor = if (hasDups) palette.blueFg else colorScheme.onSurfaceVariant,
+                                        borderColor = if (hasDups) palette.blueBorder else colorScheme.outline,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    ScannerStatChip(
+                                        label = "Skipped",
+                                        value = summary.failedNotes.size.toString(),
+                                        bgColor = if (hasSkipped || hasConflicts) palette.amberBg else colorScheme.surface,
+                                        fgColor = if (hasSkipped || hasConflicts) palette.amberFg else colorScheme.onSurfaceVariant,
+                                        borderColor = if (hasSkipped || hasConflicts) palette.amberBorder else colorScheme.outline,
+                                        modifier = Modifier.weight(1f)
                                     )
                                 }
                                 if (hasDups) {
@@ -638,6 +745,63 @@ fun HardwareScannerDialog(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun StepNumberBadge(num: String) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        shape = CircleShape,
+        color = colorScheme.primary,
+        modifier = Modifier.size(20.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = num,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = colorScheme.onPrimary
+            )
+        }
+    }
+}
+
+@Composable
+private fun ScannerStatChip(
+    label: String,
+    value: String,
+    bgColor: Color,
+    fgColor: Color,
+    borderColor: Color,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        modifier = modifier,
+        shape = RoundedCornerShape(10.dp),
+        color = bgColor,
+        border = BorderStroke(1.dp, borderColor)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                text = value,
+                fontSize = 14.5.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = fgColor,
+                maxLines = 1
+            )
+            Text(
+                text = label,
+                fontSize = 9.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = fgColor.copy(alpha = 0.85f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

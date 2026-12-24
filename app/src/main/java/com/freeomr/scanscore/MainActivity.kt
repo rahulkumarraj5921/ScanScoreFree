@@ -12,8 +12,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -1173,8 +1176,9 @@ fun ScanScoreRootApp(
 
     AnimatedVisibility(
         visible = showSplash,
-        enter = fadeIn(),
-        exit = fadeOut()
+        enter = fadeIn(animationSpec = tween(220)),
+        exit = fadeOut(animationSpec = tween(340, easing = FastOutSlowInEasing)) +
+            scaleOut(targetScale = 1.07f, animationSpec = tween(340, easing = FastOutSlowInEasing))
     ) {
         BrandSplashScreen(
             workspace = currentWorkspace,

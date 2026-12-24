@@ -183,12 +183,19 @@ object ReportPdfGenerator {
                     val headerRect = RectF(0f, 0f, pageW.toFloat(), headerH)
                     canvas.drawRect(headerRect, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = palette.primary })
 
-                    var textLeft = marginX
-                    if (logoBmp != null) {
-                        val logoSize = 34f
-                        drawCircularLogo(canvas, logoBmp, RectF(marginX, 10f, marginX + logoSize, 10f + logoSize))
-                        textLeft = marginX + logoSize + 9f
+                    val logoSize = 34f
+                    val logoRect = RectF(marginX, 10f, marginX + logoSize, 10f + logoSize)
+                    if (logoBmp != null && !logoBmp.isRecycled) {
+                        drawCircularLogo(canvas, logoBmp, logoRect)
+                    } else {
+                        AppLogoCanvasRenderer.drawCircularAppLogo(
+                            canvas = canvas,
+                            dst = logoRect,
+                            ringColor = Color.argb(205, 255, 255, 255),
+                            ringWidth = 1.25f
+                        )
                     }
+                    val textLeft = marginX + logoSize + 9f
                     val rightChipText = "CHECKED OMR  •  Rank #$rank/${orderedAll.size}"
                     val chipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = palette.dark; textSize = 8.2f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
@@ -1062,11 +1069,18 @@ object ReportPdfGenerator {
         canvas.drawRect(0f, 0f, PAGE_W.toFloat(), 90f, fillAccent)
         canvas.drawRect(0f, 90f, PAGE_W.toFloat(), 94f, darkStrip)
 
-        var textStartX = MARGIN_X
+        val logoRect = RectF(MARGIN_X, 18f, MARGIN_X + 52f, 70f)
         if (logoBmp != null && !logoBmp.isRecycled) {
-            drawCircularLogo(canvas, logoBmp, RectF(MARGIN_X, 18f, MARGIN_X + 52f, 70f))
-            textStartX = MARGIN_X + 64f
+            drawCircularLogo(canvas, logoBmp, logoRect)
+        } else {
+            AppLogoCanvasRenderer.drawCircularAppLogo(
+                canvas = canvas,
+                dst = logoRect,
+                ringColor = Color.argb(205, 255, 255, 255),
+                ringWidth = 1.6f
+            )
         }
+        val textStartX = MARGIN_X + 64f
 
         // Document Pill Badge top-right
         val pillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {

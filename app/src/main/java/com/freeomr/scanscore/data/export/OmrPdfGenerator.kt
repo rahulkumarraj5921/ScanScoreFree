@@ -1017,20 +1017,13 @@ object OmrPdfGenerator {
             }
         }
 
-        val fillCircle = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = tintColor(accentColor, 0.88f) }
-        val ring = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = accentColor; style = Paint.Style.STROKE; strokeWidth = 1.4f
-        }
-        val dotFill = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accentColor }
-        canvas.drawOval(dst, fillCircle)
-        canvas.drawOval(dst, ring)
-        val cx = dst.centerX()
-        val cy = dst.centerY()
-        val s = dst.width() * 0.14f
-        canvas.drawCircle(cx - s * 1.1f, cy - s * 0.9f, s * 0.65f, dotFill)
-        canvas.drawCircle(cx + s * 1.1f, cy - s * 0.9f, s * 0.65f, ring)
-        canvas.drawCircle(cx - s * 1.1f, cy + s * 0.9f, s * 0.65f, ring)
-        canvas.drawCircle(cx + s * 1.1f, cy + s * 0.9f, s * 0.65f, dotFill)
+        // Fallback: official crisp ScanScoreFree vector app logo inside the exact header logo slot
+        AppLogoCanvasRenderer.drawCircularAppLogo(
+            canvas = canvas,
+            dst = dst,
+            ringColor = accentColor,
+            ringWidth = 1.4f
+        )
     }
 
     private fun drawRegistrationFrame(

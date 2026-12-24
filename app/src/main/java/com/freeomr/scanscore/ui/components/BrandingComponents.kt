@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -79,6 +80,7 @@ import com.freeomr.scanscore.R
 import com.freeomr.scanscore.data.export.ShareAndExportHelper
 import com.freeomr.scanscore.data.local.WorkspaceEntity
 import com.freeomr.scanscore.ui.theme.ScanColors
+import com.freeomr.scanscore.ui.theme.ScanTheme
 import kotlinx.coroutines.delay
 import java.io.File
 
@@ -567,10 +569,12 @@ private fun SplashChip(label: String) {
 
 @Composable
 fun DeveloperCreditCard(modifier: Modifier = Modifier) {
+    val colorScheme = MaterialTheme.colorScheme
+    val palette = ScanTheme.colors
     ScanCard(
         modifier = modifier,
-        containerColor = Color.White,
-        borderColor = ScanColors.BorderSage
+        containerColor = colorScheme.surface,
+        borderColor = colorScheme.outline
     ) {
         Row(
             modifier = Modifier
@@ -580,7 +584,7 @@ fun DeveloperCreditCard(modifier: Modifier = Modifier) {
         ) {
             DeveloperAvatar(
                 size = 44.dp,
-                ringColor = ScanColors.EmeraldPrimary
+                ringColor = colorScheme.primary
             )
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
@@ -592,7 +596,7 @@ fun DeveloperCreditCard(modifier: Modifier = Modifier) {
                         text = "Developer: ${DeveloperInfo.NAME}",
                         fontWeight = FontWeight.Bold,
                         fontSize = 12.sp,
-                        color = ScanColors.InkText,
+                        color = colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f, fill = false)
@@ -600,21 +604,21 @@ fun DeveloperCreditCard(modifier: Modifier = Modifier) {
                     Icon(
                         Icons.Rounded.Verified,
                         contentDescription = null,
-                        tint = ScanColors.PassGreen,
+                        tint = palette.passFg,
                         modifier = Modifier.size(14.dp)
                     )
                 }
                 Text(
                     text = DeveloperInfo.EMAIL,
                     fontSize = 11.5.sp,
-                    color = ScanColors.EmeraldPrimary,
+                    color = colorScheme.primary,
                     fontWeight = FontWeight.Medium,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
             Spacer(Modifier.width(6.dp))
-            StatusPill("v${BuildConfig.VERSION_NAME}", ScanColors.SoftSurface, ScanColors.MutedText)
+            StatusPill("v${BuildConfig.VERSION_NAME}", colorScheme.surfaceVariant, colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -702,12 +706,13 @@ fun WhatsAppChannelCard(modifier: Modifier = Modifier) {
         }
     }
 
+    val palette = ScanTheme.colors
     Surface(
         onClick = openChannel,
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(18.dp),
         color = Color.Transparent,
-        border = BorderStroke(1.dp, Color(0xFF86EFAC)),
+        border = BorderStroke(1.dp, palette.waBorder),
         shadowElevation = 1.dp
     ) {
         Column(
@@ -715,7 +720,7 @@ fun WhatsAppChannelCard(modifier: Modifier = Modifier) {
                 .fillMaxWidth()
                 .background(
                     Brush.horizontalGradient(
-                        colors = listOf(Color(0xFFECFDF5), Color(0xFFD1FAE5))
+                        colors = listOf(palette.waBgStart, palette.waBgEnd)
                     )
                 )
                 .padding(horizontal = 14.dp, vertical = 12.dp)
@@ -731,13 +736,13 @@ fun WhatsAppChannelCard(modifier: Modifier = Modifier) {
                         text = "Official WhatsApp Channel",
                         fontWeight = FontWeight.Bold,
                         fontSize = 14.sp,
-                        color = Color(0xFF064E3B)
+                        color = palette.waTitle
                     )
                     Spacer(Modifier.height(2.dp))
                     Text(
                         text = "App updates, OMR tips & instant support",
                         fontSize = 12.sp,
-                        color = Color(0xFF047857),
+                        color = palette.waSubtitle,
                         fontWeight = FontWeight.Medium
                     )
                 }
@@ -745,7 +750,7 @@ fun WhatsAppChannelCard(modifier: Modifier = Modifier) {
                 Surface(
                     onClick = openChannel,
                     shape = RoundedCornerShape(50),
-                    color = Color(0xFF16A34A)
+                    color = palette.waJoinBg
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
@@ -754,14 +759,14 @@ fun WhatsAppChannelCard(modifier: Modifier = Modifier) {
                     ) {
                         Text(
                             text = "Join",
-                            color = Color.White,
+                            color = palette.waJoinFg,
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                             contentDescription = null,
-                            tint = Color.White,
+                            tint = palette.waJoinFg,
                             modifier = Modifier.size(14.dp)
                         )
                     }
@@ -783,8 +788,8 @@ fun WhatsAppChannelCard(modifier: Modifier = Modifier) {
                     },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(10.dp),
-                    color = Color.White.copy(alpha = 0.78f),
-                    border = BorderStroke(1.dp, Color(0xFFA7F3D0))
+                    color = palette.waChipBg,
+                    border = BorderStroke(1.dp, palette.waChipBorder)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -794,7 +799,7 @@ fun WhatsAppChannelCard(modifier: Modifier = Modifier) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
                             contentDescription = null,
-                            tint = Color(0xFF065F46),
+                            tint = palette.waChipFg,
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(Modifier.width(5.dp))
@@ -802,7 +807,7 @@ fun WhatsAppChannelCard(modifier: Modifier = Modifier) {
                             text = "Open in Browser",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF065F46)
+                            color = palette.waChipFg
                         )
                     }
                 }
@@ -817,8 +822,8 @@ fun WhatsAppChannelCard(modifier: Modifier = Modifier) {
                     },
                     modifier = Modifier.weight(1f),
                     shape = RoundedCornerShape(10.dp),
-                    color = Color.White.copy(alpha = 0.78f),
-                    border = BorderStroke(1.dp, Color(0xFFA7F3D0))
+                    color = palette.waChipBg,
+                    border = BorderStroke(1.dp, palette.waChipBorder)
                 ) {
                     Row(
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
@@ -828,7 +833,7 @@ fun WhatsAppChannelCard(modifier: Modifier = Modifier) {
                         Icon(
                             imageVector = Icons.Rounded.ContentCopy,
                             contentDescription = null,
-                            tint = Color(0xFF065F46),
+                            tint = palette.waChipFg,
                             modifier = Modifier.size(14.dp)
                         )
                         Spacer(Modifier.width(5.dp))
@@ -836,7 +841,7 @@ fun WhatsAppChannelCard(modifier: Modifier = Modifier) {
                             text = "Copy Link",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = Color(0xFF065F46)
+                            color = palette.waChipFg
                         )
                     }
                 }

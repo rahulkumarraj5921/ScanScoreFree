@@ -28,6 +28,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -53,7 +54,6 @@ import com.freeomr.scanscore.domain.model.ExamPreset
 import com.freeomr.scanscore.domain.model.ExamSection
 import com.freeomr.scanscore.domain.model.MarkingScheme
 import com.freeomr.scanscore.ui.components.ScanCard
-import com.freeomr.scanscore.ui.theme.ScanColors
 
 @Composable
 fun AddExamScreen(
@@ -93,10 +93,11 @@ fun AddExamScreen(
         }
     }
 
+    val colorScheme = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(ScanColors.SageBackground)
+            .background(colorScheme.background)
     ) {
         Row(
             modifier = Modifier
@@ -105,13 +106,13 @@ fun AddExamScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colorScheme.onBackground)
             }
             Text(
                 text = if (existingExam == null) "Create Exam" else "Edit Exam",
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
-                color = ScanColors.InkText
+                color = colorScheme.onBackground
             )
         }
 
@@ -122,7 +123,7 @@ fun AddExamScreen(
             // Presets row
             if (existingExam == null) {
                 item {
-                    Text("Quick Exam Pattern Presets", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = ScanColors.EmeraldPrimary)
+                    Text("Quick Exam Pattern Presets", fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = colorScheme.primary)
                     Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.horizontalScroll(rememberScrollState()),
@@ -161,8 +162,8 @@ fun AddExamScreen(
                                 },
                                 label = { Text(preset.displayName, fontSize = 12.sp) },
                                 colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = ScanColors.EmeraldPrimary,
-                                    selectedLabelColor = Color.White
+                                    selectedContainerColor = colorScheme.primary,
+                                    selectedLabelColor = colorScheme.onPrimary
                                 )
                             )
                         }
@@ -177,7 +178,7 @@ fun AddExamScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("Exam Details", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("Exam Details", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colorScheme.onSurface)
                         OutlinedTextField(
                             value = title,
                             onValueChange = { title = it },
@@ -205,7 +206,7 @@ fun AddExamScreen(
                             Text(
                                 "Pick Saved Class (auto-fills student names on scan):",
                                 fontSize = 11.5.sp,
-                                color = ScanColors.EmeraldPrimary,
+                                color = colorScheme.primary,
                                 fontWeight = FontWeight.Medium
                             )
                             Row(
@@ -219,8 +220,8 @@ fun AddExamScreen(
                                         onClick = { className = cls.name },
                                         label = { Text(cls.name, fontSize = 12.sp) },
                                         colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = ScanColors.EmeraldPrimary,
-                                            selectedLabelColor = Color.White
+                                            selectedContainerColor = colorScheme.primary,
+                                            selectedLabelColor = colorScheme.onPrimary
                                         )
                                     )
                                 }
@@ -237,7 +238,7 @@ fun AddExamScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("OMR Sheet Layout (A4)", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("OMR Sheet Layout (A4)", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colorScheme.onSurface)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedTextField(
                                 value = questionCountText,
@@ -265,8 +266,8 @@ fun AddExamScreen(
                                     onClick = { optionCount = opt },
                                     label = { Text(lbl) },
                                     colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = ScanColors.EmeraldPrimary,
-                                        selectedLabelColor = Color.White
+                                        selectedContainerColor = colorScheme.primary,
+                                        selectedLabelColor = colorScheme.onPrimary
                                     )
                                 )
                             }
@@ -280,7 +281,7 @@ fun AddExamScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text("Option E = Unattempted Rule", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
-                                    Text("For competitive exams: filling E avoids negative penalty", fontSize = 12.sp, color = ScanColors.MutedText)
+                                    Text("For competitive exams: filling E avoids negative penalty", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
                                 }
                                 Switch(checked = optionEUnattempted, onCheckedChange = { optionEUnattempted = it })
                             }
@@ -324,7 +325,7 @@ fun AddExamScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("Marking & Fractional Negative Marking", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("Marking & Fractional Negative Marking", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colorScheme.onSurface)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedTextField(
                                 value = positiveMarksText,
@@ -343,7 +344,7 @@ fun AddExamScreen(
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        Text("Quick Negative Presets", fontSize = 12.5.sp, color = ScanColors.MutedText)
+                        Text("Quick Negative Presets", fontSize = 12.5.sp, color = colorScheme.onSurfaceVariant)
                         Row(
                             modifier = Modifier.horizontalScroll(rememberScrollState()),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -379,8 +380,8 @@ fun AddExamScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Column {
-                                Text("Subject Sections (Optional)", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                Text("Per-section marks & subject analytics", fontSize = 12.sp, color = ScanColors.MutedText)
+                                Text("Subject Sections (Optional)", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colorScheme.onSurface)
+                                Text("Per-section marks & subject analytics", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
                             }
                             FilterChip(
                                 selected = false,
@@ -406,7 +407,7 @@ fun AddExamScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .background(ScanColors.SoftSurface, RoundedCornerShape(10.dp))
+                                    .background(colorScheme.surfaceVariant, RoundedCornerShape(10.dp))
                                     .padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -441,7 +442,7 @@ fun AddExamScreen(
                                     modifier = Modifier.weight(0.7f)
                                 )
                                 IconButton(onClick = { if (idx in sections.indices) sections.removeAt(idx) }) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = "Remove", tint = ScanColors.WrongRed)
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Remove", tint = colorScheme.error)
                                 }
                             }
                         }
@@ -480,15 +481,15 @@ fun AddExamScreen(
                         .height(54.dp),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = ScanColors.EmeraldPrimary,
-                        contentColor = Color.White
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary
                     )
                 ) {
                     Text(
                         text = if (existingExam == null) "Save Exam & Set Answer Key" else "Save Changes",
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
-                        color = Color.White
+                        color = colorScheme.onPrimary
                     )
                 }
                 Spacer(Modifier.height(24.dp))

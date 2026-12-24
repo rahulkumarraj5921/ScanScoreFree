@@ -28,6 +28,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
@@ -55,7 +56,7 @@ import com.freeomr.scanscore.data.local.WorkspaceEntity
 import com.freeomr.scanscore.domain.model.AttendanceStatus
 import com.freeomr.scanscore.domain.omr.GradingEngine
 import com.freeomr.scanscore.ui.components.ScanCard
-import com.freeomr.scanscore.ui.theme.ScanColors
+import com.freeomr.scanscore.ui.theme.ScanTheme
 
 /**
  * Clean 1-step PDF Export screen for single Student Report Card, Class Merit List,
@@ -84,10 +85,12 @@ fun ReportStudioScreen(
     var includeOrgBranding by remember { mutableStateOf(true) }
     var showStudentPicker by remember { mutableStateOf(false) }
 
+    val colorScheme = MaterialTheme.colorScheme
+    val palette = ScanTheme.colors
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(ScanColors.SageBackground)
+            .background(colorScheme.background)
     ) {
         Row(
             modifier = Modifier
@@ -96,14 +99,14 @@ fun ReportStudioScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onClose) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = ScanColors.InkText)
+                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = colorScheme.onBackground)
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text("Download Result PDF", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ScanColors.InkText)
+                Text("Download Result PDF", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colorScheme.onBackground)
                 Text(
                     "${examEntity.title} • ${presentScans.size} graded sheet(s)",
                     fontSize = 12.sp,
-                    color = ScanColors.MutedText
+                    color = colorScheme.onSurfaceVariant
                 )
             }
         }
@@ -114,7 +117,7 @@ fun ReportStudioScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                Text("Select PDF Type", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = ScanColors.MutedText)
+                Text("Select PDF Type", fontSize = 13.5.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurfaceVariant)
                 Spacer(Modifier.height(8.dp))
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     AudienceOptionRow(
@@ -148,13 +151,13 @@ fun ReportStudioScreen(
 
             if (audience == "CLASS" || audience == "CHECKED_OMR") {
                 item {
-                    ScanCard(containerColor = ScanColors.SoftSurface) {
+                    ScanCard(containerColor = colorScheme.surfaceVariant) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Text(
                                 if (audience == "CHECKED_OMR") "Sort Checked OMR PDF By" else "Sort Class List PDF By",
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = ScanColors.InkText
+                                color = colorScheme.onSurface
                             )
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 listOf("RANK" to "Merit Rank", "ROLL" to "Roll No", "NAME" to "Name A–Z").forEach { (key, label) ->
@@ -163,17 +166,17 @@ fun ReportStudioScreen(
                                         onClick = { classSortBy = key },
                                         modifier = Modifier.weight(1f),
                                         shape = RoundedCornerShape(10.dp),
-                                        color = if (active) ScanColors.EmeraldPrimary else ScanColors.CardWhite,
+                                        color = if (active) colorScheme.primary else colorScheme.surface,
                                         border = androidx.compose.foundation.BorderStroke(
                                             1.dp,
-                                            if (active) ScanColors.EmeraldPrimary else ScanColors.BorderSage
+                                            if (active) colorScheme.primary else colorScheme.outline
                                         )
                                     ) {
                                         Text(
                                             text = label,
                                             fontSize = 12.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = if (active) Color.White else ScanColors.InkText,
+                                            color = if (active) colorScheme.onPrimary else colorScheme.onSurface,
                                             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                             modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp)
                                         )
@@ -188,11 +191,11 @@ fun ReportStudioScreen(
             if (audience == "STUDENT") {
                 item {
                     if (presentScans.isEmpty()) {
-                        ScanCard(containerColor = ScanColors.AmberWarnSoft, borderColor = ScanColors.AmberWarn) {
+                        ScanCard(containerColor = palette.amberBg, borderColor = palette.amberBorder) {
                             Text(
                                 "No scanned OMR sheets yet for this exam. Scan a student sheet first to generate a Result PDF.",
                                 fontSize = 13.sp,
-                                color = ScanColors.InkText,
+                                color = colorScheme.onSurface,
                                 modifier = Modifier.padding(14.dp)
                             )
                         }
@@ -204,7 +207,7 @@ fun ReportStudioScreen(
                                     .padding(horizontal = 16.dp, vertical = 14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Student", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, color = ScanColors.InkText)
+                                Text("Student", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, color = colorScheme.onSurface)
                                 Spacer(Modifier.weight(1f))
                                 val sel = selectedScan
                                 val summaryText = if (sel != null) {
@@ -213,9 +216,9 @@ fun ReportStudioScreen(
                                 } else {
                                     "Choose student"
                                 }
-                                Text(summaryText, color = ScanColors.EmeraldPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                                Text(summaryText, color = colorScheme.primary, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
                                 Spacer(Modifier.width(4.dp))
-                                Icon(Icons.Rounded.ChevronRight, null, tint = ScanColors.MutedText)
+                                Icon(Icons.Rounded.ChevronRight, null, tint = colorScheme.onSurfaceVariant)
                             }
                         }
                     }
@@ -224,7 +227,7 @@ fun ReportStudioScreen(
 
             if (workspace?.isOrganisation == true) {
                 item {
-                    ScanCard(containerColor = ScanColors.SoftSurface) {
+                    ScanCard(containerColor = colorScheme.surfaceVariant) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -233,25 +236,25 @@ fun ReportStudioScreen(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = ScanColors.CardWhite,
+                                color = colorScheme.surface,
                                 modifier = Modifier.size(40.dp)
                             ) {
                                 Icon(
                                     Icons.Rounded.School,
                                     contentDescription = null,
-                                    tint = ScanColors.EmeraldPrimary,
+                                    tint = colorScheme.primary,
                                     modifier = Modifier.padding(8.dp)
                                 )
                             }
                             Spacer(Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
-                                Text("Include Coaching Header & Logo", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, color = ScanColors.InkText)
-                                Text(workspace.name, fontSize = 12.sp, color = ScanColors.MutedText)
+                                Text("Include Coaching Header & Logo", fontWeight = FontWeight.SemiBold, fontSize = 14.5.sp, color = colorScheme.onSurface)
+                                Text(workspace.name, fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
                             }
                             Switch(
                                 checked = includeOrgBranding,
                                 onCheckedChange = { includeOrgBranding = it },
-                                colors = SwitchDefaults.colors(checkedTrackColor = ScanColors.EmeraldPrimary)
+                                colors = SwitchDefaults.colors(checkedTrackColor = colorScheme.primary)
                             )
                         }
                     }
@@ -259,7 +262,7 @@ fun ReportStudioScreen(
             }
         }
 
-        Surface(shadowElevation = 8.dp, color = ScanColors.CardWhite) {
+        Surface(shadowElevation = 8.dp, color = colorScheme.surface) {
             val isExportingChecked = audience == "CHECKED_OMR" && checkedOmrExportProgress != null
             val canGenerate = presentScans.isNotEmpty() &&
                 (audience != "STUDENT" || selectedScan != null) &&
@@ -291,24 +294,24 @@ fun ReportStudioScreen(
                     modifier = Modifier.fillMaxWidth().height(52.dp),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = ScanColors.EmeraldPrimary,
-                        contentColor = Color.White,
-                        disabledContainerColor = ScanColors.BorderSage,
-                        disabledContentColor = ScanColors.MutedText
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary,
+                        disabledContainerColor = colorScheme.outline,
+                        disabledContentColor = colorScheme.onSurfaceVariant
                     )
                 ) {
                     Icon(
                         Icons.Rounded.PictureAsPdf,
                         contentDescription = null,
                         modifier = Modifier.size(18.dp),
-                        tint = if (canGenerate) Color.White else ScanColors.MutedText
+                        tint = if (canGenerate) colorScheme.onPrimary else colorScheme.onSurfaceVariant
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = btnLabel,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
-                        color = if (canGenerate) Color.White else ScanColors.MutedText
+                        color = if (canGenerate) colorScheme.onPrimary else colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -356,7 +359,7 @@ fun ReportStudioScreen(
                                 )
                                 Text(
                                     "${GradingEngine.formatScore(s.percentage)}%",
-                                    color = ScanColors.EmeraldPrimary,
+                                    color = colorScheme.primary,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
@@ -379,10 +382,11 @@ private fun AudienceOptionRow(
     selected: Boolean,
     onClick: () -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     ScanCard(
         onClick = onClick,
-        containerColor = if (selected) ScanColors.EmeraldSoft else ScanColors.CardWhite,
-        borderColor = if (selected) ScanColors.EmeraldPrimary else ScanColors.BorderSage
+        containerColor = if (selected) colorScheme.primaryContainer else colorScheme.surface,
+        borderColor = if (selected) colorScheme.primary else colorScheme.outline
     ) {
         Row(
             modifier = Modifier
@@ -390,25 +394,25 @@ private fun AudienceOptionRow(
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(icon, null, tint = if (selected) ScanColors.EmeraldPrimary else ScanColors.MutedText)
+            Icon(icon, null, tint = if (selected) colorScheme.primary else colorScheme.onSurfaceVariant)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     label,
                     fontWeight = FontWeight.SemiBold,
                     fontSize = 15.sp,
-                    color = if (selected) ScanColors.EmeraldDark else ScanColors.InkText
+                    color = if (selected) colorScheme.onPrimaryContainer else colorScheme.onSurface
                 )
                 Text(
                     subtitle,
                     fontSize = 12.sp,
-                    color = ScanColors.MutedText
+                    color = colorScheme.onSurfaceVariant
                 )
             }
             RadioButton(
                 selected = selected,
                 onClick = onClick,
-                colors = RadioButtonDefaults.colors(selectedColor = ScanColors.EmeraldPrimary)
+                colors = RadioButtonDefaults.colors(selectedColor = colorScheme.primary)
             )
         }
     }

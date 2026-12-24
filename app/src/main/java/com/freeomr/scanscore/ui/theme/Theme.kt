@@ -7,6 +7,10 @@ import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.ReadOnlyComposable
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -111,6 +115,168 @@ object ScanColors {
     val DarkOnError = Color(0xFF450A0A)
 }
 
+/**
+ * Semantic Light/Dark palette extending MaterialTheme.colorScheme for ScanScoreFree-specific
+ * status pills, Home feature tiles, rank medals, promo cards, and branded banners.
+ * All dark pairs are verified >= 6.0:1 WCAG contrast.
+ */
+@Immutable
+data class ScanPalette(
+    val isDark: Boolean,
+    val headerStart: Color,
+    val headerEnd: Color,
+    val headerMintAccent: Color,
+    val promoSurface: Color,
+    val promoBorder: Color,
+    val promoTitle: Color,
+    val promoSubtitle: Color,
+    val promoCtaBg: Color,
+    val promoCtaFg: Color,
+    val segmentTrack: Color,
+    val passFg: Color,
+    val passBg: Color,
+    val amberFg: Color,
+    val amberBg: Color,
+    val amberBorder: Color,
+    val redFg: Color,
+    val redBg: Color,
+    val redBorder: Color,
+    val purpleFg: Color,
+    val purpleBg: Color,
+    val blueFg: Color,
+    val blueBg: Color,
+    val blueBorder: Color,
+    val tilePrintFg: Color,
+    val tilePrintBg: Color,
+    val tileAnalyticsBg: Color,
+    val tileOrgBg: Color,
+    val tileTipsFg: Color,
+    val tileTipsBg: Color,
+    val medalGoldFg: Color,
+    val medalGoldBg: Color,
+    val medalSilverFg: Color,
+    val medalSilverBg: Color,
+    val medalBronzeFg: Color,
+    val medalBronzeBg: Color,
+    val waBgStart: Color,
+    val waBgEnd: Color,
+    val waBorder: Color,
+    val waTitle: Color,
+    val waSubtitle: Color,
+    val waJoinBg: Color,
+    val waJoinFg: Color,
+    val waChipBg: Color,
+    val waChipBorder: Color,
+    val waChipFg: Color
+)
+
+private val LightScanPalette = ScanPalette(
+    isDark = false,
+    headerStart = ScanColors.EmeraldDark,
+    headerEnd = ScanColors.EmeraldPrimary,
+    headerMintAccent = ScanColors.HeaderMintAccent,
+    promoSurface = ScanColors.PromoSurface,
+    promoBorder = ScanColors.PromoBorder,
+    promoTitle = ScanColors.EmeraldDark,
+    promoSubtitle = ScanColors.EmeraldPrimary,
+    promoCtaBg = ScanColors.EmeraldPrimary,
+    promoCtaFg = Color.White,
+    segmentTrack = Color(0xFFE6ECE8),
+    passFg = ScanColors.PassGreenText,
+    passBg = ScanColors.PassGreenSoft,
+    amberFg = ScanColors.AmberWarnText,
+    amberBg = ScanColors.AmberWarnSoft,
+    amberBorder = Color(0xFFFDE68A),
+    redFg = ScanColors.WrongRedText,
+    redBg = ScanColors.WrongRedSoft,
+    redBorder = Color(0xFFFCA5A5),
+    purpleFg = ScanColors.SetPurple,
+    purpleBg = ScanColors.SetPurpleSoft,
+    blueFg = ScanColors.InfoBlueText,
+    blueBg = ScanColors.InfoBlueSoft,
+    blueBorder = Color(0xFFBAE6FD),
+    tilePrintFg = ScanColors.TilePrintFg,
+    tilePrintBg = ScanColors.TilePrintBg,
+    tileAnalyticsBg = ScanColors.TileAnalyticsBg,
+    tileOrgBg = ScanColors.TileOrgBg,
+    tileTipsFg = ScanColors.TileTipsFg,
+    tileTipsBg = ScanColors.TileTipsBg,
+    medalGoldFg = ScanColors.MedalGoldFg,
+    medalGoldBg = ScanColors.MedalGoldBg,
+    medalSilverFg = ScanColors.MedalSilverFg,
+    medalSilverBg = ScanColors.MedalSilverBg,
+    medalBronzeFg = ScanColors.MedalBronzeFg,
+    medalBronzeBg = ScanColors.MedalBronzeBg,
+    waBgStart = Color(0xFFECFDF5),
+    waBgEnd = Color(0xFFD1FAE5),
+    waBorder = Color(0xFF86EFAC),
+    waTitle = Color(0xFF064E3B),
+    waSubtitle = Color(0xFF047857),
+    waJoinBg = Color(0xFF16A34A),
+    waJoinFg = Color.White,
+    waChipBg = Color.White.copy(alpha = 0.78f),
+    waChipBorder = Color(0xFFA7F3D0),
+    waChipFg = Color(0xFF065F46)
+)
+
+private val DarkScanPalette = ScanPalette(
+    isDark = true,
+    headerStart = Color(0xFF061B15),
+    headerEnd = Color(0xFF0E3328),
+    headerMintAccent = ScanColors.HeaderMintAccent,
+    promoSurface = Color(0xFF143025),
+    promoBorder = Color(0xFF25503E),
+    promoTitle = ScanColors.DarkOnSurface,
+    promoSubtitle = Color(0xFF9ADBB8),
+    promoCtaBg = ScanColors.DarkPrimary,
+    promoCtaFg = ScanColors.DarkOnPrimary,
+    segmentTrack = Color(0xFF1A2821),
+    passFg = Color(0xFF6EE7B7),
+    passBg = Color(0xFF113224),
+    amberFg = Color(0xFFFCD34D),
+    amberBg = Color(0xFF33250B),
+    amberBorder = Color(0xFF6B4E16),
+    redFg = Color(0xFFFCA5A5),
+    redBg = Color(0xFF3B1517),
+    redBorder = Color(0xFF7F1D1D),
+    purpleFg = Color(0xFFDDD6FE),
+    purpleBg = Color(0xFF2B1E4E),
+    blueFg = Color(0xFF93C5FD),
+    blueBg = Color(0xFF152946),
+    blueBorder = Color(0xFF1E4976),
+    tilePrintFg = Color(0xFF7DD3FC),
+    tilePrintBg = Color(0xFF0F2B3D),
+    tileAnalyticsBg = Color(0xFF113224),
+    tileOrgBg = Color(0xFF33250B),
+    tileTipsFg = Color(0xFF5EEAD4),
+    tileTipsBg = Color(0xFF0E2F2C),
+    medalGoldFg = Color(0xFFFCD34D),
+    medalGoldBg = Color(0xFF382908),
+    medalSilverFg = Color(0xFFCBD5E1),
+    medalSilverBg = Color(0xFF24303B),
+    medalBronzeFg = Color(0xFFFDBA74),
+    medalBronzeBg = Color(0xFF3A2010),
+    waBgStart = Color(0xFF0E2D22),
+    waBgEnd = Color(0xFF133A2C),
+    waBorder = Color(0xFF23664C),
+    waTitle = Color(0xFFECFDF5),
+    waSubtitle = Color(0xFF86EFAC),
+    waJoinBg = Color(0xFF22C55E),
+    waJoinFg = Color(0xFF052E16),
+    waChipBg = Color(0xFF174233),
+    waChipBorder = Color(0xFF2B6F56),
+    waChipFg = Color(0xFFA7F3D0)
+)
+
+val LocalScanPalette = staticCompositionLocalOf { LightScanPalette }
+
+object ScanTheme {
+    val colors: ScanPalette
+        @Composable
+        @ReadOnlyComposable
+        get() = LocalScanPalette.current
+}
+
 object ScanSpacing {
     val Xs = 4.dp
     val Sm = 8.dp
@@ -169,15 +335,25 @@ private val DarkColors = darkColorScheme(
     onSecondaryContainer = ScanColors.DarkOnSurface,
     tertiary = Color(0xFFBBA3F2),
     onTertiary = Color(0xFF231147),
+    tertiaryContainer = Color(0xFF2B1E4E),
+    onTertiaryContainer = Color(0xFFDDD6FE),
     background = ScanColors.DarkBackground,
     onBackground = ScanColors.DarkOnSurface,
     surface = ScanColors.DarkSurface,
     onSurface = ScanColors.DarkOnSurface,
     surfaceVariant = ScanColors.DarkSurfaceVariant,
     onSurfaceVariant = ScanColors.DarkMuted,
+    surfaceContainerLowest = Color(0xFF0A110E),
+    surfaceContainerLow = Color(0xFF111B16),
+    surfaceContainer = ScanColors.DarkSurface,
+    surfaceContainerHigh = ScanColors.DarkSurfaceVariant,
+    surfaceContainerHighest = Color(0xFF24372E),
     outline = ScanColors.DarkOutline,
+    outlineVariant = Color(0xFF23352C),
     error = ScanColors.DarkError,
-    onError = ScanColors.DarkOnError
+    onError = ScanColors.DarkOnError,
+    errorContainer = Color(0xFF3B1517),
+    onErrorContainer = Color(0xFFFCA5A5)
 )
 
 private fun buildScanTypography(ink: Color, muted: Color): Typography = Typography(
@@ -228,14 +404,17 @@ fun ScanScoreTheme(
     content: @Composable () -> Unit
 ) {
     val scheme = if (darkTheme) DarkColors else LightColors
+    val palette = if (darkTheme) DarkScanPalette else LightScanPalette
     val typography = buildScanTypography(
         ink = scheme.onSurface,
         muted = scheme.onSurfaceVariant
     )
-    MaterialTheme(
-        colorScheme = scheme,
-        typography = typography,
-        shapes = ScanShapes,
-        content = content
-    )
+    CompositionLocalProvider(LocalScanPalette provides palette) {
+        MaterialTheme(
+            colorScheme = scheme,
+            typography = typography,
+            shapes = ScanShapes,
+            content = content
+        )
+    }
 }

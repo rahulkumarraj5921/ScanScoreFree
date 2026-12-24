@@ -40,6 +40,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -65,7 +66,7 @@ import com.freeomr.scanscore.domain.model.AttendanceStatus
 import com.freeomr.scanscore.ui.components.EmptyStateBox
 import com.freeomr.scanscore.ui.components.ScanCard
 import com.freeomr.scanscore.ui.components.StatusPill
-import com.freeomr.scanscore.ui.theme.ScanColors
+import com.freeomr.scanscore.ui.theme.ScanTheme
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -112,10 +113,11 @@ fun ExamsScreen(
         }
     }
 
+    val colorScheme = MaterialTheme.colorScheme
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(ScanColors.SageBackground)
+            .background(colorScheme.background)
     ) {
         // Top Header
         Row(
@@ -126,25 +128,25 @@ fun ExamsScreen(
         ) {
             if (onBack != null) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colorScheme.onBackground)
                 }
             }
             Text(
                 text = "Exams",
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
-                color = ScanColors.InkText,
+                color = colorScheme.onBackground,
                 modifier = Modifier.weight(1f)
             )
             OutlinedButton(
                 onClick = onCreateExam,
                 shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, ScanColors.EmeraldPrimary),
+                border = BorderStroke(1.dp, colorScheme.primary),
                 contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp), tint = ScanColors.EmeraldPrimary)
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp), tint = colorScheme.primary)
                 Spacer(Modifier.width(4.dp))
-                Text("New Exam", color = ScanColors.EmeraldPrimary, fontWeight = FontWeight.SemiBold)
+                Text("New Exam", color = colorScheme.primary, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -164,10 +166,10 @@ fun ExamsScreen(
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = Color.White,
-                    unfocusedContainerColor = Color.White,
-                    focusedBorderColor = ScanColors.EmeraldPrimary,
-                    unfocusedBorderColor = ScanColors.BorderSage
+                    focusedContainerColor = colorScheme.surface,
+                    unfocusedContainerColor = colorScheme.surface,
+                    focusedBorderColor = colorScheme.primary,
+                    unfocusedBorderColor = colorScheme.outline
                 ),
                 modifier = Modifier.weight(1f)
             )
@@ -177,16 +179,16 @@ fun ExamsScreen(
                     sortMode = entries[(entries.indexOf(sortMode) + 1) % entries.size]
                 },
                 shape = RoundedCornerShape(14.dp),
-                color = Color.White,
-                border = BorderStroke(1.dp, ScanColors.BorderSage)
+                color = colorScheme.surface,
+                border = BorderStroke(1.dp, colorScheme.outline)
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Rounded.SwapVert, contentDescription = null, modifier = Modifier.size(18.dp), tint = ScanColors.InkText)
-                    Text(sortMode.label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    Icon(Icons.Rounded.SwapVert, contentDescription = null, modifier = Modifier.size(18.dp), tint = colorScheme.onSurface)
+                    Text(sortMode.label, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface)
                 }
             }
         }
@@ -202,14 +204,14 @@ fun ExamsScreen(
                     Button(
                         onClick = onCreateExam,
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = ScanColors.EmeraldPrimary,
-                            contentColor = Color.White
+                            containerColor = colorScheme.primary,
+                            contentColor = colorScheme.onPrimary
                         ),
                         shape = RoundedCornerShape(12.dp)
                     ) {
-                        Icon(Icons.Rounded.Add, contentDescription = null, tint = Color.White)
+                        Icon(Icons.Rounded.Add, contentDescription = null, tint = colorScheme.onPrimary)
                         Spacer(Modifier.width(6.dp))
-                        Text("Create First Exam", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("Create First Exam", color = colorScheme.onPrimary, fontWeight = FontWeight.Bold)
                     }
                 }
             )
@@ -254,6 +256,8 @@ private fun ExamListCard(
     onDuplicate: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
+    val palette = ScanTheme.colors
     var menuExpanded by remember { mutableStateOf(false) }
     val dateFormat = remember { SimpleDateFormat("dd MMM yyyy", Locale.getDefault()) }
 
@@ -265,7 +269,7 @@ private fun ExamListCard(
                     .fillMaxWidth(0.32f)
                     .height(5.dp)
                     .background(
-                        color = if (hasAnswerKey) ScanColors.EmeraldPrimary else ScanColors.AmberWarn,
+                        color = if (hasAnswerKey) colorScheme.primary else palette.amberFg,
                         shape = RoundedCornerShape(bottomEnd = 8.dp)
                     )
             )
@@ -274,14 +278,14 @@ private fun ExamListCard(
                 Row(verticalAlignment = Alignment.Top) {
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = ScanColors.EmeraldSoft,
+                        color = colorScheme.primaryContainer,
                         modifier = Modifier.size(44.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 Icons.Rounded.Description,
                                 contentDescription = null,
-                                tint = ScanColors.EmeraldPrimary,
+                                tint = colorScheme.primary,
                                 modifier = Modifier.size(24.dp)
                             )
                         }
@@ -292,7 +296,7 @@ private fun ExamListCard(
                             text = exam.title,
                             fontSize = 17.sp,
                             fontWeight = FontWeight.Bold,
-                            color = ScanColors.InkText,
+                            color = colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -303,12 +307,12 @@ private fun ExamListCard(
                             },
                             fontSize = 13.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = ScanColors.EmeraldPrimary
+                            color = colorScheme.primary
                         )
                     }
                     Box {
                         IconButton(onClick = { menuExpanded = true }) {
-                            Icon(Icons.Rounded.MoreVert, contentDescription = "More options")
+                            Icon(Icons.Rounded.MoreVert, contentDescription = "More options", tint = colorScheme.onSurfaceVariant)
                         }
                         DropdownMenu(expanded = menuExpanded, onDismissRequest = { menuExpanded = false }) {
                             DropdownMenuItem(
@@ -332,8 +336,8 @@ private fun ExamListCard(
                                 onClick = { menuExpanded = false; onDuplicate() }
                             )
                             DropdownMenuItem(
-                                text = { Text("Delete Exam", color = ScanColors.WrongRed) },
-                                leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = ScanColors.WrongRed) },
+                                text = { Text("Delete Exam", color = colorScheme.error) },
+                                leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = colorScheme.error) },
                                 onClick = { menuExpanded = false; onDelete() }
                             )
                         }
@@ -349,20 +353,20 @@ private fun ExamListCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(Icons.Rounded.Quiz, null, modifier = Modifier.size(14.dp), tint = ScanColors.MutedText)
-                        Text("${exam.questionCount} Q (${exam.optionCount} opt)", fontSize = 12.sp, color = ScanColors.MutedText)
+                        Icon(Icons.Rounded.Quiz, null, modifier = Modifier.size(14.dp), tint = colorScheme.onSurfaceVariant)
+                        Text("${exam.questionCount} Q (${exam.optionCount} opt)", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(Icons.Rounded.DocumentScanner, null, modifier = Modifier.size(14.dp), tint = ScanColors.MutedText)
+                        Icon(Icons.Rounded.DocumentScanner, null, modifier = Modifier.size(14.dp), tint = colorScheme.onSurfaceVariant)
                         Text(
                             if (scannedCount == 0) "No sheets" else "$scannedCount scanned",
                             fontSize = 12.sp,
-                            color = ScanColors.MutedText
+                            color = colorScheme.onSurfaceVariant
                         )
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Icon(Icons.Rounded.CalendarToday, null, modifier = Modifier.size(13.dp), tint = ScanColors.MutedText)
-                        Text(dateFormat.format(Date(exam.createdAt)), fontSize = 12.sp, color = ScanColors.MutedText)
+                        Icon(Icons.Rounded.CalendarToday, null, modifier = Modifier.size(13.dp), tint = colorScheme.onSurfaceVariant)
+                        Text(dateFormat.format(Date(exam.createdAt)), fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
                     }
                 }
 
@@ -370,10 +374,10 @@ private fun ExamListCard(
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         if (exam.setCount > 1) {
-                            StatusPill("Sets A–${'A' + exam.setCount - 1}", ScanColors.SetPurpleSoft, ScanColors.SetPurple)
+                            StatusPill("Sets A–${'A' + exam.setCount - 1}", palette.purpleBg, palette.purpleFg)
                         }
                         if (exam.negativeMarks > 0.0) {
-                            StatusPill("+${exam.positiveMarks} / -${String.format(Locale.US, "%.2f", exam.negativeMarks)}", ScanColors.SoftSurface, ScanColors.MutedText)
+                            StatusPill("+${exam.positiveMarks} / -${String.format(Locale.US, "%.2f", exam.negativeMarks)}", colorScheme.surfaceVariant, colorScheme.onSurfaceVariant)
                         }
                     }
                 }
@@ -391,32 +395,32 @@ private fun ExamListCard(
                             onClick = onOpenResults,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, ScanColors.BorderSage)
+                            border = BorderStroke(1.dp, colorScheme.outline)
                         ) {
-                            Icon(Icons.Rounded.BarChart, null, modifier = Modifier.size(18.dp), tint = ScanColors.InkText)
+                            Icon(Icons.Rounded.BarChart, null, modifier = Modifier.size(18.dp), tint = colorScheme.onSurface)
                             Spacer(Modifier.width(6.dp))
-                            Text("Results ($scannedCount)", color = ScanColors.InkText, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text("Results ($scannedCount)", color = colorScheme.onSurface, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
                     } else {
                         OutlinedButton(
                             onClick = onSetKey,
                             modifier = Modifier.weight(1f),
                             shape = RoundedCornerShape(12.dp),
-                            border = BorderStroke(1.dp, ScanColors.AmberWarn)
+                            border = BorderStroke(1.dp, palette.amberFg)
                         ) {
-                            Icon(Icons.Rounded.WarningAmber, null, modifier = Modifier.size(18.dp), tint = ScanColors.AmberWarn)
+                            Icon(Icons.Rounded.WarningAmber, null, modifier = Modifier.size(18.dp), tint = palette.amberFg)
                             Spacer(Modifier.width(4.dp))
-                            Text("Key needed", color = ScanColors.AmberWarn, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text("Key needed", color = palette.amberFg, fontWeight = FontWeight.SemiBold, maxLines = 1)
                         }
                     }
 
                     OutlinedButton(
                         onClick = onPrintOmr,
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, ScanColors.BorderSage),
+                        border = BorderStroke(1.dp, colorScheme.outline),
                         contentPadding = PaddingValues(horizontal = 12.dp)
                     ) {
-                        Icon(Icons.Rounded.Print, contentDescription = "Print OMR PDF", tint = ScanColors.InkText, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Print, contentDescription = "Print OMR PDF", tint = colorScheme.onSurface, modifier = Modifier.size(18.dp))
                     }
 
                     if (hasAnswerKey) {
@@ -424,26 +428,27 @@ private fun ExamListCard(
                             onClick = onScan,
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = ScanColors.EmeraldPrimary,
-                                contentColor = Color.White
+                                containerColor = colorScheme.primary,
+                                contentColor = colorScheme.onPrimary
                             )
                         ) {
-                            Icon(Icons.Rounded.DocumentScanner, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Rounded.DocumentScanner, null, tint = colorScheme.onPrimary, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
-                            Text("Scan", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text("Scan", color = colorScheme.onPrimary, fontWeight = FontWeight.SemiBold)
                         }
                     } else {
                         Button(
                             onClick = onSetKey,
                             shape = RoundedCornerShape(12.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = ScanColors.AmberWarn,
-                                contentColor = Color.White
+                                containerColor = palette.amberFg,
+                                contentColor = if (palette.isDark) Color(0xFF231600) else Color.White
                             )
                         ) {
-                            Icon(Icons.Rounded.Key, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                            val btnFg = if (palette.isDark) Color(0xFF231600) else Color.White
+                            Icon(Icons.Rounded.Key, null, tint = btnFg, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(4.dp))
-                            Text("Set key", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text("Set key", color = btnFg, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }

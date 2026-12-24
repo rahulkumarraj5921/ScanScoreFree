@@ -37,6 +37,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -65,7 +66,7 @@ import com.freeomr.scanscore.data.local.JsonCodec
 import com.freeomr.scanscore.domain.model.CancelMode
 import com.freeomr.scanscore.domain.omr.OfflineMcqEngine
 import com.freeomr.scanscore.ui.components.ScanCard
-import com.freeomr.scanscore.ui.theme.ScanColors
+import com.freeomr.scanscore.ui.theme.ScanTheme
 
 @Composable
 fun AnswerKeyScreen(
@@ -172,10 +173,12 @@ fun AnswerKeyScreen(
         handleBackAttempt()
     }
 
+    val colorScheme = MaterialTheme.colorScheme
+    val palette = ScanTheme.colors
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(ScanColors.SageBackground)
+            .background(colorScheme.background)
     ) {
         // Header
         Row(
@@ -185,30 +188,30 @@ fun AnswerKeyScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = handleBackAttempt) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colorScheme.onBackground)
             }
             Column(modifier = Modifier.weight(1f)) {
-                Text("Answer Key • Set $activeSet", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Text("Answer Key • Set $activeSet", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = colorScheme.onBackground)
                 Text(
                     buildString {
                         append("${answersMap.size} / ${exam.questionCount} answered")
                         if (hasUnsavedChanges) append(" • Unsaved")
                     },
                     fontSize = 12.5.sp,
-                    color = if (hasUnsavedChanges) ScanColors.AmberWarn else ScanColors.MutedText
+                    color = if (hasUnsavedChanges) palette.amberFg else colorScheme.onSurfaceVariant
                 )
             }
             Button(
                 onClick = { onSaveKey(activeSet, currentAnswersSnapshot, currentTopicsSnapshot) },
                 shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(
-                    containerColor = ScanColors.EmeraldPrimary,
-                    contentColor = Color.White
+                    containerColor = colorScheme.primary,
+                    contentColor = colorScheme.onPrimary
                 )
             ) {
-                Icon(Icons.Rounded.Check, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Check, null, tint = colorScheme.onPrimary, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(4.dp))
-                Text("Save", color = Color.White, fontWeight = FontWeight.SemiBold)
+                Text("Save", color = colorScheme.onPrimary, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -234,8 +237,8 @@ fun AnswerKeyScreen(
                         onClick = { activeSet = setCode },
                         label = { Text("Set $setCode$suffix") },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ScanColors.SetPurple,
-                            selectedLabelColor = Color.White
+                            selectedContainerColor = colorScheme.tertiary,
+                            selectedLabelColor = colorScheme.onTertiary
                         )
                     )
                 }
@@ -249,8 +252,8 @@ fun AnswerKeyScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp),
                 shape = RoundedCornerShape(10.dp),
-                color = ScanColors.AmberWarnSoft,
-                border = BorderStroke(1.dp, ScanColors.AmberWarn.copy(alpha = 0.4f))
+                color = palette.amberBg,
+                border = BorderStroke(1.dp, palette.amberBorder)
             ) {
                 Row(
                     modifier = Modifier
@@ -262,7 +265,7 @@ fun AnswerKeyScreen(
                         "Unsaved draft restored for Set $activeSet",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.Medium,
-                        color = ScanColors.InkText,
+                        color = colorScheme.onSurface,
                         modifier = Modifier.weight(1f)
                     )
                     TextButton(
@@ -277,7 +280,7 @@ fun AnswerKeyScreen(
                         },
                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp)
                     ) {
-                        Text("Discard", fontSize = 12.sp, color = ScanColors.WrongRed, fontWeight = FontWeight.SemiBold)
+                        Text("Discard", fontSize = 12.sp, color = palette.redFg, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -294,21 +297,21 @@ fun AnswerKeyScreen(
                 onClick = onScanKeySheet,
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, ScanColors.EmeraldPrimary)
+                border = BorderStroke(1.dp, colorScheme.primary)
             ) {
-                Icon(Icons.Rounded.DocumentScanner, null, modifier = Modifier.size(17.dp), tint = ScanColors.EmeraldPrimary)
+                Icon(Icons.Rounded.DocumentScanner, null, modifier = Modifier.size(17.dp), tint = colorScheme.primary)
                 Spacer(Modifier.width(6.dp))
-                Text("Scan Key Sheet", color = ScanColors.EmeraldPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Scan Key Sheet", color = colorScheme.primary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
             OutlinedButton(
                 onClick = { showBulkPasteDialog = true },
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, ScanColors.BorderSage)
+                border = BorderStroke(1.dp, colorScheme.outline)
             ) {
-                Icon(Icons.Rounded.ContentPaste, null, modifier = Modifier.size(17.dp), tint = ScanColors.InkText)
+                Icon(Icons.Rounded.ContentPaste, null, modifier = Modifier.size(17.dp), tint = colorScheme.onSurface)
                 Spacer(Modifier.width(6.dp))
-                Text("Paste Key", color = ScanColors.InkText, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Paste Key", color = colorScheme.onSurface, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -334,7 +337,8 @@ fun AnswerKeyScreen(
                 val topic = topicMap[qNum].orEmpty()
 
                 ScanCard(
-                    containerColor = if (cancelMode != null) ScanColors.AmberWarnSoft else ScanColors.CardWhite
+                    containerColor = if (cancelMode != null) palette.amberBg else colorScheme.surface,
+                    borderColor = if (cancelMode != null) palette.amberBorder else colorScheme.outline
                 ) {
                     Row(
                         modifier = Modifier
@@ -343,11 +347,11 @@ fun AnswerKeyScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.width(54.dp)) {
-                            Text("Q$qNum", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = ScanColors.InkText)
+                            Text("Q$qNum", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = colorScheme.onSurface)
                             if (cancelScopeBadge != null) {
-                                Text(cancelScopeBadge, fontSize = 9.5.sp, color = ScanColors.AmberWarn, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                                Text(cancelScopeBadge, fontSize = 9.5.sp, color = palette.amberFg, fontWeight = FontWeight.SemiBold, maxLines = 1)
                             } else if (topic.isNotBlank()) {
-                                Text(topic, fontSize = 10.sp, color = ScanColors.EmeraldPrimary, maxLines = 1)
+                                Text(topic, fontSize = 10.sp, color = colorScheme.primary, maxLines = 1)
                             }
                         }
 
@@ -363,10 +367,10 @@ fun AnswerKeyScreen(
                                     modifier = Modifier
                                         .size(36.dp)
                                         .clip(CircleShape)
-                                        .background(if (isSel) ScanColors.EmeraldPrimary else Color.Transparent)
+                                        .background(if (isSel) colorScheme.primary else Color.Transparent)
                                         .border(
                                             width = 1.5.dp,
-                                            color = if (isSel) ScanColors.EmeraldPrimary else ScanColors.BorderSage,
+                                            color = if (isSel) colorScheme.primary else colorScheme.outline,
                                             shape = CircleShape
                                         )
                                         .clickable {
@@ -376,7 +380,7 @@ fun AnswerKeyScreen(
                                 ) {
                                     Text(
                                         text = letter,
-                                        color = if (isSel) Color.White else ScanColors.InkText,
+                                        color = if (isSel) colorScheme.onPrimary else colorScheme.onSurface,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 13.5.sp
                                     )
@@ -388,7 +392,7 @@ fun AnswerKeyScreen(
                             Icon(
                                 Icons.AutoMirrored.Rounded.Label,
                                 contentDescription = "Topic tag",
-                                tint = if (topic.isNotBlank()) ScanColors.EmeraldPrimary else ScanColors.MutedText,
+                                tint = if (topic.isNotBlank()) colorScheme.primary else colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -396,7 +400,7 @@ fun AnswerKeyScreen(
                             Icon(
                                 Icons.Rounded.Block,
                                 contentDescription = "Cancel faulty question",
-                                tint = if (cancelMode != null) ScanColors.AmberWarn else ScanColors.MutedText,
+                                tint = if (cancelMode != null) palette.amberFg else colorScheme.onSurfaceVariant,
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -415,7 +419,7 @@ fun AnswerKeyScreen(
                     Text(
                         "Set $activeSet has unsaved changes. Your draft is auto-saved — choose what to do:",
                         fontSize = 13.5.sp,
-                        color = ScanColors.InkText
+                        color = colorScheme.onSurface
                     )
                     Surface(
                         onClick = {
@@ -423,16 +427,16 @@ fun AnswerKeyScreen(
                             onSaveKey(activeSet, currentAnswersSnapshot, currentTopicsSnapshot)
                         },
                         shape = RoundedCornerShape(10.dp),
-                        color = ScanColors.EmeraldPrimary
+                        color = colorScheme.primary
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.Center
                         ) {
-                            Icon(Icons.Rounded.Save, null, modifier = Modifier.size(16.dp), tint = Color.White)
+                            Icon(Icons.Rounded.Save, null, modifier = Modifier.size(16.dp), tint = colorScheme.onPrimary)
                             Spacer(Modifier.width(6.dp))
-                            Text("Save & Exit", color = Color.White, fontWeight = FontWeight.SemiBold)
+                            Text("Save & Exit", color = colorScheme.onPrimary, fontWeight = FontWeight.SemiBold)
                         }
                     }
                     Surface(
@@ -441,11 +445,11 @@ fun AnswerKeyScreen(
                             onBack()
                         },
                         shape = RoundedCornerShape(10.dp),
-                        color = ScanColors.EmeraldSoft
+                        color = colorScheme.primaryContainer
                     ) {
                         Text(
                             "Keep Draft & Exit (continue later)",
-                            color = ScanColors.EmeraldPrimary,
+                            color = colorScheme.onPrimaryContainer,
                             modifier = Modifier.fillMaxWidth().padding(12.dp),
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp
@@ -459,11 +463,11 @@ fun AnswerKeyScreen(
                             onBack()
                         },
                         shape = RoundedCornerShape(10.dp),
-                        color = ScanColors.WrongRedSoft
+                        color = palette.redBg
                     ) {
                         Text(
                             "Discard Changes & Exit",
-                            color = ScanColors.WrongRed,
+                            color = palette.redFg,
                             modifier = Modifier.fillMaxWidth().padding(12.dp),
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 13.sp
@@ -489,7 +493,7 @@ fun AnswerKeyScreen(
                     Text(
                         "Paste either numbered ('1:A, 2:B, 3:C') or continuous letters ('ABCDABCD').",
                         fontSize = 13.sp,
-                        color = ScanColors.MutedText
+                        color = colorScheme.onSurfaceVariant
                     )
                     OutlinedTextField(
                         value = rawText,
@@ -509,11 +513,11 @@ fun AnswerKeyScreen(
                         showBulkPasteDialog = false
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = ScanColors.EmeraldPrimary,
-                        contentColor = Color.White
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary
                     )
                 ) {
-                    Text("Apply", color = Color.White, fontWeight = FontWeight.Bold)
+                    Text("Apply", color = colorScheme.onPrimary, fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -573,27 +577,30 @@ fun AnswerKeyScreen(
                         } else {
                             "If a printed question is faulty, choose how marks should be handled:"
                         },
-                        fontSize = 13.sp
+                        fontSize = 13.sp,
+                        color = colorScheme.onSurface
                     )
                     Surface(
                         onClick = { onToggleCancelQuestion(qNum, CancelMode.GIVE_TO_ALL, targetScope); cancellingQ = null },
                         shape = RoundedCornerShape(10.dp),
-                        color = if (setCancel == CancelMode.GIVE_TO_ALL || (!isMultiSet && globalCancel == CancelMode.GIVE_TO_ALL)) ScanColors.EmeraldSoft else ScanColors.SoftSurface
+                        color = if (setCancel == CancelMode.GIVE_TO_ALL || (!isMultiSet && globalCancel == CancelMode.GIVE_TO_ALL)) colorScheme.primaryContainer else colorScheme.surfaceVariant
                     ) {
                         Text(
                             if (isMultiSet) "Give full marks to Set $activeSet only" else "Give full marks to all students",
                             modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            color = colorScheme.onSurface,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
                     Surface(
                         onClick = { onToggleCancelQuestion(qNum, CancelMode.REDISTRIBUTE, targetScope); cancellingQ = null },
                         shape = RoundedCornerShape(10.dp),
-                        color = if (setCancel == CancelMode.REDISTRIBUTE || (!isMultiSet && globalCancel == CancelMode.REDISTRIBUTE)) ScanColors.EmeraldSoft else ScanColors.SoftSurface
+                        color = if (setCancel == CancelMode.REDISTRIBUTE || (!isMultiSet && globalCancel == CancelMode.REDISTRIBUTE)) colorScheme.primaryContainer else colorScheme.surfaceVariant
                     ) {
                         Text(
                             if (isMultiSet) "Redistribute marks in Set $activeSet only" else "Redistribute marks across remaining questions",
                             modifier = Modifier.fillMaxWidth().padding(12.dp),
+                            color = colorScheme.onSurface,
                             fontWeight = FontWeight.SemiBold
                         )
                     }
@@ -601,26 +608,26 @@ fun AnswerKeyScreen(
                         Surface(
                             onClick = { onToggleCancelQuestion(qNum, CancelMode.GIVE_TO_ALL, null); cancellingQ = null },
                             shape = RoundedCornerShape(10.dp),
-                            color = if (globalCancel == CancelMode.GIVE_TO_ALL) ScanColors.EmeraldSoft else ScanColors.SoftSurface
+                            color = if (globalCancel == CancelMode.GIVE_TO_ALL) colorScheme.primaryContainer else colorScheme.surfaceVariant
                         ) {
                             Text(
                                 "Give full marks to ALL sets",
                                 modifier = Modifier.fillMaxWidth().padding(10.dp),
                                 fontSize = 13.sp,
-                                color = ScanColors.MutedText,
+                                color = colorScheme.onSurfaceVariant,
                                 fontWeight = FontWeight.Medium
                             )
                         }
                         Surface(
                             onClick = { onToggleCancelQuestion(qNum, CancelMode.REDISTRIBUTE, null); cancellingQ = null },
                             shape = RoundedCornerShape(10.dp),
-                            color = if (globalCancel == CancelMode.REDISTRIBUTE) ScanColors.EmeraldSoft else ScanColors.SoftSurface
+                            color = if (globalCancel == CancelMode.REDISTRIBUTE) colorScheme.primaryContainer else colorScheme.surfaceVariant
                         ) {
                             Text(
                                 "Redistribute marks in ALL sets",
                                 modifier = Modifier.fillMaxWidth().padding(10.dp),
                                 fontSize = 13.sp,
-                                color = ScanColors.MutedText,
+                                color = colorScheme.onSurfaceVariant,
                                 fontWeight = FontWeight.Medium
                             )
                         }
@@ -629,11 +636,11 @@ fun AnswerKeyScreen(
                         Surface(
                             onClick = { onToggleCancelQuestion(qNum, null, activeSet); cancellingQ = null },
                             shape = RoundedCornerShape(10.dp),
-                            color = ScanColors.WrongRedSoft
+                            color = palette.redBg
                         ) {
                             Text(
                                 "Restore Q$qNum for Set $activeSet",
-                                color = ScanColors.WrongRed,
+                                color = palette.redFg,
                                 modifier = Modifier.fillMaxWidth().padding(12.dp),
                                 fontWeight = FontWeight.SemiBold
                             )
@@ -643,11 +650,11 @@ fun AnswerKeyScreen(
                         Surface(
                             onClick = { onToggleCancelQuestion(qNum, null, null); cancellingQ = null },
                             shape = RoundedCornerShape(10.dp),
-                            color = ScanColors.WrongRedSoft
+                            color = palette.redBg
                         ) {
                             Text(
                                 if (isMultiSet) "Restore Q$qNum for ALL sets" else "Restore Q$qNum to normal grading",
-                                color = ScanColors.WrongRed,
+                                color = palette.redFg,
                                 modifier = Modifier.fillMaxWidth().padding(12.dp),
                                 fontWeight = FontWeight.SemiBold
                             )

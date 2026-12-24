@@ -40,6 +40,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -76,6 +77,7 @@ import com.freeomr.scanscore.domain.model.ExamConfig
 import com.freeomr.scanscore.domain.model.OmrReadResult
 import com.freeomr.scanscore.domain.omr.GradingEngine
 import com.freeomr.scanscore.ui.theme.ScanColors
+import com.freeomr.scanscore.ui.theme.ScanTheme
 
 @Composable
 fun HardwareScannerDialog(
@@ -156,20 +158,23 @@ fun HardwareScannerDialog(
             }
         }
 
+        val colorScheme = MaterialTheme.colorScheme
+        val palette = ScanTheme.colors
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 20.dp)
                 .heightIn(max = 720.dp),
             shape = RoundedCornerShape(22.dp),
-            color = ScanColors.CardWhite
+            color = colorScheme.surface,
+            border = BorderStroke(1.dp, colorScheme.outline)
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 // Header
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(ScanColors.EmeraldDark)
+                        .background(palette.headerEnd)
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -205,8 +210,8 @@ fun HardwareScannerDialog(
                     // Section 1: Wi-Fi Mopria / AirScan (eSCL) Discovery & Connect
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = ScanColors.SoftSurface,
-                        border = BorderStroke(1.dp, ScanColors.BorderSage)
+                        color = colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, colorScheme.outline)
                     ) {
                         Column(
                             modifier = Modifier.padding(12.dp),
@@ -218,8 +223,8 @@ fun HardwareScannerDialog(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Icon(Icons.Rounded.Wifi, null, tint = ScanColors.EmeraldPrimary, modifier = Modifier.size(18.dp))
-                                    Text("Mopria / AirScan (eSCL) Wi-Fi", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = ScanColors.InkText)
+                                    Icon(Icons.Rounded.Wifi, null, tint = colorScheme.primary, modifier = Modifier.size(18.dp))
+                                    Text("Mopria / AirScan (eSCL) Wi-Fi", fontWeight = FontWeight.Bold, fontSize = 13.5.sp, color = colorScheme.onSurface)
                                 }
                                 TextButton(
                                     onClick = { HardwareScanCoordinator.refreshDiscovery(context) },
@@ -232,7 +237,7 @@ fun HardwareScannerDialog(
                             }
 
                             if (isDiscovering) {
-                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = ScanColors.EmeraldPrimary)
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = colorScheme.primary)
                             }
 
                             if (scanners.isNotEmpty()) {
@@ -245,8 +250,8 @@ fun HardwareScannerDialog(
                                                 HardwareScanCoordinator.selectScanner(scanner)
                                             },
                                         shape = RoundedCornerShape(10.dp),
-                                        color = if (isSel) ScanColors.EmeraldSoft else Color.White,
-                                        border = BorderStroke(1.2.dp, if (isSel) ScanColors.EmeraldPrimary else ScanColors.BorderSage)
+                                        color = if (isSel) colorScheme.primaryContainer else colorScheme.surface,
+                                        border = BorderStroke(1.2.dp, if (isSel) colorScheme.primary else colorScheme.outline)
                                     ) {
                                         Row(
                                             modifier = Modifier.padding(10.dp),
@@ -255,12 +260,12 @@ fun HardwareScannerDialog(
                                             Icon(
                                                 if (isSel) Icons.Rounded.CheckCircle else Icons.Rounded.Print,
                                                 contentDescription = null,
-                                                tint = if (isSel) ScanColors.EmeraldPrimary else ScanColors.MutedText,
+                                                tint = if (isSel) colorScheme.primary else colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(20.dp)
                                             )
                                             Spacer(Modifier.width(8.dp))
                                             Column(modifier = Modifier.weight(1f)) {
-                                                Text(scanner.name, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(scanner.name, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                                 val capsTag = buildString {
                                                     append(scanner.hostAddress)
                                                     if (scanner.capabilities.adf != null) append(" • ADF")
@@ -270,7 +275,7 @@ fun HardwareScannerDialog(
                                                         else if (st.isAdfEmpty && scanner.capabilities.adf != null) append(" • ADF Empty")
                                                     }
                                                 }
-                                                Text(capsTag, fontSize = 11.sp, color = ScanColors.MutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                Text(capsTag, fontSize = 11.sp, color = colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                             }
                                         }
                                     }
@@ -291,9 +296,10 @@ fun HardwareScannerDialog(
                                     enabled = !isScanningJob && !isConnectingManual,
                                     shape = RoundedCornerShape(10.dp),
                                     colors = OutlinedTextFieldDefaults.colors(
-                                        focusedContainerColor = Color.White,
-                                        unfocusedContainerColor = Color.White,
-                                        focusedBorderColor = ScanColors.EmeraldPrimary
+                                        focusedContainerColor = colorScheme.surface,
+                                        unfocusedContainerColor = colorScheme.surface,
+                                        focusedBorderColor = colorScheme.primary,
+                                        unfocusedBorderColor = colorScheme.outline
                                     ),
                                     modifier = Modifier.weight(1f)
                                 )
@@ -306,12 +312,15 @@ fun HardwareScannerDialog(
                                     },
                                     enabled = manualHost.isNotBlank() && !isConnectingManual && !isScanningJob,
                                     shape = RoundedCornerShape(10.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = colorScheme.primary,
+                                        contentColor = colorScheme.onPrimary
+                                    )
                                 ) {
                                     if (isConnectingManual) {
-                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = Color.White)
+                                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colorScheme.onPrimary)
                                     } else {
-                                        Text("Connect", fontSize = 12.sp, color = Color.White)
+                                        Text("Connect", fontSize = 12.sp, color = colorScheme.onPrimary)
                                     }
                                 }
                             }
@@ -327,8 +336,8 @@ fun HardwareScannerDialog(
                                             onClick = { if (!isScanningJob) HardwareScanCoordinator.selectSource(EsclInputSource.ADF) },
                                             label = { Text("ADF Paper Feeder", fontSize = 12.sp) },
                                             colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = ScanColors.EmeraldPrimary,
-                                                selectedLabelColor = Color.White
+                                                selectedContainerColor = colorScheme.primary,
+                                                selectedLabelColor = colorScheme.onPrimary
                                             )
                                         )
                                     }
@@ -338,8 +347,8 @@ fun HardwareScannerDialog(
                                             onClick = { if (!isScanningJob) HardwareScanCoordinator.selectSource(EsclInputSource.PLATEN) },
                                             label = { Text("Flatbed Glass", fontSize = 12.sp) },
                                             colors = FilterChipDefaults.filterChipColors(
-                                                selectedContainerColor = ScanColors.EmeraldPrimary,
-                                                selectedLabelColor = Color.White
+                                                selectedContainerColor = colorScheme.primary,
+                                                selectedLabelColor = colorScheme.onPrimary
                                             )
                                         )
                                     }
@@ -350,7 +359,10 @@ fun HardwareScannerDialog(
                                         onClick = { HardwareScanCoordinator.stopActiveScan() },
                                         modifier = Modifier.fillMaxWidth(),
                                         shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = ScanColors.WrongRed)
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = ScanColors.WrongRed,
+                                            contentColor = Color.White
+                                        )
                                     ) {
                                         Icon(Icons.Rounded.Stop, null, tint = Color.White, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(6.dp))
@@ -361,7 +373,10 @@ fun HardwareScannerDialog(
                                         onClick = { HardwareScanCoordinator.startEsclScan(context, exam, active) },
                                         modifier = Modifier.fillMaxWidth(),
                                         shape = RoundedCornerShape(12.dp),
-                                        colors = ButtonDefaults.buttonColors(containerColor = ScanColors.PassGreen)
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = ScanColors.PassGreenText,
+                                            contentColor = Color.White
+                                        )
                                     ) {
                                         Icon(Icons.Rounded.DocumentScanner, null, tint = Color.White, modifier = Modifier.size(18.dp))
                                         Spacer(Modifier.width(8.dp))
@@ -375,8 +390,8 @@ fun HardwareScannerDialog(
                     // Section 2: Scan Settings & Auto Result PDF
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = Color.White,
-                        border = BorderStroke(1.dp, ScanColors.BorderSage)
+                        color = colorScheme.surface,
+                        border = BorderStroke(1.dp, colorScheme.outline)
                     ) {
                         Column(
                             modifier = Modifier.padding(12.dp),
@@ -388,21 +403,21 @@ fun HardwareScannerDialog(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("Split Uncut 2-per-A4 (50Q)", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                                        Text("Split Uncut 2-per-A4 (50Q)", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = colorScheme.onSurface)
                                         Text(
                                             if (splitTwoPerA4) "ON: Splits full A4 into Top + Bottom student slips"
                                             else "OFF: Keep OFF for pre-cut 50Q half-sheets",
                                             fontSize = 11.sp,
-                                            color = ScanColors.MutedText
+                                            color = colorScheme.onSurfaceVariant
                                         )
                                     }
                                     Switch(
                                         checked = splitTwoPerA4,
                                         onCheckedChange = { if (!isScanningJob) HardwareScanCoordinator.setSplitTwoPerA4(it) },
-                                        colors = SwitchDefaults.colors(checkedTrackColor = ScanColors.EmeraldPrimary)
+                                        colors = SwitchDefaults.colors(checkedTrackColor = colorScheme.primary)
                                     )
                                 }
-                                HorizontalDivider(color = ScanColors.BorderSage)
+                                HorizontalDivider(color = colorScheme.outline)
                             }
 
                             Row(
@@ -410,13 +425,13 @@ fun HardwareScannerDialog(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
-                                    Text("Auto-Generate Result PDF", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
-                                    Text("Opens full ranked Result PDF automatically after scan", fontSize = 11.sp, color = ScanColors.MutedText)
+                                    Text("Auto-Generate Result PDF", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = colorScheme.onSurface)
+                                    Text("Opens full ranked Result PDF automatically after scan", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                                 }
                                 Switch(
                                     checked = autoGeneratePdf,
                                     onCheckedChange = { if (!isScanningJob) HardwareScanCoordinator.setAutoGeneratePdf(it) },
-                                    colors = SwitchDefaults.colors(checkedTrackColor = ScanColors.EmeraldPrimary)
+                                    colors = SwitchDefaults.colors(checkedTrackColor = colorScheme.primary)
                                 )
                             }
 
@@ -427,8 +442,8 @@ fun HardwareScannerDialog(
                                         onClick = { HardwareScanCoordinator.setAutoPdfAudience("CLASS") },
                                         label = { Text("Class Merit PDF", fontSize = 12.sp) },
                                         colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = ScanColors.EmeraldSoft,
-                                            selectedLabelColor = ScanColors.EmeraldDark
+                                            selectedContainerColor = colorScheme.primaryContainer,
+                                            selectedLabelColor = colorScheme.onPrimaryContainer
                                         )
                                     )
                                     FilterChip(
@@ -436,8 +451,8 @@ fun HardwareScannerDialog(
                                         onClick = { HardwareScanCoordinator.setAutoPdfAudience("ALL") },
                                         label = { Text("All Student Cards PDF", fontSize = 12.sp) },
                                         colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = ScanColors.EmeraldSoft,
-                                            selectedLabelColor = ScanColors.EmeraldDark
+                                            selectedContainerColor = colorScheme.primaryContainer,
+                                            selectedLabelColor = colorScheme.onPrimaryContainer
                                         )
                                     )
                                 }
@@ -448,14 +463,14 @@ fun HardwareScannerDialog(
                     // Section 3: Any USB / PC / Printer App Batch Import (Multi-Page PDF or Multiple Photos)
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = ScanColors.SoftSurface,
-                        border = BorderStroke(1.dp, ScanColors.BorderSage)
+                        color = colorScheme.surfaceVariant,
+                        border = BorderStroke(1.dp, colorScheme.outline)
                     ) {
                         Column(
                             modifier = Modifier.padding(12.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Text("Or Import Batch PDF / Photos (USB / Any Scanner)", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = ScanColors.InkText)
+                            Text("Or Import Batch PDF / Photos (USB / Any Scanner)", fontWeight = FontWeight.Bold, fontSize = 13.sp, color = colorScheme.onSurface)
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -465,22 +480,22 @@ fun HardwareScannerDialog(
                                     enabled = !isScanningJob,
                                     modifier = Modifier.weight(1f),
                                     shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, ScanColors.EmeraldPrimary)
+                                    border = BorderStroke(1.dp, colorScheme.primary)
                                 ) {
-                                    Icon(Icons.Rounded.PictureAsPdf, null, tint = ScanColors.WrongRed, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Rounded.PictureAsPdf, null, tint = colorScheme.error, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(5.dp))
-                                    Text("Scanner PDF", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ScanColors.InkText)
+                                    Text("Scanner PDF", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface)
                                 }
                                 OutlinedButton(
                                     onClick = { multiImageLauncher.launch("image/*") },
                                     enabled = !isScanningJob,
                                     modifier = Modifier.weight(1f),
                                     shape = RoundedCornerShape(10.dp),
-                                    border = BorderStroke(1.dp, ScanColors.EmeraldPrimary)
+                                    border = BorderStroke(1.dp, colorScheme.primary)
                                 ) {
-                                    Icon(Icons.Rounded.PhotoLibrary, null, tint = ScanColors.EmeraldPrimary, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Rounded.PhotoLibrary, null, tint = colorScheme.primary, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(5.dp))
-                                    Text("Batch Photos", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = ScanColors.InkText)
+                                    Text("Batch Photos", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface)
                                 }
                             }
                         }
@@ -489,8 +504,8 @@ fun HardwareScannerDialog(
                     // Live Status / Error / Completion Box
                     Surface(
                         shape = RoundedCornerShape(12.dp),
-                        color = if (liveErrorText != null) Color(0xFFFEF2F2) else ScanColors.EmeraldSoft,
-                        border = BorderStroke(1.dp, if (liveErrorText != null) Color(0xFFFCA5A5) else ScanColors.BorderSage)
+                        color = if (liveErrorText != null) palette.redBg else colorScheme.primaryContainer,
+                        border = BorderStroke(1.dp, if (liveErrorText != null) palette.redBorder else colorScheme.outline)
                     ) {
                         Column(
                             modifier = Modifier.padding(12.dp),
@@ -498,28 +513,28 @@ fun HardwareScannerDialog(
                         ) {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 if (isScanningJob) {
-                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = ScanColors.EmeraldPrimary)
+                                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = colorScheme.primary)
                                 } else if (liveErrorText != null) {
-                                    Icon(Icons.Rounded.WarningAmber, null, tint = ScanColors.WrongRed, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.WarningAmber, null, tint = palette.redFg, modifier = Modifier.size(18.dp))
                                 } else {
-                                    Icon(Icons.Rounded.CheckCircle, null, tint = ScanColors.EmeraldPrimary, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.CheckCircle, null, tint = colorScheme.primary, modifier = Modifier.size(18.dp))
                                 }
                                 Text(
                                     liveStatus,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = ScanColors.InkText
+                                    color = if (liveErrorText != null) palette.redFg else colorScheme.onPrimaryContainer
                                 )
                             }
                             if (isScanningJob) {
                                 Text(
                                     "Screen stays awake & background service keeps scanning even if phone locks.",
                                     fontSize = 11.sp,
-                                    color = ScanColors.EmeraldPrimary
+                                    color = colorScheme.primary
                                 )
                             }
                             liveErrorText?.let { err ->
-                                Text(err, fontSize = 11.5.sp, color = ScanColors.WrongRed)
+                                Text(err, fontSize = 11.5.sp, color = palette.redFg)
                             }
                             lastSummary?.let { summary ->
                                 val hasSkipped = summary.failedNotes.isNotEmpty()
@@ -532,17 +547,17 @@ fun HardwareScannerDialog(
                                 }
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = if (hasSkipped || hasConflicts) Color(0xFFFFFBEB) else Color.White,
+                                    color = if (hasSkipped || hasConflicts) palette.amberBg else colorScheme.surface,
                                     border = BorderStroke(
                                         1.dp,
-                                        if (hasSkipped || hasConflicts) ScanColors.AmberWarn else ScanColors.BorderSage
+                                        if (hasSkipped || hasConflicts) palette.amberBorder else colorScheme.outline
                                     )
                                 ) {
                                     Text(
                                         text = summaryText,
                                         fontSize = 11.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = if (hasSkipped || hasConflicts) ScanColors.AmberWarn else ScanColors.EmeraldDark,
+                                        color = if (hasSkipped || hasConflicts) palette.amberFg else colorScheme.onSurface,
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(horizontal = 10.dp, vertical = 6.dp)
@@ -550,26 +565,26 @@ fun HardwareScannerDialog(
                                 }
                                 if (hasDups) {
                                     summary.duplicateNotes.take(3).forEach { note ->
-                                        Text("↺ $note", fontSize = 11.sp, color = ScanColors.MutedText)
+                                        Text("↺ $note", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                                     }
                                     if (summary.duplicateNotes.size > 3) {
-                                        Text("↺ +${summary.duplicateNotes.size - 3} more duplicate(s) skipped", fontSize = 11.sp, color = ScanColors.MutedText)
+                                        Text("↺ +${summary.duplicateNotes.size - 3} more duplicate(s) skipped", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                                     }
                                 }
                                 if (hasConflicts) {
                                     summary.rollConflictNotes.take(3).forEach { note ->
-                                        Text("⚠ $note", fontSize = 11.sp, color = ScanColors.AmberWarn)
+                                        Text("⚠ $note", fontSize = 11.sp, color = palette.amberFg)
                                     }
                                     if (summary.rollConflictNotes.size > 3) {
-                                        Text("⚠ +${summary.rollConflictNotes.size - 3} more roll conflict warning(s)", fontSize = 11.sp, color = ScanColors.AmberWarn)
+                                        Text("⚠ +${summary.rollConflictNotes.size - 3} more roll conflict warning(s)", fontSize = 11.sp, color = palette.amberFg)
                                     }
                                 }
                                 if (hasSkipped) {
                                     summary.failedNotes.take(4).forEach { note ->
-                                        Text("• $note", fontSize = 11.sp, color = ScanColors.AmberWarn)
+                                        Text("• $note", fontSize = 11.sp, color = palette.amberFg)
                                     }
                                     if (summary.failedNotes.size > 4) {
-                                        Text("• +${summary.failedNotes.size - 4} more unreadable page(s)", fontSize = 11.sp, color = ScanColors.MutedText)
+                                        Text("• +${summary.failedNotes.size - 4} more unreadable page(s)", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                                     }
                                 }
                                 if (summary.savedCount > 0) {
@@ -577,14 +592,14 @@ fun HardwareScannerDialog(
                                         Text(
                                             "✓ #${idx + 1}: Roll ${scanItem.rollNumber.ifBlank { "—" }} • Set ${scanItem.detectedSetCode} • ${GradingEngine.formatScore(scanItem.totalScore)}/${GradingEngine.formatScore(scanItem.maxScore)} (✓${scanItem.correctCount} ✕${scanItem.wrongCount})",
                                             fontSize = 11.sp,
-                                            color = ScanColors.EmeraldDark
+                                            color = colorScheme.onPrimaryContainer
                                         )
                                     }
                                     if (summary.savedScans.size > 5) {
                                         Text(
                                             "+${summary.savedScans.size - 5} more sheet(s) in this scan",
                                             fontSize = 11.sp,
-                                            color = ScanColors.MutedText
+                                            color = colorScheme.onSurfaceVariant
                                         )
                                     }
                                     Row(
@@ -595,24 +610,27 @@ fun HardwareScannerDialog(
                                             onClick = { onExportResultPdf("CLASS", summary.savedScans) },
                                             modifier = Modifier.weight(1f),
                                             shape = RoundedCornerShape(10.dp),
-                                            colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = colorScheme.primary,
+                                                contentColor = colorScheme.onPrimary
+                                            )
                                         ) {
-                                            Text("This Scan PDF (${summary.savedCount})", fontSize = 11.5.sp, color = Color.White, fontWeight = FontWeight.Bold)
+                                            Text("This Scan PDF (${summary.savedCount})", fontSize = 11.5.sp, color = colorScheme.onPrimary, fontWeight = FontWeight.Bold)
                                         }
                                         OutlinedButton(
                                             onClick = { onExportResultPdf("ALL", summary.savedScans) },
                                             modifier = Modifier.weight(1f),
                                             shape = RoundedCornerShape(10.dp),
-                                            border = BorderStroke(1.dp, ScanColors.EmeraldPrimary)
+                                            border = BorderStroke(1.dp, colorScheme.primary)
                                         ) {
-                                            Text("Scorecards (${summary.savedCount})", fontSize = 11.5.sp, color = ScanColors.EmeraldPrimary, fontWeight = FontWeight.Bold)
+                                            Text("Scorecards (${summary.savedCount})", fontSize = 11.5.sp, color = colorScheme.primary, fontWeight = FontWeight.Bold)
                                         }
                                     }
                                     TextButton(
                                         onClick = { onExportResultPdf("CLASS", null) },
                                         modifier = Modifier.align(Alignment.CenterHorizontally)
                                     ) {
-                                        Text("Or Export All Exam Scans PDF (Batch + History)", fontSize = 11.sp, color = ScanColors.EmeraldDark)
+                                        Text("Or Export All Exam Scans PDF (Batch + History)", fontSize = 11.sp, color = colorScheme.onPrimaryContainer)
                                     }
                                 }
                             }

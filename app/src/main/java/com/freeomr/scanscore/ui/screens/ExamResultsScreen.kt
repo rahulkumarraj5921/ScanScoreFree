@@ -89,7 +89,7 @@ import com.freeomr.scanscore.ui.components.EmptyStateBox
 import com.freeomr.scanscore.ui.components.MetricTile
 import com.freeomr.scanscore.ui.components.ScanCard
 import com.freeomr.scanscore.ui.components.StatusPill
-import com.freeomr.scanscore.ui.theme.ScanColors
+import com.freeomr.scanscore.ui.theme.ScanTheme
 import com.freeomr.scanscore.ui.theme.ScanTouchTargets
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -124,6 +124,7 @@ fun ExamResultsScreen(
     onDownloadAllCheckedOmr: (() -> Unit)? = null
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val palette = ScanTheme.colors
     val exam = remember(examEntity) { examEntity.toDomain() }
     var selectedTab by remember { mutableIntStateOf(0) }
     var searchQuery by remember { mutableStateOf("") }
@@ -481,7 +482,7 @@ fun ExamResultsScreen(
                                     highStr,
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = ScanColors.PassGreenText
+                                    color = palette.passFg
                                 )
                                 Text("marks", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                             }
@@ -491,7 +492,7 @@ fun ExamResultsScreen(
                                     passPctStr,
                                     fontSize = 20.sp,
                                     fontWeight = FontWeight.ExtraBold,
-                                    color = ScanColors.AmberWarnText
+                                    color = palette.amberFg
                                 )
                                 Text(passSubStr, fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                             }
@@ -613,8 +614,8 @@ fun ExamResultsScreen(
                                 value = GradingEngine.formatScore(analysis.averageScore),
                                 subtitle = "${GradingEngine.formatScore(analysis.averagePercent)}%",
                                 icon = Icons.Rounded.BarChart,
-                                iconTint = ScanColors.EmeraldPrimary,
-                                iconBg = ScanColors.EmeraldSoft,
+                                iconTint = colorScheme.primary,
+                                iconBg = colorScheme.primaryContainer,
                                 modifier = Modifier.weight(1f)
                             )
                             MetricTile(
@@ -622,8 +623,8 @@ fun ExamResultsScreen(
                                 value = GradingEngine.formatScore(analysis.medianScore),
                                 subtitle = "middle",
                                 icon = Icons.AutoMirrored.Rounded.ShowChart,
-                                iconTint = ScanColors.InfoBlueText,
-                                iconBg = ScanColors.InfoBlueSoft,
+                                iconTint = palette.blueFg,
+                                iconBg = palette.blueBg,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -633,8 +634,8 @@ fun ExamResultsScreen(
                                 value = GradingEngine.formatScore(analysis.highestScore),
                                 subtitle = "top",
                                 icon = Icons.AutoMirrored.Rounded.TrendingUp,
-                                iconTint = ScanColors.PassGreenText,
-                                iconBg = ScanColors.PassGreenSoft,
+                                iconTint = palette.passFg,
+                                iconBg = palette.passBg,
                                 modifier = Modifier.weight(1f)
                             )
                             MetricTile(
@@ -642,8 +643,8 @@ fun ExamResultsScreen(
                                 value = GradingEngine.formatScore(analysis.lowestScore),
                                 subtitle = "min",
                                 icon = Icons.AutoMirrored.Rounded.TrendingDown,
-                                iconTint = ScanColors.AmberWarnText,
-                                iconBg = ScanColors.AmberWarnSoft,
+                                iconTint = palette.amberFg,
+                                iconBg = palette.amberBg,
                                 modifier = Modifier.weight(1f)
                             )
                         }
@@ -660,9 +661,9 @@ fun ExamResultsScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    Surface(shape = RoundedCornerShape(10.dp), color = ScanColors.InfoBlueSoft, modifier = Modifier.size(38.dp)) {
+                                    Surface(shape = RoundedCornerShape(10.dp), color = palette.blueBg, modifier = Modifier.size(38.dp)) {
                                         Box(contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Rounded.HowToReg, null, tint = ScanColors.InfoBlueText)
+                                            Icon(Icons.Rounded.HowToReg, null, tint = palette.blueFg)
                                         }
                                     }
                                     Column {
@@ -679,8 +680,8 @@ fun ExamResultsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text("● Graded: ${presentScans.size}", fontSize = 12.5.sp, color = ScanColors.PassGreenText, fontWeight = FontWeight.SemiBold)
-                                Text("● Awaiting: $awaitingCount", fontSize = 12.5.sp, color = ScanColors.AmberWarnText, fontWeight = FontWeight.SemiBold)
+                                Text("● Graded: ${presentScans.size}", fontSize = 12.5.sp, color = palette.passFg, fontWeight = FontWeight.SemiBold)
+                                Text("● Awaiting: $awaitingCount", fontSize = 12.5.sp, color = palette.amberFg, fontWeight = FontWeight.SemiBold)
                                 Text("● Absent: ${absentScans.size}", fontSize = 12.5.sp, color = colorScheme.error, fontWeight = FontWeight.SemiBold)
                             }
                         }
@@ -706,14 +707,14 @@ fun ExamResultsScreen(
                                                 "${GradingEngine.formatScore(t.accuracyPercent)}% (${t.correct}/${t.totalQuestions})",
                                                 fontSize = 12.5.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                color = if (t.accuracyPercent >= 60.0) ScanColors.PassGreenText else colorScheme.error
+                                                color = if (t.accuracyPercent >= 60.0) palette.passFg else colorScheme.error
                                             )
                                         }
                                         Spacer(Modifier.height(4.dp))
                                         LinearProgressIndicator(
                                             progress = { (t.accuracyPercent / 100.0).toFloat().coerceIn(0f, 1f) },
                                             modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
-                                            color = if (t.accuracyPercent >= 60.0) ScanColors.PassGreenText else ScanColors.AmberWarnText,
+                                            color = if (t.accuracyPercent >= 60.0) palette.passFg else palette.amberFg,
                                             trackColor = colorScheme.surfaceVariant
                                         )
                                     }
@@ -727,14 +728,14 @@ fun ExamResultsScreen(
                 if (analysis.itemDiagnostics.isNotEmpty()) {
                     item {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Icon(Icons.Rounded.Assessment, null, tint = ScanColors.AmberWarnText, modifier = Modifier.size(20.dp))
+                            Icon(Icons.Rounded.Assessment, null, tint = palette.amberFg, modifier = Modifier.size(20.dp))
                             Text("Item Analysis & Diagnostics", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colorScheme.onBackground)
                         }
                     }
                     itemsIndexed(analysis.itemDiagnostics, key = { _, d -> d.questionNumber }) { _, diag ->
                         ScanCard(
-                            containerColor = if (diag.isCancelled) ScanColors.AmberWarnSoft else colorScheme.surface,
-                            borderColor = colorScheme.outline
+                            containerColor = if (diag.isCancelled) palette.amberBg else colorScheme.surface,
+                            borderColor = if (diag.isCancelled) palette.amberBorder else colorScheme.outline
                         ) {
                             Column(modifier = Modifier.padding(12.dp)) {
                                 Row(
@@ -746,14 +747,14 @@ fun ExamResultsScreen(
                                         "Q${diag.questionNumber} • Key: ${diag.correctOption?.let { ('A' + it).toString() } ?: "-"}",
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 14.sp,
-                                        color = if (diag.isCancelled) ScanColors.InkText else colorScheme.onSurface
+                                        color = colorScheme.onSurface
                                     )
                                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
                                         Text(
                                             "${GradingEngine.formatScore(diag.accuracyPercent)}% correct",
                                             fontSize = 12.5.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = if (diag.accuracyPercent >= 50.0) ScanColors.PassGreenText else colorScheme.error
+                                            color = if (diag.accuracyPercent >= 50.0) palette.passFg else colorScheme.error
                                         )
                                         IconButton(
                                             onClick = {
@@ -771,7 +772,7 @@ fun ExamResultsScreen(
                                                 } else {
                                                     "Cancel faulty Q${diag.questionNumber}"
                                                 },
-                                                tint = if (diag.isCancelled) ScanColors.AmberWarnText else colorScheme.onSurfaceVariant,
+                                                tint = if (diag.isCancelled) palette.amberFg else colorScheme.onSurfaceVariant,
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         }
@@ -785,7 +786,7 @@ fun ExamResultsScreen(
                                             "${'A' + optIdx}: $cnt",
                                             fontSize = 12.sp,
                                             fontWeight = if (isKey) FontWeight.Bold else FontWeight.Normal,
-                                            color = if (isKey) ScanColors.PassGreenText else if (diag.isCancelled) ScanColors.InkText else colorScheme.onSurfaceVariant
+                                            color = if (isKey) palette.passFg else colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -809,7 +810,7 @@ fun ExamResultsScreen(
                     Text(
                         "Graded: ${presentScans.size} • Marked Absent: ${absentScans.size}",
                         fontSize = 13.sp,
-                        color = ScanColors.MutedText
+                        color = colorScheme.onSurfaceVariant
                     )
                     OutlinedTextField(
                         value = absentRoll,
@@ -884,24 +885,25 @@ private fun RankedStudentCard(
     onDelete: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val palette = ScanTheme.colors
     var menuOpen by remember { mutableStateOf(false) }
     val timeFmt = remember { SimpleDateFormat("dd MMM HH:mm", Locale.getDefault()) }
 
     val medalColor = when (rank) {
-        1 -> ScanColors.MedalGoldFg
-        2 -> ScanColors.MedalSilverFg
-        3 -> ScanColors.MedalBronzeFg
+        1 -> palette.medalGoldFg
+        2 -> palette.medalSilverFg
+        3 -> palette.medalBronzeFg
         else -> colorScheme.onSurfaceVariant
     }
     val medalBg = when (rank) {
-        1 -> ScanColors.MedalGoldBg
-        2 -> ScanColors.MedalSilverBg
-        3 -> ScanColors.MedalBronzeBg
+        1 -> palette.medalGoldBg
+        2 -> palette.medalSilverBg
+        3 -> palette.medalBronzeBg
         else -> colorScheme.surfaceVariant
     }
     val scoreColor = when {
-        scan.percentage >= 75.0 -> ScanColors.PassGreenText
-        scan.percentage >= 40.0 -> ScanColors.AmberWarnText
+        scan.percentage >= 75.0 -> palette.passFg
+        scan.percentage >= 40.0 -> palette.amberFg
         else -> colorScheme.error
     }
 
@@ -930,7 +932,7 @@ private fun RankedStudentCard(
                     Spacer(Modifier.height(3.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                         StatusPill("Roll ${scan.rollNumber}", colorScheme.surfaceVariant, colorScheme.onSurface)
-                        StatusPill("Set ${scan.detectedSetCode}", ScanColors.SetPurpleSoft, ScanColors.SetPurple)
+                        StatusPill("Set ${scan.detectedSetCode}", palette.purpleBg, palette.purpleFg)
                         Text(timeFmt.format(Date(scan.scannedAt)), fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                     }
                 }

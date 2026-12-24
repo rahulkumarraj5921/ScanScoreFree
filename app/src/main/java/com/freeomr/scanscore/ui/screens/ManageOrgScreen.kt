@@ -34,6 +34,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
@@ -61,7 +62,7 @@ import com.freeomr.scanscore.data.local.WorkspaceEntity
 import com.freeomr.scanscore.ui.components.CoachingAvatar
 import com.freeomr.scanscore.ui.components.ScanCard
 import com.freeomr.scanscore.ui.components.StatusPill
-import com.freeomr.scanscore.ui.theme.ScanColors
+import com.freeomr.scanscore.ui.theme.ScanTheme
 
 private val OMR_ACCENT_PRESETS = listOf(
     0xFF1557A0L to "Royal Blue",
@@ -105,10 +106,12 @@ fun ManageOrgScreen(
         if (uri != null) pickedLogoUri = uri
     }
 
+    val colorScheme = MaterialTheme.colorScheme
+    val palette = ScanTheme.colors
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(ScanColors.SageBackground)
+            .background(colorScheme.background)
     ) {
         Row(
             modifier = Modifier
@@ -117,9 +120,9 @@ fun ManageOrgScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colorScheme.onBackground)
             }
-            Text("Coaching & OMR Branding", fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text("Coaching & OMR Branding", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = colorScheme.onBackground)
         }
 
         LazyColumn(
@@ -127,16 +130,16 @@ fun ManageOrgScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             item {
-                ScanCard(containerColor = ScanColors.EmeraldSoft) {
+                ScanCard(containerColor = colorScheme.primaryContainer) {
                     Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Rounded.Verified, null, tint = ScanColors.EmeraldPrimary)
+                        Icon(Icons.Rounded.Verified, null, tint = colorScheme.primary)
                         Spacer(Modifier.width(10.dp))
                         Column {
-                            Text("White-Label Branding Unlocked Free", fontWeight = FontWeight.Bold, color = ScanColors.EmeraldDark)
+                            Text("White-Label Branding Unlocked Free", fontWeight = FontWeight.Bold, color = colorScheme.onPrimaryContainer)
                             Text(
                                 "Your coaching name, circular logo, and color theme auto-adjust cleanly on 50, 100, 150 & 200-question OMR PDFs.",
                                 fontSize = 12.5.sp,
-                                color = ScanColors.EmeraldPrimary
+                                color = colorScheme.primary
                             )
                         }
                     }
@@ -165,8 +168,8 @@ fun ManageOrgScreen(
                                 CoachingAvatar(workspace = orgWorkspace, size = 56.dp)
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(orgName.ifBlank { "My Coaching / School" }, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                Text(tagline.ifBlank { "OMR Answer Sheet" }, fontSize = 12.5.sp, color = ScanColors.MutedText)
+                                Text(orgName.ifBlank { "My Coaching / School" }, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colorScheme.onSurface)
+                                Text(tagline.ifBlank { "OMR Answer Sheet" }, fontSize = 12.5.sp, color = colorScheme.onSurfaceVariant)
                             }
                         }
 
@@ -185,7 +188,7 @@ fun ManageOrgScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
 
-                        Text("OMR Sheet Theme Color", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp)
+                        Text("OMR Sheet Theme Color", fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, color = colorScheme.onSurface)
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OMR_ACCENT_PRESETS.forEach { (hex, label) ->
                                 val isSel = selectedAccentHex == hex
@@ -200,7 +203,7 @@ fun ManageOrgScreen(
                                             .background(Color(hex))
                                             .border(
                                                 width = if (isSel) 3.dp else 1.dp,
-                                                color = if (isSel) Color.Black else Color.LightGray,
+                                                color = if (isSel) colorScheme.onSurface else colorScheme.outline,
                                                 shape = CircleShape
                                             ),
                                         contentAlignment = Alignment.Center
@@ -210,7 +213,7 @@ fun ManageOrgScreen(
                                         }
                                     }
                                     Spacer(Modifier.height(3.dp))
-                                    Text(label, fontSize = 11.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal)
+                                    Text(label, fontSize = 11.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Normal, color = colorScheme.onSurface)
                                 }
                             }
                         }
@@ -225,7 +228,7 @@ fun ManageOrgScreen(
                                 Text("Choose Coaching Logo")
                             }
                             if (pickedLogoUri != null || !orgWorkspace?.logoPath.isNullOrBlank()) {
-                                StatusPill("Logo ready", ScanColors.PassGreenSoft, ScanColors.PassGreen)
+                                StatusPill("Logo ready", palette.passBg, palette.passFg)
                             }
                         }
 
@@ -242,11 +245,11 @@ fun ManageOrgScreen(
                             modifier = Modifier.fillMaxWidth().height(50.dp),
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
-                                containerColor = ScanColors.EmeraldPrimary,
-                                contentColor = Color.White
+                                containerColor = colorScheme.primary,
+                                contentColor = colorScheme.onPrimary
                             )
                         ) {
-                            Text("Save Branding & Switch to Org Workspace", color = Color.White, fontWeight = FontWeight.Bold)
+                            Text("Save Branding & Switch to Org Workspace", color = colorScheme.onPrimary, fontWeight = FontWeight.Bold)
                         }
                     }
                 }

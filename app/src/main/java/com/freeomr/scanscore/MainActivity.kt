@@ -6,8 +6,11 @@ import android.os.Bundle
 import android.os.SystemClock
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -98,7 +101,9 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.freeomr.scanscore.data.export.ReportOptions
 import com.freeomr.scanscore.data.local.AnswerKeyDraftStore
+import com.freeomr.scanscore.data.local.AppThemeMode
 import com.freeomr.scanscore.data.local.ExamEntity
+import com.freeomr.scanscore.data.local.ThemePreferences
 import com.freeomr.scanscore.data.scanner.HardwareScanCoordinator
 import com.freeomr.scanscore.data.security.BiometricHelper
 import com.freeomr.scanscore.data.security.PinVerifyResult
@@ -125,6 +130,7 @@ import com.freeomr.scanscore.ui.screens.SettingsScreen
 import com.freeomr.scanscore.ui.screens.StudentsScreen
 import com.freeomr.scanscore.ui.theme.ScanColors
 import com.freeomr.scanscore.ui.theme.ScanScoreTheme
+import com.freeomr.scanscore.ui.theme.ScanTheme
 
 private object Routes {
     const val HOME = "home"
@@ -176,15 +182,48 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         setContent {
-            ScanScoreTheme {
-                ScanScoreRootApp()
+            val context = LocalContext.current
+            val themePrefs = remember(context) { ThemePreferences(context) }
+            var themeMode by remember { mutableStateOf(themePrefs.readThemeMode()) }
+            val systemDark = isSystemInDarkTheme()
+            val isDark = when (themeMode) {
+                AppThemeMode.SYSTEM -> systemDark
+                AppThemeMode.LIGHT -> false
+                AppThemeMode.DARK -> true
+            }
+            DisposableEffect(isDark) {
+                enableEdgeToEdge(
+                    statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+                    navigationBarStyle = if (isDark) {
+                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(
+                            android.graphics.Color.TRANSPARENT,
+                            android.graphics.Color.TRANSPARENT
+                        )
+                    }
+                )
+                onDispose {}
+            }
+            ScanScoreTheme(darkTheme = isDark) {
+                ScanScoreRootApp(
+                    themeMode = themeMode,
+                    onSelectThemeMode = { mode ->
+                        themeMode = mode
+                        themePrefs.saveThemeMode(mode)
+                    }
+                )
             }
         }
     }
 }
 
 @Composable
-fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
+fun ScanScoreRootApp(
+    themeMode: AppThemeMode = AppThemeMode.SYSTEM,
+    onSelectThemeMode: (AppThemeMode) -> Unit = {},
+    vm: MainViewModel = viewModel()
+) {
     val context = LocalContext.current
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -362,8 +401,9 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
     )
     val showBottomChrome = currentRoute in topTabs.map { it.route }
 
+    val colorScheme = MaterialTheme.colorScheme
     Scaffold(
-        containerColor = ScanColors.SageBackground,
+        containerColor = colorScheme.background,
         snackbarHost = { SnackbarHost(snackbarHostState) },
         bottomBar = {
             if (showBottomChrome) {
@@ -376,7 +416,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                             modifier = Modifier.padding(bottom = 8.dp)
                         )
                     }
-                    NavigationBar(containerColor = Color.White) {
+                    NavigationBar(containerColor = colorScheme.surface) {
                         topTabs.forEach { tab ->
                             val selected = currentRoute == tab.route
                             NavigationBarItem(
@@ -391,9 +431,11 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                                 icon = { Icon(tab.icon, contentDescription = tab.label) },
                                 label = { Text(tab.label, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
                                 colors = NavigationBarItemDefaults.colors(
-                                    selectedIconColor = ScanColors.EmeraldPrimary,
-                                    selectedTextColor = ScanColors.EmeraldPrimary,
-                                    indicatorColor = ScanColors.EmeraldSoft
+                                    selectedIconColor = colorScheme.primary,
+                                    selectedTextColor = colorScheme.primary,
+                                    indicatorColor = colorScheme.primaryContainer,
+                                    unselectedIconColor = colorScheme.onSurfaceVariant,
+                                    unselectedTextColor = colorScheme.onSurfaceVariant
                                 )
                             )
                         }
@@ -500,6 +542,8 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                         scansCount = totalScanCount,
                         classesCount = workspaceClasses.size,
                         studentsCount = workspaceStudentCount,
+                        themeMode = themeMode,
+                        onSelectThemeMode = onSelectThemeMode,
                         lockConfig = lockConfig,
                         biometricAvailable = biometricAvailable,
                         isSessionUnlocked = isSessionUnlocked,
@@ -618,7 +662,7 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(ScanColors.SageBackground),
+                                .background(colorScheme.background),
                             contentAlignment = Alignment.Center
                         ) {
                             Column(
@@ -626,12 +670,12 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                                Icon(Icons.Rounded.Lock, contentDescription = null, tint = ScanColors.EmeraldPrimary, modifier = Modifier.size(44.dp))
-                                Text("Answer Key Protected", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = ScanColors.InkText)
+                                Icon(Icons.Rounded.Lock, contentDescription = null, tint = colorScheme.primary, modifier = Modifier.size(44.dp))
+                                Text("Answer Key Protected", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = colorScheme.onBackground)
                                 Text(
                                     "Unlock with your Teacher PIN or Biometric to view or edit official Answer Keys.",
                                     fontSize = 13.sp,
-                                    color = ScanColors.MutedText,
+                                    color = colorScheme.onSurfaceVariant,
                                     textAlign = TextAlign.Center
                                 )
                                 Button(
@@ -642,12 +686,15 @@ fun ScanScoreRootApp(vm: MainViewModel = viewModel()) {
                                         ) {}
                                     },
                                     shape = RoundedCornerShape(12.dp),
-                                    colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = colorScheme.primary,
+                                        contentColor = colorScheme.onPrimary
+                                    )
                                 ) {
-                                    Text("Unlock Answer Key", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                    Text("Unlock Answer Key", color = colorScheme.onPrimary, fontWeight = FontWeight.SemiBold)
                                 }
                                 TextButton(onClick = { safePopBackStack() }) {
-                                    Text("Back", color = ScanColors.MutedText)
+                                    Text("Back", color = colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
@@ -1153,27 +1200,29 @@ private fun ExamSelectionDialog(
     onSelect: (ExamEntity) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
+    val palette = ScanTheme.colors
     val header = when (purpose) {
         "PRINT" -> PickerHeaderSpec(
             title = "Print A4 OMR Sheet",
             subtitle = "Choose an exam to download Full-HD printable OMR PDF",
             icon = Icons.Rounded.Print,
-            iconTint = Color(0xFF0284C7),
-            iconBg = Color(0xFFE0F2FE)
+            iconTint = palette.tilePrintFg,
+            iconBg = palette.tilePrintBg
         )
         "RESULTS" -> PickerHeaderSpec(
             title = "Exam Analytics & Reports",
             subtitle = "Choose an exam to inspect scores, merit list & Result PDF",
             icon = Icons.Rounded.BarChart,
-            iconTint = ScanColors.EmeraldPrimary,
-            iconBg = ScanColors.EmeraldSoft
+            iconTint = colorScheme.primary,
+            iconBg = colorScheme.primaryContainer
         )
         else -> PickerHeaderSpec(
             title = "Scan OMR Sheet",
             subtitle = "Select the exam matching your printed OMR sheet",
             icon = Icons.Rounded.DocumentScanner,
-            iconTint = ScanColors.EmeraldPrimary,
-            iconBg = ScanColors.EmeraldSoft
+            iconTint = colorScheme.primary,
+            iconBg = colorScheme.primaryContainer
         )
     }
 
@@ -1181,8 +1230,8 @@ private fun ExamSelectionDialog(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(24.dp),
-            color = ScanColors.CardWhite,
-            border = BorderStroke(1.dp, ScanColors.BorderSage),
+            color = colorScheme.surface,
+            border = BorderStroke(1.dp, colorScheme.outline),
             tonalElevation = 4.dp
         ) {
             Column(modifier = Modifier.padding(18.dp)) {
@@ -1210,17 +1259,17 @@ private fun ExamSelectionDialog(
                             text = header.title,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
-                            color = ScanColors.InkText
+                            color = colorScheme.onSurface
                         )
                         Text(
                             text = header.subtitle,
                             fontSize = 12.sp,
-                            color = ScanColors.MutedText,
+                            color = colorScheme.onSurfaceVariant,
                             lineHeight = 16.sp
                         )
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = ScanColors.MutedText, modifier = Modifier.size(20.dp))
+                    IconButton(onClick = onDismiss, modifier = Modifier.size(48.dp)) {
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                     }
                 }
 
@@ -1239,8 +1288,8 @@ private fun ExamSelectionDialog(
                                 .fillMaxWidth()
                                 .clickable { onSelect(exam) },
                             shape = RoundedCornerShape(16.dp),
-                            color = ScanColors.SoftSurface,
-                            border = BorderStroke(1.dp, ScanColors.BorderSage)
+                            color = colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, colorScheme.outline)
                         ) {
                             Row(
                                 modifier = Modifier
@@ -1252,13 +1301,13 @@ private fun ExamSelectionDialog(
                                     modifier = Modifier
                                         .size(42.dp)
                                         .clip(RoundedCornerShape(12.dp))
-                                        .background(if (isHalfSheet) Color(0xFFE0F2FE) else ScanColors.EmeraldSoft),
+                                        .background(if (isHalfSheet) palette.tilePrintBg else colorScheme.primaryContainer),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Quiz,
                                         contentDescription = null,
-                                        tint = if (isHalfSheet) Color(0xFF0284C7) else ScanColors.EmeraldPrimary,
+                                        tint = if (isHalfSheet) palette.tilePrintFg else colorScheme.primary,
                                         modifier = Modifier.size(21.dp)
                                     )
                                 }
@@ -1268,7 +1317,7 @@ private fun ExamSelectionDialog(
                                         text = exam.title,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 15.sp,
-                                        color = ScanColors.InkText,
+                                        color = colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -1278,7 +1327,7 @@ private fun ExamSelectionDialog(
                                             if (exam.className.isNotBlank()) append(" • ${exam.className}")
                                         },
                                         fontSize = 12.5.sp,
-                                        color = ScanColors.MutedText,
+                                        color = colorScheme.onSurfaceVariant,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -1289,18 +1338,18 @@ private fun ExamSelectionDialog(
                                     ) {
                                         StatusPill(
                                             text = "${exam.questionCount} Q",
-                                            backgroundColor = Color.White,
-                                            textColor = ScanColors.EmeraldDark
+                                            backgroundColor = colorScheme.surface,
+                                            textColor = colorScheme.onSurface
                                         )
                                         StatusPill(
                                             text = if (isHalfSheet) "Half-A4 (2/page)" else "Full A4",
-                                            backgroundColor = if (isHalfSheet) Color(0xFFE0F2FE) else Color(0xFFE6F5EC),
-                                            textColor = if (isHalfSheet) Color(0xFF0369A1) else ScanColors.EmeraldPrimary
+                                            backgroundColor = if (isHalfSheet) palette.tilePrintBg else palette.passBg,
+                                            textColor = if (isHalfSheet) palette.tilePrintFg else palette.passFg
                                         )
                                         StatusPill(
                                             text = "${exam.rollDigits}-digit Roll",
-                                            backgroundColor = Color(0xFFFEF3C7),
-                                            textColor = Color(0xFF92400E)
+                                            backgroundColor = palette.amberBg,
+                                            textColor = palette.amberFg
                                         )
                                     }
                                 }
@@ -1309,13 +1358,13 @@ private fun ExamSelectionDialog(
                                     modifier = Modifier
                                         .size(30.dp)
                                         .clip(CircleShape)
-                                        .background(Color.White),
+                                        .background(colorScheme.surface),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.ChevronRight,
                                         contentDescription = null,
-                                        tint = ScanColors.EmeraldPrimary,
+                                        tint = colorScheme.primary,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -1334,16 +1383,16 @@ private fun ExamSelectionDialog(
                     Text(
                         text = "${exams.size} exam${if (exams.size == 1) "" else "s"} available",
                         fontSize = 12.sp,
-                        color = ScanColors.MutedText,
+                        color = colorScheme.onSurfaceVariant,
                         fontWeight = FontWeight.Medium
                     )
                     OutlinedButton(
                         onClick = onDismiss,
                         shape = RoundedCornerShape(12.dp),
-                        border = BorderStroke(1.dp, ScanColors.BorderSage),
+                        border = BorderStroke(1.dp, colorScheme.outline),
                         contentPadding = PaddingValues(horizontal = 18.dp, vertical = 8.dp)
                     ) {
-                        Text("Close", fontWeight = FontWeight.SemiBold, color = ScanColors.InkText)
+                        Text("Close", fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface)
                     }
                 }
             }

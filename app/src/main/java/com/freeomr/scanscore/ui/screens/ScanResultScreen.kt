@@ -41,6 +41,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
@@ -76,6 +77,7 @@ import com.freeomr.scanscore.domain.omr.OmrVisionEngine
 import com.freeomr.scanscore.ui.components.ScanCard
 import com.freeomr.scanscore.ui.components.StatusPill
 import com.freeomr.scanscore.ui.theme.ScanColors
+import com.freeomr.scanscore.ui.theme.ScanTheme
 import java.io.File
 
 @Composable
@@ -154,12 +156,14 @@ fun ScanResultScreen(
         } else emptyList()
     }
 
+    val colorScheme = MaterialTheme.colorScheme
+    val palette = ScanTheme.colors
     var showRollEditDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(ScanColors.SageBackground)
+            .background(colorScheme.background)
     ) {
         // Header
         Row(
@@ -170,22 +174,23 @@ fun ScanResultScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onClose) {
-                Icon(Icons.Rounded.Close, contentDescription = "Close")
+                Icon(Icons.Rounded.Close, contentDescription = "Close", tint = colorScheme.onBackground)
             }
             Text(
                 text = "Scan Results",
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
+                color = colorScheme.onBackground,
                 modifier = Modifier.weight(1f)
             )
             if (onDownloadPdf != null) {
                 IconButton(onClick = onDownloadPdf) {
-                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = "Download Result PDF", tint = ScanColors.WrongRed)
+                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = "Download Result PDF", tint = colorScheme.error)
                 }
             }
             if (onShareImage != null) {
                 IconButton(onClick = onShareImage) {
-                    Icon(Icons.Rounded.Share, contentDescription = "Share Report Card Image", tint = ScanColors.EmeraldPrimary)
+                    Icon(Icons.Rounded.Share, contentDescription = "Share Report Card Image", tint = colorScheme.primary)
                 }
             }
         }
@@ -205,7 +210,7 @@ fun ScanResultScreen(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = if (scanEntity.passed) ScanColors.PassGreenSoft else ScanColors.WrongRedSoft,
+                                color = if (scanEntity.passed) palette.passBg else palette.redBg,
                                 modifier = Modifier.padding(end = 14.dp)
                             ) {
                                 Column(
@@ -216,20 +221,20 @@ fun ScanResultScreen(
                                         text = GradingEngine.formatScore(scanEntity.totalScore),
                                         fontSize = 30.sp,
                                         fontWeight = FontWeight.ExtraBold,
-                                        color = if (scanEntity.passed) ScanColors.PassGreen else ScanColors.WrongRed
+                                        color = if (scanEntity.passed) palette.passFg else palette.redFg
                                     )
                                     Text(
                                         text = "/ ${GradingEngine.formatScore(scanEntity.maxScore)}",
                                         fontSize = 14.sp,
-                                        color = ScanColors.MutedText,
+                                        color = colorScheme.onSurfaceVariant,
                                         fontWeight = FontWeight.SemiBold
                                     )
                                 }
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(exam.title, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                Text(scanEntity.studentNameSnapshot, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = ScanColors.EmeraldPrimary)
-                                Text(exam.subject, fontSize = 12.5.sp, color = ScanColors.MutedText)
+                                Text(exam.title, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colorScheme.onSurface)
+                                Text(scanEntity.studentNameSnapshot, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = colorScheme.primary)
+                                Text(exam.subject, fontSize = 12.5.sp, color = colorScheme.onSurfaceVariant)
                             }
                         }
 
@@ -242,24 +247,24 @@ fun ScanResultScreen(
                             Surface(
                                 onClick = { showRollEditDialog = true },
                                 shape = RoundedCornerShape(50),
-                                color = ScanColors.SoftSurface,
-                                border = BorderStroke(1.dp, ScanColors.BorderSage)
+                                color = colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, colorScheme.outline)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
-                                    Text(scanEntity.rollNumber.ifBlank { "Roll?" }, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    Icon(Icons.Rounded.Edit, null, modifier = Modifier.size(13.dp))
+                                    Text(scanEntity.rollNumber.ifBlank { "Roll?" }, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurface)
+                                    Icon(Icons.Rounded.Edit, null, modifier = Modifier.size(13.dp), tint = colorScheme.onSurfaceVariant)
                                 }
                             }
-                            StatusPill("Set ${scanEntity.detectedSetCode}", ScanColors.SetPurpleSoft, ScanColors.SetPurple)
-                            StatusPill("${GradingEngine.formatScore(scanEntity.percentage)}% • ${scanEntity.letterGrade}", ScanColors.PassGreenSoft, ScanColors.PassGreen)
+                            StatusPill("Set ${scanEntity.detectedSetCode}", palette.purpleBg, palette.purpleFg)
+                            StatusPill("${GradingEngine.formatScore(scanEntity.percentage)}% • ${scanEntity.letterGrade}", palette.passBg, palette.passFg)
                             if (onSaveDraft != null) {
-                                StatusPill("Not saved", ScanColors.AmberWarnSoft, ScanColors.AmberWarn, icon = Icons.Rounded.Schedule)
+                                StatusPill("Not saved", palette.amberBg, palette.amberFg, icon = Icons.Rounded.Schedule)
                             } else {
-                                StatusPill("Saved", ScanColors.EmeraldSoft, ScanColors.EmeraldPrimary, icon = Icons.Rounded.CheckCircle)
+                                StatusPill("Saved", colorScheme.primaryContainer, colorScheme.onPrimaryContainer, icon = Icons.Rounded.CheckCircle)
                             }
                         }
                     }
@@ -275,12 +280,12 @@ fun ScanResultScreen(
                             .padding(vertical = 14.dp),
                         horizontalArrangement = Arrangement.SpaceEvenly
                     ) {
-                        SummaryStat(scanEntity.correctCount.toString(), "Correct", ScanColors.PassGreen)
-                        SummaryStat(scanEntity.wrongCount.toString(), "Wrong", ScanColors.WrongRed)
+                        SummaryStat(scanEntity.correctCount.toString(), "Correct", palette.passFg)
+                        SummaryStat(scanEntity.wrongCount.toString(), "Wrong", palette.redFg)
                         if (scanEntity.multiMarkedCount > 0) {
-                            SummaryStat(scanEntity.multiMarkedCount.toString(), "Multi (Wrong)", ScanColors.AmberWarn)
+                            SummaryStat(scanEntity.multiMarkedCount.toString(), "Multi (Wrong)", palette.amberFg)
                         }
-                        SummaryStat(scanEntity.skippedCount.toString(), "Skipped", ScanColors.MutedText)
+                        SummaryStat(scanEntity.skippedCount.toString(), "Skipped", colorScheme.onSurfaceVariant)
                     }
                 }
             }
@@ -296,11 +301,11 @@ fun ScanResultScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Scanned Sheet", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                                Text("Scanned Sheet", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colorScheme.onSurface)
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    LegendDot("Correct", ScanColors.PassGreen)
-                                    LegendDot("Wrong", ScanColors.WrongRed)
-                                    LegendDot("Multi/Doubt", ScanColors.AmberWarn)
+                                    LegendDot("Correct", palette.passFg)
+                                    LegendDot("Wrong", palette.redFg)
+                                    LegendDot("Multi/Doubt", palette.amberFg)
                                 }
                             }
                             Spacer(Modifier.height(10.dp))
@@ -309,7 +314,7 @@ fun ScanResultScreen(
                                     .fillMaxWidth()
                                     .aspectRatio(layout.sheetAspectWOverH)
                                     .clip(RoundedCornerShape(10.dp))
-                                    .border(1.dp, ScanColors.BorderSage, RoundedCornerShape(10.dp))
+                                    .border(1.dp, colorScheme.outline, RoundedCornerShape(10.dp))
                             ) {
                                 Image(
                                     bitmap = activeWarpedBmp.asImageBitmap(),
@@ -365,7 +370,7 @@ fun ScanResultScreen(
 
             // Tap-to-Correct Bubble Grid
             item {
-                Text("Tap any bubble to manually correct answers", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = ScanColors.InkText)
+                Text("Tap any bubble to manually correct answers", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colorScheme.onBackground)
             }
             items(exam.questionCount, key = { it + 1 }) { idx ->
                 val qNum = idx + 1
@@ -374,7 +379,8 @@ fun ScanResultScreen(
                 val isDoubt = qNum in doubtfulSet
 
                 ScanCard(
-                    containerColor = if (isDoubt) ScanColors.AmberWarnSoft else ScanColors.CardWhite
+                    containerColor = if (isDoubt) palette.amberBg else colorScheme.surface,
+                    borderColor = if (isDoubt) palette.amberBorder else colorScheme.outline
                 ) {
                     Row(
                         modifier = Modifier
@@ -384,12 +390,12 @@ fun ScanResultScreen(
                     ) {
                         val isMulti = marked.size > 1
                         Column(modifier = Modifier.width(66.dp)) {
-                            Text("Q$qNum", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                            Text("Q$qNum", fontWeight = FontWeight.Bold, fontSize = 14.sp, color = colorScheme.onSurface)
                             if (correct != null) {
-                                Text("Key: ${'A' + correct}", fontSize = 11.sp, color = ScanColors.MutedText)
+                                Text("Key: ${'A' + correct}", fontSize = 11.sp, color = colorScheme.onSurfaceVariant)
                             }
                             if (isMulti) {
-                                Text("MULTI • Wrong", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = ScanColors.WrongRed)
+                                Text("MULTI • Wrong", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = palette.redFg)
                             }
                         }
                         Row(
@@ -401,16 +407,21 @@ fun ScanResultScreen(
                                 val isKey = correct == opt
                                 val bg = when {
                                     isMulti && isMarked -> ScanColors.WrongRed
-                                    isMarked && isKey -> ScanColors.PassGreen
+                                    isMarked && isKey -> ScanColors.PassGreenText
                                     isMarked && correct != null -> ScanColors.WrongRed
-                                    isMarked -> ScanColors.EmeraldPrimary
+                                    isMarked -> colorScheme.primary
                                     else -> Color.Transparent
                                 }
                                 val borderClr = when {
-                                    isKey && isMulti -> ScanColors.PassGreen
+                                    isKey && isMulti -> palette.passFg
                                     bg != Color.Transparent -> bg
-                                    isKey -> ScanColors.PassGreen
-                                    else -> ScanColors.BorderSage
+                                    isKey -> palette.passFg
+                                    else -> colorScheme.outline
+                                }
+                                val textClr = when {
+                                    bg == colorScheme.primary -> colorScheme.onPrimary
+                                    bg != Color.Transparent -> Color.White
+                                    else -> colorScheme.onSurface
                                 }
                                 Box(
                                     modifier = Modifier
@@ -431,7 +442,7 @@ fun ScanResultScreen(
                                 ) {
                                     Text(
                                         text = ('A' + opt).toString(),
-                                        color = if (bg != Color.Transparent) Color.White else ScanColors.InkText,
+                                        color = textClr,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 13.sp
                                     )
@@ -445,8 +456,8 @@ fun ScanResultScreen(
 
         // Bottom Buttons Bar cleanly padded above system nav bar
         Surface(
-            color = Color.White,
-            border = BorderStroke(1.dp, ScanColors.BorderSage)
+            color = colorScheme.surface,
+            border = BorderStroke(1.dp, colorScheme.outline)
         ) {
             Column(
                 modifier = Modifier
@@ -458,30 +469,30 @@ fun ScanResultScreen(
                 if (onSaveDraft != null) {
                     Button(
                         onClick = onSaveDraft,
-                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = ScanColors.EmeraldPrimary,
-                            contentColor = Color.White
+                            containerColor = colorScheme.primary,
+                            contentColor = colorScheme.onPrimary
                         )
                     ) {
-                        Icon(Icons.Rounded.BookmarkAdded, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.BookmarkAdded, null, tint = colorScheme.onPrimary, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Save result", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("Save result", color = colorScheme.onPrimary, fontWeight = FontWeight.Bold)
                     }
                 } else if (onDownloadPdf != null) {
                     Button(
                         onClick = onDownloadPdf,
-                        modifier = Modifier.fillMaxWidth().height(46.dp),
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = ScanColors.EmeraldPrimary,
-                            contentColor = Color.White
+                            containerColor = colorScheme.primary,
+                            contentColor = colorScheme.onPrimary
                         )
                     ) {
-                        Icon(Icons.Rounded.PictureAsPdf, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.PictureAsPdf, null, tint = colorScheme.onPrimary, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Download Result PDF", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text("Download Result PDF", color = colorScheme.onPrimary, fontWeight = FontWeight.Bold)
                     }
                 }
                 Row(
@@ -490,20 +501,20 @@ fun ScanResultScreen(
                 ) {
                     OutlinedButton(
                         onClick = onRescan,
-                        modifier = Modifier.weight(1f).height(46.dp),
+                        modifier = Modifier.weight(1f).height(48.dp),
                         shape = RoundedCornerShape(14.dp),
-                        border = BorderStroke(1.dp, ScanColors.BorderSage)
+                        border = BorderStroke(1.dp, colorScheme.outline)
                     ) {
-                        Icon(Icons.Rounded.Refresh, null, tint = ScanColors.InkText, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Rounded.Refresh, null, tint = colorScheme.onSurface, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(6.dp))
-                        Text("Rescan sheet", color = ScanColors.InkText, fontWeight = FontWeight.SemiBold)
+                        Text("Rescan sheet", color = colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
                     }
                     Button(
                         onClick = onNextStudent,
-                        modifier = Modifier.weight(1f).height(46.dp),
+                        modifier = Modifier.weight(1f).height(48.dp),
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = ScanColors.PassGreen,
+                            containerColor = ScanColors.PassGreenText,
                             contentColor = Color.White
                         )
                     ) {
@@ -556,10 +567,10 @@ fun ScanResultScreen(
                         showRollEditDialog = false
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = ScanColors.EmeraldPrimary,
-                        contentColor = Color.White
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary
                     )
-                ) { Text("Update", color = Color.White, fontWeight = FontWeight.Bold) }
+                ) { Text("Update", color = colorScheme.onPrimary, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
                 TextButton(onClick = { showRollEditDialog = false }) { Text("Cancel") }
@@ -572,7 +583,7 @@ fun ScanResultScreen(
 private fun SummaryStat(value: String, label: String, color: Color) {
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Text(value, fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = color)
-        Text(label, fontSize = 12.5.sp, color = ScanColors.MutedText)
+        Text(label, fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
@@ -580,6 +591,6 @@ private fun SummaryStat(value: String, label: String, color: Color) {
 private fun LegendDot(label: String, color: Color) {
     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
         Box(modifier = Modifier.size(9.dp).clip(RoundedCornerShape(3.dp)).background(color))
-        Text(label, fontSize = 11.5.sp, color = ScanColors.MutedText)
+        Text(label, fontSize = 11.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }

@@ -32,14 +32,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.freeomr.scanscore.data.local.WorkspaceEntity
-import com.freeomr.scanscore.ui.theme.ScanColors
+import com.freeomr.scanscore.ui.theme.ScanTheme
 
 @Composable
 fun ScanCard(
     modifier: Modifier = Modifier,
     onClick: (() -> Unit)? = null,
-    containerColor: Color = ScanColors.CardWhite,
-    borderColor: Color = ScanColors.BorderSage,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+    borderColor: Color = MaterialTheme.colorScheme.outline,
     content: @Composable () -> Unit
 ) {
     Card(
@@ -104,13 +104,15 @@ fun WorkspaceSwitcherPill(
     val org = workspaces.firstOrNull { it.isOrganisation }
     if (personal == null && org == null) return
 
+    val colorScheme = MaterialTheme.colorScheme
+    val palette = ScanTheme.colors
     Surface(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp),
         shape = RoundedCornerShape(50),
-        color = Color(0xFFE6ECE8),
-        border = BorderStroke(1.dp, ScanColors.BorderSage)
+        color = palette.segmentTrack,
+        border = BorderStroke(1.dp, colorScheme.outline)
     ) {
         Row(
             modifier = Modifier.padding(4.dp),
@@ -143,17 +145,18 @@ private fun WorkspaceSegment(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(50))
-            .background(if (selected) ScanColors.EmeraldPrimary else Color.Transparent)
+            .background(if (selected) colorScheme.primary else Color.Transparent)
             .clickable(onClick = onClick)
             .padding(vertical = 8.dp, horizontal = 12.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
             text = label,
-            color = if (selected) Color.White else ScanColors.InkText,
+            color = if (selected) colorScheme.onPrimary else colorScheme.onSurface,
             fontSize = 13.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
@@ -192,12 +195,12 @@ fun MetricTile(
                     text = value,
                     fontSize = 19.sp,
                     fontWeight = FontWeight.Bold,
-                    color = ScanColors.InkText
+                    color = MaterialTheme.colorScheme.onSurface
                 )
                 Text(
                     text = "$title • $subtitle",
                     fontSize = 12.sp,
-                    color = ScanColors.MutedText,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -221,17 +224,18 @@ fun EmptyStateBox(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
+        val colorScheme = MaterialTheme.colorScheme
         Box(
             modifier = Modifier
                 .size(64.dp)
                 .clip(CircleShape)
-                .background(ScanColors.EmeraldSoft),
+                .background(colorScheme.primaryContainer),
             contentAlignment = Alignment.Center
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = null,
-                tint = ScanColors.EmeraldPrimary,
+                tint = colorScheme.primary,
                 modifier = Modifier.size(32.dp)
             )
         }
@@ -239,13 +243,13 @@ fun EmptyStateBox(
         Text(
             text = title,
             style = MaterialTheme.typography.titleMedium,
-            color = ScanColors.InkText
+            color = colorScheme.onBackground
         )
         Spacer(Modifier.height(6.dp))
         Text(
             text = description,
             style = MaterialTheme.typography.bodyMedium,
-            color = ScanColors.MutedText
+            color = colorScheme.onSurfaceVariant
         )
         if (actionButton != null) {
             Spacer(Modifier.height(16.dp))

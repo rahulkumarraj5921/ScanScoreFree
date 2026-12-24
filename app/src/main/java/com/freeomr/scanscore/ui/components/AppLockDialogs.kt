@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.LockReset
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -60,6 +61,7 @@ import com.freeomr.scanscore.data.security.AppLockConfig
 import com.freeomr.scanscore.data.security.BiometricHelper
 import com.freeomr.scanscore.data.security.PinVerifyResult
 import com.freeomr.scanscore.ui.theme.ScanColors
+import com.freeomr.scanscore.ui.theme.ScanTheme
 import kotlinx.coroutines.delay
 
 @Composable
@@ -115,6 +117,7 @@ fun SetupOrChangePinDialog(
         }
     }
 
+    val colorScheme = MaterialTheme.colorScheme
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -124,7 +127,8 @@ fun SetupOrChangePinDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp),
             shape = RoundedCornerShape(24.dp),
-            color = ScanColors.CardWhite,
+            color = colorScheme.surface,
+            border = BorderStroke(1.dp, colorScheme.outline),
             shadowElevation = 12.dp
         ) {
             Column(
@@ -140,11 +144,11 @@ fun SetupOrChangePinDialog(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Surface(shape = CircleShape, color = ScanColors.EmeraldSoft) {
+                        Surface(shape = CircleShape, color = colorScheme.primaryContainer) {
                             Icon(
                                 Icons.Rounded.Shield,
                                 contentDescription = null,
-                                tint = ScanColors.EmeraldPrimary,
+                                tint = colorScheme.primary,
                                 modifier = Modifier.padding(8.dp).size(20.dp)
                             )
                         }
@@ -153,17 +157,17 @@ fun SetupOrChangePinDialog(
                                 text = titleOverride ?: if (isChangingExisting) "Change Teacher PIN" else "Set Teacher & Key PIN",
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 16.sp,
-                                color = ScanColors.InkText
+                                color = colorScheme.onSurface
                             )
                             Text(
                                 text = if (step == 1) "Step 1 of 2 • Choose 4–6 digits" else "Step 2 of 2 • Confirm your PIN",
                                 fontSize = 12.sp,
-                                color = ScanColors.MutedText
+                                color = colorScheme.onSurfaceVariant
                             )
                         }
                     }
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close")
+                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = colorScheme.onSurfaceVariant)
                     }
                 }
 
@@ -180,7 +184,7 @@ fun SetupOrChangePinDialog(
                         text = errorMsg!!,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Medium,
-                        color = ScanColors.WrongRed,
+                        color = colorScheme.error,
                         textAlign = TextAlign.Center
                     )
                 } else {
@@ -189,7 +193,7 @@ fun SetupOrChangePinDialog(
                         text = if (step == 1) "Protects Answer Keys, Exam Edits & Backups offline"
                         else "Enter the same ${firstPin.length}-digit PIN again",
                         fontSize = 12.sp,
-                        color = ScanColors.MutedText,
+                        color = colorScheme.onSurfaceVariant,
                         textAlign = TextAlign.Center
                     )
                 }
@@ -214,7 +218,7 @@ fun SetupOrChangePinDialog(
                             errorMsg = null
                         }
                     ) {
-                        Text("Start Over", color = ScanColors.MutedText, fontSize = 13.sp)
+                        Text("Start Over", color = colorScheme.onSurfaceVariant, fontSize = 13.sp)
                     }
                 }
             }
@@ -234,6 +238,7 @@ fun PinUnlockDialog(
     onLaunchingExternalAuth: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
@@ -243,7 +248,8 @@ fun PinUnlockDialog(
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp),
             shape = RoundedCornerShape(24.dp),
-            color = ScanColors.CardWhite,
+            color = colorScheme.surface,
+            border = BorderStroke(1.dp, colorScheme.outline),
             shadowElevation = 14.dp
         ) {
             LockChallengeContent(
@@ -288,12 +294,14 @@ fun FullAppLockOverlay(
             .systemBarsPadding(),
         contentAlignment = Alignment.Center
     ) {
+        val colorScheme = MaterialTheme.colorScheme
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 20.dp),
             shape = RoundedCornerShape(26.dp),
-            color = ScanColors.CardWhite,
+            color = colorScheme.surface,
+            border = BorderStroke(1.dp, colorScheme.outline),
             shadowElevation = 16.dp
         ) {
             LockChallengeContent(
@@ -419,6 +427,7 @@ private fun LockChallengeContent(
         }
     }
 
+    val colorScheme = MaterialTheme.colorScheme
     Column(
         modifier = Modifier.padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally
@@ -433,11 +442,11 @@ private fun LockChallengeContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Surface(shape = CircleShape, color = ScanColors.EmeraldSoft) {
+                Surface(shape = CircleShape, color = colorScheme.primaryContainer) {
                     Icon(
                         Icons.Rounded.Lock,
                         contentDescription = null,
-                        tint = ScanColors.EmeraldPrimary,
+                        tint = colorScheme.primary,
                         modifier = Modifier.padding(9.dp).size(20.dp)
                     )
                 }
@@ -446,18 +455,18 @@ private fun LockChallengeContent(
                         text = title,
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp,
-                        color = if (darkSurface) Color.White else ScanColors.InkText
+                        color = if (darkSurface) Color.White else colorScheme.onSurface
                     )
                     Text(
                         text = subtitle,
                         fontSize = 12.sp,
-                        color = ScanColors.MutedText
+                        color = colorScheme.onSurfaceVariant
                     )
                 }
             }
             if (showCloseButton) {
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Cancel")
+                    Icon(Icons.Rounded.Close, contentDescription = "Cancel", tint = colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -482,7 +491,7 @@ private fun LockChallengeContent(
                     text = "PIN locked for ${lockoutSeconds}s after 5 wrong tries",
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = ScanColors.WrongRed,
+                    color = colorScheme.error,
                     textAlign = TextAlign.Center
                 )
             }
@@ -491,7 +500,7 @@ private fun LockChallengeContent(
                     text = errorMsg!!,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Medium,
-                    color = ScanColors.WrongRed,
+                    color = colorScheme.error,
                     textAlign = TextAlign.Center
                 )
             }
@@ -499,7 +508,7 @@ private fun LockChallengeContent(
                 Text(
                     text = "Tap PIN digits then press Check (✓) to unlock",
                     fontSize = 12.sp,
-                    color = ScanColors.MutedText,
+                    color = colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
                 )
             }
@@ -525,11 +534,11 @@ private fun LockChallengeContent(
             OutlinedButton(
                 onClick = { launchBiometric() },
                 shape = RoundedCornerShape(12.dp),
-                border = BorderStroke(1.dp, ScanColors.EmeraldPrimary.copy(alpha = 0.35f))
+                border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.45f))
             ) {
-                Icon(Icons.Rounded.Fingerprint, null, tint = ScanColors.EmeraldPrimary, modifier = Modifier.size(18.dp))
+                Icon(Icons.Rounded.Fingerprint, null, tint = colorScheme.primary, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Unlock with Fingerprint / Face", fontSize = 13.sp, color = ScanColors.EmeraldPrimary, fontWeight = FontWeight.SemiBold)
+                Text("Unlock with Fingerprint / Face", fontSize = 13.sp, color = colorScheme.primary, fontWeight = FontWeight.SemiBold)
             }
         }
 
@@ -548,16 +557,16 @@ private fun LockChallengeContent(
                     }
                 }
             ) {
-                Icon(Icons.Rounded.LockReset, null, tint = ScanColors.MutedText, modifier = Modifier.size(16.dp))
+                Icon(Icons.Rounded.LockReset, null, tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
                 Spacer(Modifier.width(5.dp))
-                Text("Forgot PIN? Verify Phone Lock", fontSize = 12.sp, color = ScanColors.MutedText)
+                Text("Forgot PIN? Verify Phone Lock", fontSize = 12.sp, color = colorScheme.onSurfaceVariant)
             }
         } else {
             Spacer(Modifier.height(4.dp))
             Text(
                 text = "Set a phone screen lock in Android Settings to enable Forgot-PIN reset.",
                 fontSize = 11.sp,
-                color = ScanColors.MutedText,
+                color = colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center
             )
         }
@@ -569,10 +578,11 @@ private fun PinDotsRow(
     pinLength: Int,
     onBackspace: () -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Surface(
         shape = RoundedCornerShape(16.dp),
-        color = ScanColors.SoftSurface,
-        border = BorderStroke(1.dp, ScanColors.BorderSage),
+        color = colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, colorScheme.outline),
         modifier = Modifier.fillMaxWidth()
     ) {
         Row(
@@ -592,7 +602,7 @@ private fun PinDotsRow(
                         modifier = Modifier
                             .size(13.dp)
                             .clip(CircleShape)
-                            .background(if (filled) ScanColors.EmeraldPrimary else ScanColors.BorderSage)
+                            .background(if (filled) colorScheme.primary else colorScheme.outline)
                     )
                 }
             }
@@ -604,7 +614,7 @@ private fun PinDotsRow(
                 Icon(
                     Icons.AutoMirrored.Rounded.Backspace,
                     contentDescription = "Backspace",
-                    tint = if (pinLength > 0) ScanColors.InkText else ScanColors.BorderSage,
+                    tint = if (pinLength > 0) colorScheme.onSurface else colorScheme.outline,
                     modifier = Modifier.size(20.dp)
                 )
             }
@@ -642,6 +652,8 @@ private fun PinKeypadGrid(
             horizontalArrangement = Arrangement.spacedBy(18.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            val colorScheme = MaterialTheme.colorScheme
+            val palette = ScanTheme.colors
             if (biometricAvailable) {
                 Surface(
                     modifier = Modifier
@@ -649,14 +661,14 @@ private fun PinKeypadGrid(
                         .clip(CircleShape)
                         .clickable { onBiometric() },
                     shape = CircleShape,
-                    color = ScanColors.EmeraldSoft,
-                    border = BorderStroke(1.dp, ScanColors.EmeraldPrimary.copy(alpha = 0.25f))
+                    color = colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.25f))
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             Icons.Rounded.Fingerprint,
                             contentDescription = "Use Biometric",
-                            tint = ScanColors.EmeraldPrimary,
+                            tint = colorScheme.primary,
                             modifier = Modifier.size(26.dp)
                         )
                     }
@@ -673,13 +685,13 @@ private fun PinKeypadGrid(
                     .clip(CircleShape)
                     .clickable(enabled = canSubmit) { onSubmit() },
                 shape = CircleShape,
-                color = if (canSubmit) ScanColors.EmeraldPrimary else Color(0xFFE5ECE8)
+                color = if (canSubmit) colorScheme.primary else palette.segmentTrack
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         Icons.Rounded.Check,
                         contentDescription = "Confirm PIN",
-                        tint = if (canSubmit) Color.White else ScanColors.MutedText,
+                        tint = if (canSubmit) colorScheme.onPrimary else colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(26.dp)
                     )
                 }
@@ -693,21 +705,22 @@ private fun DigitCircleKey(
     label: String,
     onClick: () -> Unit
 ) {
+    val colorScheme = MaterialTheme.colorScheme
     Surface(
         modifier = Modifier
             .size(62.dp)
             .clip(CircleShape)
             .clickable { onClick() },
         shape = CircleShape,
-        color = ScanColors.SoftSurface,
-        border = BorderStroke(1.dp, ScanColors.BorderSage)
+        color = colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, colorScheme.outline)
     ) {
         Box(contentAlignment = Alignment.Center) {
             Text(
                 text = label,
                 fontSize = 22.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = ScanColors.InkText
+                color = colorScheme.onSurface
             )
         }
     }

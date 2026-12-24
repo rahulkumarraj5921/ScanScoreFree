@@ -42,6 +42,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -73,7 +74,7 @@ import com.freeomr.scanscore.domain.model.RosterParseResult
 import com.freeomr.scanscore.domain.model.StudentRosterParser
 import com.freeomr.scanscore.ui.components.ScanCard
 import com.freeomr.scanscore.ui.components.StatusPill
-import com.freeomr.scanscore.ui.theme.ScanColors
+import com.freeomr.scanscore.ui.theme.ScanTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -155,10 +156,12 @@ fun StudentsScreen(
         }
     }
 
+    val colorScheme = MaterialTheme.colorScheme
+    val palette = ScanTheme.colors
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .background(ScanColors.SageBackground)
+            .background(colorScheme.background)
     ) {
         // Header
         Row(
@@ -168,36 +171,36 @@ fun StudentsScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
-                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colorScheme.onBackground)
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     "Class & Student Roll List",
                     fontSize = 19.sp,
                     fontWeight = FontWeight.Bold,
-                    color = ScanColors.InkText,
+                    color = colorScheme.onBackground,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     "${classes.size} classes • $totalWorkspaceStudents students saved offline",
                     fontSize = 12.sp,
-                    color = ScanColors.MutedText
+                    color = colorScheme.onSurfaceVariant
                 )
             }
             Surface(
                 onClick = { showCreateClassDialog = true },
                 shape = RoundedCornerShape(12.dp),
-                color = ScanColors.EmeraldSoft,
-                border = BorderStroke(1.dp, ScanColors.EmeraldPrimary.copy(alpha = 0.25f))
+                color = colorScheme.primaryContainer,
+                border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.25f))
             ) {
                 Row(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Icon(Icons.Rounded.Add, null, tint = ScanColors.EmeraldPrimary, modifier = Modifier.size(16.dp))
-                    Text("Class", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = ScanColors.EmeraldPrimary)
+                    Icon(Icons.Rounded.Add, null, tint = colorScheme.primary, modifier = Modifier.size(16.dp))
+                    Text("Class", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.primary)
                 }
             }
         }
@@ -226,8 +229,8 @@ fun StudentsScreen(
                             )
                         },
                         colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = ScanColors.EmeraldPrimary,
-                            selectedLabelColor = Color.White
+                            selectedContainerColor = colorScheme.primary,
+                            selectedLabelColor = colorScheme.onPrimary
                         )
                     )
                 }
@@ -241,31 +244,31 @@ fun StudentsScreen(
         ) {
             if (selectedClass == null) {
                 item {
-                    ScanCard(containerColor = ScanColors.CardWhite) {
+                    ScanCard {
                         Column(
                             modifier = Modifier.padding(20.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(Icons.Rounded.Groups, null, tint = ScanColors.EmeraldPrimary, modifier = Modifier.size(44.dp))
-                            Text("Create a Class / Batch First", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                            Icon(Icons.Rounded.Groups, null, tint = colorScheme.primary, modifier = Modifier.size(44.dp))
+                            Text("Create a Class / Batch First", fontWeight = FontWeight.Bold, fontSize = 16.sp, color = colorScheme.onSurface)
                             Text(
                                 "Add a Class (for example: Class 10, NEET Batch A, or General) and upload Roll No + Student Name via CSV or Copy-Paste. OMR scans automatically attach student names & generate ordered PDF lists.",
                                 fontSize = 13.sp,
-                                color = ScanColors.MutedText
+                                color = colorScheme.onSurfaceVariant
                             )
                             Button(
                                 onClick = { showCreateClassDialog = true },
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(12.dp),
                                 colors = ButtonDefaults.buttonColors(
-                                    containerColor = ScanColors.EmeraldPrimary,
-                                    contentColor = Color.White
+                                    containerColor = colorScheme.primary,
+                                    contentColor = colorScheme.onPrimary
                                 )
                             ) {
-                                Icon(Icons.Rounded.Add, null, tint = Color.White, modifier = Modifier.size(18.dp))
+                                Icon(Icons.Rounded.Add, null, tint = colorScheme.onPrimary, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text("Create First Class / Batch", color = Color.White, fontWeight = FontWeight.SemiBold)
+                                Text("Create First Class / Batch", color = colorScheme.onPrimary, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
@@ -273,7 +276,7 @@ fun StudentsScreen(
             } else {
                 // Selected Class Info & Quick Edit/Delete Header
                 item {
-                    ScanCard(containerColor = ScanColors.EmeraldSoft) {
+                    ScanCard(containerColor = colorScheme.primaryContainer) {
                         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -285,7 +288,7 @@ fun StudentsScreen(
                                         selectedClass.name,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 16.sp,
-                                        color = ScanColors.EmeraldDark
+                                        color = colorScheme.onPrimaryContainer
                                     )
                                     val subParts = listOfNotNull(
                                         selectedClass.section.takeIf { it.isNotBlank() }?.let { "Section $it" },
@@ -295,7 +298,7 @@ fun StudentsScreen(
                                         if (subParts.isNotEmpty()) subParts.joinToString(" • ")
                                         else "Match this name in Exam → Class / Batch for auto student naming",
                                         fontSize = 12.sp,
-                                        color = ScanColors.EmeraldPrimary
+                                        color = colorScheme.primary
                                     )
                                 }
                                 Row {
@@ -303,13 +306,13 @@ fun StudentsScreen(
                                         onClick = { editingClass = selectedClass },
                                         modifier = Modifier.size(34.dp)
                                     ) {
-                                        Icon(Icons.Rounded.Edit, contentDescription = "Rename Class", tint = ScanColors.EmeraldDark, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Rounded.Edit, contentDescription = "Rename Class", tint = colorScheme.onPrimaryContainer, modifier = Modifier.size(18.dp))
                                     }
                                     IconButton(
                                         onClick = { pendingDeleteClass = selectedClass },
                                         modifier = Modifier.size(34.dp)
                                     ) {
-                                        Icon(Icons.Rounded.Delete, contentDescription = "Delete Class", tint = ScanColors.WrongRed, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Rounded.Delete, contentDescription = "Delete Class", tint = palette.redFg, modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }
@@ -321,12 +324,12 @@ fun StudentsScreen(
                                     modifier = Modifier.weight(1f),
                                     shape = RoundedCornerShape(11.dp),
                                     colors = ButtonDefaults.buttonColors(
-                                        containerColor = ScanColors.EmeraldPrimary,
-                                        contentColor = Color.White
+                                        containerColor = colorScheme.primary,
+                                        contentColor = colorScheme.onPrimary
                                     ),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp)
                                 ) {
-                                    Icon(Icons.Rounded.PersonAdd, null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                    Icon(Icons.Rounded.PersonAdd, null, tint = colorScheme.onPrimary, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(5.dp))
                                     Text("Add Student", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
@@ -340,9 +343,9 @@ fun StudentsScreen(
                                     shape = RoundedCornerShape(11.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp)
                                 ) {
-                                    Icon(Icons.Rounded.UploadFile, null, modifier = Modifier.size(16.dp), tint = ScanColors.EmeraldPrimary)
+                                    Icon(Icons.Rounded.UploadFile, null, modifier = Modifier.size(16.dp), tint = colorScheme.primary)
                                     Spacer(Modifier.width(5.dp))
-                                    Text("Upload CSV", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = ScanColors.EmeraldPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Upload CSV", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.primary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
 
@@ -353,9 +356,9 @@ fun StudentsScreen(
                                     shape = RoundedCornerShape(11.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp)
                                 ) {
-                                    Icon(Icons.Rounded.ContentPaste, null, modifier = Modifier.size(16.dp), tint = ScanColors.InkText)
+                                    Icon(Icons.Rounded.ContentPaste, null, modifier = Modifier.size(16.dp), tint = colorScheme.onPrimaryContainer)
                                     Spacer(Modifier.width(5.dp))
-                                    Text("Paste List", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = ScanColors.InkText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Paste List", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onPrimaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                                 OutlinedButton(
                                     onClick = onDownloadSampleCsv,
@@ -363,9 +366,9 @@ fun StudentsScreen(
                                     shape = RoundedCornerShape(11.dp),
                                     contentPadding = PaddingValues(horizontal = 10.dp, vertical = 9.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Download, null, modifier = Modifier.size(16.dp), tint = ScanColors.InkText)
+                                    Icon(Icons.Rounded.Download, null, modifier = Modifier.size(16.dp), tint = colorScheme.onPrimaryContainer)
                                     Spacer(Modifier.width(5.dp))
-                                    Text("Sample CSV", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = ScanColors.InkText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Sample CSV", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onPrimaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 }
                             }
                         }
@@ -382,10 +385,10 @@ fun StudentsScreen(
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = Color.White,
-                            unfocusedContainerColor = Color.White,
-                            focusedBorderColor = ScanColors.EmeraldPrimary,
-                            unfocusedBorderColor = ScanColors.BorderSage
+                            focusedContainerColor = colorScheme.surface,
+                            unfocusedContainerColor = colorScheme.surface,
+                            focusedBorderColor = colorScheme.primary,
+                            unfocusedBorderColor = colorScheme.outline
                         ),
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -404,12 +407,12 @@ fun StudentsScreen(
                                     else "No students in ${selectedClass.name} yet",
                                     fontWeight = FontWeight.SemiBold,
                                     fontSize = 14.5.sp,
-                                    color = ScanColors.InkText
+                                    color = colorScheme.onSurface
                                 )
                                 Text(
                                     "Use Add Student, Upload CSV, or Paste List above. Once saved, OMR scans automatically match Roll Numbers & fill names in PDFs.",
                                     fontSize = 12.5.sp,
-                                    color = ScanColors.MutedText
+                                    color = colorScheme.onSurfaceVariant
                                 )
                             }
                         }
@@ -425,8 +428,8 @@ fun StudentsScreen(
                             ) {
                                 StatusPill(
                                     text = student.rollNumber.ifBlank { "-" },
-                                    backgroundColor = ScanColors.EmeraldSoft,
-                                    textColor = ScanColors.EmeraldDark
+                                    backgroundColor = colorScheme.primaryContainer,
+                                    textColor = colorScheme.onPrimaryContainer
                                 )
                                 Spacer(Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -434,7 +437,7 @@ fun StudentsScreen(
                                         student.name,
                                         fontWeight = FontWeight.Bold,
                                         fontSize = 14.5.sp,
-                                        color = ScanColors.InkText,
+                                        color = colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -442,7 +445,7 @@ fun StudentsScreen(
                                         Text(
                                             student.parentPhone,
                                             fontSize = 12.sp,
-                                            color = ScanColors.MutedText
+                                            color = colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -450,13 +453,13 @@ fun StudentsScreen(
                                     onClick = { editingStudent = student },
                                     modifier = Modifier.size(34.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit Student", tint = ScanColors.MutedText, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.Edit, contentDescription = "Edit Student", tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                                 }
                                 IconButton(
                                     onClick = { onDeleteStudent(student) },
                                     modifier = Modifier.size(34.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete Student", tint = ScanColors.WrongRed, modifier = Modifier.size(18.dp))
+                                    Icon(Icons.Rounded.Delete, contentDescription = "Delete Student", tint = colorScheme.error, modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
@@ -505,7 +508,7 @@ fun StudentsScreen(
                             modifier = Modifier.weight(1f)
                         )
                     }
-                    errorMsg?.let { Text(it, color = ScanColors.WrongRed, fontSize = 12.sp) }
+                    errorMsg?.let { Text(it, color = colorScheme.error, fontSize = 12.sp) }
                 }
             },
             confirmButton = {
@@ -521,8 +524,11 @@ fun StudentsScreen(
                             editingClass = null
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
-                ) { Text("Save", color = Color.White) }
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary
+                    )
+                ) { Text("Save", color = colorScheme.onPrimary) }
             },
             dismissButton = {
                 TextButton(onClick = {
@@ -572,7 +578,7 @@ fun StudentsScreen(
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
-                    errorMsg?.let { Text(it, color = ScanColors.WrongRed, fontSize = 12.sp) }
+                    errorMsg?.let { Text(it, color = colorScheme.error, fontSize = 12.sp) }
                 }
             },
             confirmButton = {
@@ -588,8 +594,11 @@ fun StudentsScreen(
                             }
                         }
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
-                ) { Text("Save", color = Color.White) }
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary
+                    )
+                ) { Text("Save", color = colorScheme.onPrimary) }
             },
             dismissButton = {
                 TextButton(onClick = {
@@ -614,7 +623,7 @@ fun StudentsScreen(
                     Text(
                         "One student per line (Roll No, Name):",
                         fontSize = 12.5.sp,
-                        color = ScanColors.MutedText
+                        color = colorScheme.onSurfaceVariant
                     )
                     OutlinedTextField(
                         value = rawText,
@@ -630,7 +639,7 @@ fun StudentsScreen(
                                 if (preview.skippedLines > 0) " (${preview.skippedLines} skipped)" else "",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = ScanColors.PassGreen
+                            color = palette.passFg
                         )
                     }
                     Row(
@@ -649,8 +658,11 @@ fun StudentsScreen(
                         onImportStudents(selectedClass.id, preview.rows, replaceExisting)
                         showBulkPasteDialog = false
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
-                ) { Text("Import (${preview.rows.size})", color = Color.White) }
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colorScheme.primary,
+                        contentColor = colorScheme.onPrimary
+                    )
+                ) { Text("Import (${preview.rows.size})", color = colorScheme.onPrimary) }
             },
             dismissButton = {
                 TextButton(onClick = { showBulkPasteDialog = false }) { Text("Cancel") }
@@ -672,20 +684,20 @@ fun StudentsScreen(
                             "Found ${parsed.rows.size} students (${parsed.detectedFormat})." +
                                 if (parsed.skippedLines > 0) " Skipped ${parsed.skippedLines} invalid rows." else "",
                             fontSize = 13.sp,
-                            color = ScanColors.InkText
+                            color = colorScheme.onSurface
                         )
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = ScanColors.SoftSurface,
-                            border = BorderStroke(1.dp, ScanColors.BorderSage)
+                            color = colorScheme.surfaceVariant,
+                            border = BorderStroke(1.dp, colorScheme.outline)
                         ) {
                             Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text("Preview (first rows):", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = ScanColors.MutedText)
+                                Text("Preview (first rows):", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = colorScheme.onSurfaceVariant)
                                 parsed.rows.take(5).forEach { row ->
-                                    Text("${row.rollNumber}  →  ${row.name}", fontSize = 12.5.sp, color = ScanColors.InkText)
+                                    Text("${row.rollNumber}  →  ${row.name}", fontSize = 12.5.sp, color = colorScheme.onSurface)
                                 }
                                 if (parsed.rows.size > 5) {
-                                    Text("... +${parsed.rows.size - 5} more students", fontSize = 11.5.sp, color = ScanColors.MutedText)
+                                    Text("... +${parsed.rows.size - 5} more students", fontSize = 11.5.sp, color = colorScheme.onSurfaceVariant)
                                 }
                             }
                         }
@@ -701,8 +713,11 @@ fun StudentsScreen(
                             onImportStudents(targetClass.id, parsed.rows, replaceExisting)
                             pendingCsvImport = null
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = ScanColors.EmeraldPrimary)
-                    ) { Text("Import ${parsed.rows.size} Students", color = Color.White) }
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colorScheme.primary,
+                            contentColor = colorScheme.onPrimary
+                        )
+                    ) { Text("Import ${parsed.rows.size} Students", color = colorScheme.onPrimary) }
                 },
                 dismissButton = {
                     TextButton(onClick = { pendingCsvImport = null }) { Text("Cancel") }
@@ -719,7 +734,7 @@ fun StudentsScreen(
                 Text(
                     "All saved Roll Numbers & Student Names inside ${clsToDelete.name} will be removed. Already graded OMR Scan Results & PDFs will stay safe.",
                     fontSize = 13.sp,
-                    color = ScanColors.MutedText
+                    color = colorScheme.onSurfaceVariant
                 )
             },
             confirmButton = {
@@ -728,8 +743,11 @@ fun StudentsScreen(
                         onDeleteClass(clsToDelete)
                         pendingDeleteClass = null
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = ScanColors.WrongRed)
-                ) { Text("Delete Class", color = Color.White) }
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = colorScheme.error,
+                        contentColor = colorScheme.onError
+                    )
+                ) { Text("Delete Class", color = colorScheme.onError) }
             },
             dismissButton = {
                 TextButton(onClick = { pendingDeleteClass = null }) { Text("Cancel") }

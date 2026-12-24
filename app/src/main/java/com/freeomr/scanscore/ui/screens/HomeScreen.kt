@@ -60,8 +60,8 @@ import com.freeomr.scanscore.data.local.WorkspaceEntity
 import com.freeomr.scanscore.ui.components.CoachingAvatar
 import com.freeomr.scanscore.ui.components.DeveloperCreditCard
 import com.freeomr.scanscore.ui.components.WhatsAppChannelCard
-import com.freeomr.scanscore.ui.theme.ScanColors
 import com.freeomr.scanscore.ui.theme.ScanSpacing
+import com.freeomr.scanscore.ui.theme.ScanTheme
 import com.freeomr.scanscore.ui.theme.ScanTouchTargets
 
 private data class HomeTileItem(
@@ -92,13 +92,14 @@ fun HomeScreen(
     onQuickScan: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
+    val palette = ScanTheme.colors
     val gridItems = listOf(
-        HomeTileItem("Add Exam", Icons.Rounded.AddCircle, ScanColors.PassGreenText, ScanColors.PassGreenSoft, onAddExam),
-        HomeTileItem("Exams", Icons.Rounded.Description, ScanColors.AmberWarnText, ScanColors.AmberWarnSoft, onOpenExams),
-        HomeTileItem("Print OMR", Icons.Rounded.Print, ScanColors.TilePrintFg, ScanColors.TilePrintBg, onPrintOmr),
-        HomeTileItem("Analytics", Icons.Rounded.BarChart, ScanColors.PassGreenText, ScanColors.TileAnalyticsBg, onOpenAnalytics),
-        HomeTileItem("Manage Org", Icons.Rounded.School, ScanColors.AmberWarnText, ScanColors.TileOrgBg, onManageOrg),
-        HomeTileItem("Scan tips", Icons.Rounded.Lightbulb, ScanColors.TileTipsFg, ScanColors.TileTipsBg, onOpenScanTips)
+        HomeTileItem("Add Exam", Icons.Rounded.AddCircle, palette.passFg, palette.passBg, onAddExam),
+        HomeTileItem("Exams", Icons.Rounded.Description, palette.amberFg, palette.amberBg, onOpenExams),
+        HomeTileItem("Print OMR", Icons.Rounded.Print, palette.tilePrintFg, palette.tilePrintBg, onPrintOmr),
+        HomeTileItem("Analytics", Icons.Rounded.BarChart, palette.passFg, palette.tileAnalyticsBg, onOpenAnalytics),
+        HomeTileItem("Manage Org", Icons.Rounded.School, palette.amberFg, palette.tileOrgBg, onManageOrg),
+        HomeTileItem("Scan tips", Icons.Rounded.Lightbulb, palette.tileTipsFg, palette.tileTipsBg, onOpenScanTips)
     )
 
     LazyColumn(
@@ -114,7 +115,7 @@ fun HomeScreen(
                     .fillMaxWidth()
                     .background(
                         brush = Brush.verticalGradient(
-                            colors = listOf(ScanColors.EmeraldDark, ScanColors.EmeraldPrimary)
+                            colors = listOf(palette.headerStart, palette.headerEnd)
                         ),
                         shape = RoundedCornerShape(bottomStart = 28.dp, bottomEnd = 28.dp)
                     )
@@ -153,7 +154,7 @@ fun HomeScreen(
                                 Icon(
                                     Icons.Rounded.Verified,
                                     contentDescription = null,
-                                    tint = ScanColors.HeaderMintAccent,
+                                    tint = palette.headerMintAccent,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
@@ -220,7 +221,7 @@ fun HomeScreen(
                         Icon(
                             Icons.Rounded.CheckCircle,
                             contentDescription = null,
-                            tint = ScanColors.HeaderMintAccent,
+                            tint = palette.headerMintAccent,
                             modifier = Modifier.size(14.dp)
                         )
                         Text(
@@ -414,8 +415,8 @@ fun HomeScreen(
                     .fillMaxWidth()
                     .padding(horizontal = ScanSpacing.Lg),
                 shape = RoundedCornerShape(18.dp),
-                color = ScanColors.PromoSurface,
-                border = BorderStroke(1.dp, ScanColors.PromoBorder)
+                color = palette.promoSurface,
+                border = BorderStroke(1.dp, palette.promoBorder)
             ) {
                 Row(
                     modifier = Modifier.padding(ScanSpacing.Lg),
@@ -425,20 +426,20 @@ fun HomeScreen(
                         Text(
                             text = "Scan.\nEvaluate.\nSave Time.",
                             style = MaterialTheme.typography.titleLarge,
-                            color = ScanColors.EmeraldDark,
+                            color = palette.promoTitle,
                             lineHeight = 24.sp
                         )
                         Spacer(Modifier.height(ScanSpacing.Sm))
                         Text(
                             text = "${exams.size} exams • $totalScansCount scanned sheets",
                             fontSize = 12.5.sp,
-                            color = ScanColors.EmeraldPrimary,
+                            color = palette.promoSubtitle,
                             fontWeight = FontWeight.Medium
                         )
                         Spacer(Modifier.height(10.dp))
                         Surface(
                             shape = RoundedCornerShape(50),
-                            color = ScanColors.EmeraldPrimary,
+                            color = palette.promoCtaBg,
                             modifier = Modifier
                                 .heightIn(min = 40.dp)
                                 .clickable(onClick = onAddExam)
@@ -448,11 +449,11 @@ fun HomeScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Text("Get Started", color = Color.White, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                                Text("Get Started", color = palette.promoCtaFg, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
                                 Icon(
                                     Icons.AutoMirrored.Rounded.ArrowForward,
                                     contentDescription = null,
-                                    tint = Color.White,
+                                    tint = palette.promoCtaFg,
                                     modifier = Modifier.size(15.dp)
                                 )
                             }
@@ -460,14 +461,14 @@ fun HomeScreen(
                     }
                     Surface(
                         shape = MaterialTheme.shapes.large,
-                        color = ScanColors.EmeraldPrimary,
+                        color = palette.promoCtaBg,
                         modifier = Modifier.size(88.dp)
                     ) {
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 Icons.Rounded.DocumentScanner,
                                 contentDescription = null,
-                                tint = Color.White,
+                                tint = palette.promoCtaFg,
                                 modifier = Modifier.size(46.dp)
                             )
                         }

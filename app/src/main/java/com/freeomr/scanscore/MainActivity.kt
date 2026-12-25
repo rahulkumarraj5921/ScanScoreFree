@@ -106,6 +106,7 @@ import com.freeomr.scanscore.data.export.ReportOptions
 import com.freeomr.scanscore.data.local.AnswerKeyDraftStore
 import com.freeomr.scanscore.data.local.AppThemeMode
 import com.freeomr.scanscore.data.local.ExamEntity
+import com.freeomr.scanscore.data.local.JsonCodec
 import com.freeomr.scanscore.data.local.ThemePreferences
 import com.freeomr.scanscore.data.scanner.HardwareScanCoordinator
 import com.freeomr.scanscore.data.security.BiometricHelper
@@ -743,13 +744,25 @@ fun ScanScoreRootApp(
                     val keyMode = entry.arguments?.getBoolean("keyMode") ?: false
                     val examEntity by vm.observeExam(examId).collectAsStateWithLifecycle(initialValue = null)
                     val savedExamCount by vm.observeScanCount(examId).collectAsStateWithLifecycle(initialValue = 0)
+                    val hasAnswerKey = remember(allAnswerKeys, examId) {
+                        allAnswerKeys.any { it.examId == examId && JsonCodec.fromAnswersJson(it.answersJson).isNotEmpty() }
+                    }
                     examEntity?.let { exam ->
                         ScannerScreen(
                             examEntity = exam,
                             isKeyScanMode = keyMode,
+                            hasAnswerKey = hasAnswerKey,
                             pendingDraft = pendingPreviewScan?.takeIf { it.examId == examId },
                             savedExamCount = savedExamCount,
                             onBack = { safePopBackStack() },
+                            onOpenAnswerKey = {
+                                runProtectedAction(
+                                    title = "Unlock Answer Key",
+                                    subtitle = "Enter Teacher PIN or Biometric to set Answer Key"
+                                ) {
+                                    navController.navigate(Routes.answerKey(examId))
+                                }
+                            },
                             onPreparePreviewScan = { read -> vm.prepareScanPreview(examId, read) },
                             onSaveBatchScan = { read -> vm.saveOmrScan(examId, read) },
                             onCommitPendingScan = { vm.commitPendingPreviewScan() },

@@ -162,9 +162,11 @@ import kotlin.math.roundToInt
 fun ScannerScreen(
     examEntity: ExamEntity,
     isKeyScanMode: Boolean = false,
+    hasAnswerKey: Boolean = true,
     pendingDraft: ScanResultEntity? = null,
     savedExamCount: Int = 0,
     onBack: () -> Unit,
+    onOpenAnswerKey: (() -> Unit)? = null,
     onPreparePreviewScan: suspend (OmrReadResult) -> ScanResultEntity?,
     onSaveBatchScan: suspend (OmrReadResult) -> ScanResultEntity?,
     onCommitPendingScan: suspend () -> ScanResultEntity?,
@@ -216,6 +218,7 @@ fun ScannerScreen(
     var lastAutoCaptureMs by remember { mutableLongStateOf(0L) }
     var lastFocusTapMs by remember { mutableLongStateOf(0L) }
     var stableCornerStreak by remember { mutableIntStateOf(0) }
+    var missedCornerFrames by remember { mutableIntStateOf(0) }
     var scanProblemDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
     var lastScanWasFromGallery by remember { mutableStateOf(false) }
     var showHardwareScannerDialog by rememberSaveable { mutableStateOf(false) }
@@ -292,6 +295,7 @@ fun ScannerScreen(
                 val msg = outcome.errorMessage ?: "Could not detect all 4 black corner marks"
                 statusTip = msg
                 stableCornerStreak = 0
+                missedCornerFrames = 0
                 if (!showErrorDialog) {
                     lastAutoCaptureMs = System.currentTimeMillis()
                 }
@@ -370,7 +374,15 @@ fun ScannerScreen(
     }
 
     fun triggerShutterCapture(fromAutoLock: Boolean = false) {
-        val capture = imageCaptureRef ?: return
+        val capture = imageCaptureRef
+        if (capture == null) {
+            if (!fromAutoLock && !isDisposed.get()) {
+                val msg = "Camera is still starting or unavailable on this device. Wait a moment or import from Gallery."
+                statusTip = msg
+                scanProblemDialog = "Camera Not Ready" to msg
+            }
+            return
+        }
         if (isDisposed.get() || pendingDraft != null || scanProblemDialog != null) return
         if (!captureInFlight.compareAndSet(false, true)) return
         lastScanWasFromGallery = false
@@ -430,6 +442,7 @@ fun ScannerScreen(
                             val err = "Capture error: ${exception.message ?: "Camera busy"}"
                             statusTip = err
                             stableCornerStreak = 0
+                            missedCornerFrames = 0
                             if (!fromAutoLock) {
                                 scanProblemDialog = "Camera Error" to err
                             }
@@ -451,6 +464,7 @@ fun ScannerScreen(
             detectedCorners = emptyList()
             prevCornersForStability = emptyList()
             stableCornerStreak = 0
+            missedCornerFrames = 0
         }
     }
 
@@ -484,6 +498,7 @@ fun ScannerScreen(
                             if (event.action == MotionEvent.ACTION_UP && view.width > 0 && view.height > 0) {
                                 lastFocusTapMs = System.currentTimeMillis()
                                 stableCornerStreak = 0
+                                missedCornerFrames = 0
                                 runCatching {
                                     val pt = meteringPointFactory.createPoint(event.x, event.y)
                                     val action = FocusMeteringAction.Builder(pt, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
@@ -499,155 +514,204 @@ fun ScannerScreen(
                     val cameraProviderFuture = ProcessCameraProvider.getInstance(ctx)
                     cameraProviderFuture.addListener({
                         if (isDisposed.get()) return@addListener
-                        val cameraProvider = runCatching { cameraProviderFuture.get() }.getOrNull() ?: return@addListener
+                        val cameraProvider = try {
+                            cameraProviderFuture.get()
+                        } catch (t: Throwable) {
+                            imageCaptureRef = null
+                            val err = "Could not start camera: ${t.localizedMessage ?: "Camera service unavailable"}"
+                            statusTip = err
+                            scanProblemDialog = "Camera Initialization Failed" to err
+                            return@addListener
+                        }
                         cameraProviderRef.set(cameraProvider)
-                        val previewAspectSelector = ResolutionSelector.Builder()
-                            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
-                            .build()
-                        val preview = Preview.Builder()
-                            .setResolutionSelector(previewAspectSelector)
-                            .build()
-                            .also {
-                                it.surfaceProvider = previewView.surfaceProvider
-                            }
-                        val captureSelector = ResolutionSelector.Builder()
-                            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
-                            .setResolutionStrategy(
-                                ResolutionStrategy(android.util.Size(2560, 1920), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
-                            )
-                            .build()
-                        val capture = ImageCapture.Builder()
-                            .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
-                            .setResolutionSelector(captureSelector)
-                            .build()
-                        imageCaptureRef = capture
 
-                        val analysisSelector = ResolutionSelector.Builder()
-                            .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
-                            .setResolutionStrategy(
-                                ResolutionStrategy(android.util.Size(960, 720), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
-                            )
-                            .build()
-                        val analysis = ImageAnalysis.Builder()
-                            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-                            .setResolutionSelector(analysisSelector)
-                            .build()
-                        imageAnalysisRef.set(analysis)
-
-                        analysis.setAnalyzer(guardedAnalysisExecutor) { imageProxy ->
-                            val nowFrame = System.currentTimeMillis()
-                            if (isDisposed.get() ||
-                                !currentAutoEnabled ||
-                                currentPendingDraft != null ||
-                                currentProcessing ||
-                                captureInFlight.get() ||
-                                currentScanProblemDialog != null ||
-                                (nowFrame - lastAnalyzedAtMs.get()) < 110L
-                            ) {
-                                imageProxy.close()
-                                return@setAnalyzer
-                            }
-                            if (!isAnalyzing.compareAndSet(false, true)) {
-                                imageProxy.close()
-                                return@setAnalyzer
-                            }
-                            lastAnalyzedAtMs.set(nowFrame)
-                            try {
-                                val frameData = if (imageProxy.format == ImageFormat.YUV_420_888) {
-                                    extractRotatedLumaArgbFromImageProxy(
-                                        imageProxy,
-                                        targetShort = if (isHalfSheet) 320 else 440
-                                    )
-                                } else {
-                                    val bmp = imageProxyToRotatedBitmap(imageProxy, maxDim = 480)
-                                    if (bmp != null) {
-                                        val bw = bmp.width
-                                        val bh = bmp.height
-                                        val px = IntArray(bw * bh)
-                                        bmp.getPixels(px, 0, bw, 0, 0, bw, bh)
-                                        bmp.recycle()
-                                        Triple(px, bw, bh)
-                                    } else null
-                                }
-                                if (frameData != null && !isDisposed.get()) {
-                                    val (pixels, w, h) = frameData
-                                    val frameAspect = w.toFloat() / h.coerceAtLeast(1).toFloat()
-                                    val corners = OmrVisionEngine.detectCornersOnly(
-                                        pixels = pixels,
-                                        width = w,
-                                        height = h,
-                                        expectedHalfSheet = isHalfSheet
-                                    )
-                                    ContextCompat.getMainExecutor(ctx).execute {
-                                        if (isDisposed.get()) return@execute
-                                        if (abs(analysisAspectWOverH - frameAspect) > 0.01f) {
-                                            analysisAspectWOverH = frameAspect
+                        fun createAnalyzerUseCase(targetW: Int, targetH: Int): ImageAnalysis {
+                            val analysisSelector = ResolutionSelector.Builder()
+                                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                                .setResolutionStrategy(
+                                    ResolutionStrategy(android.util.Size(targetW, targetH), ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
+                                )
+                                .build()
+                            return ImageAnalysis.Builder()
+                                .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                                .setResolutionSelector(analysisSelector)
+                                .build()
+                                .also { analysis ->
+                                    analysis.setAnalyzer(guardedAnalysisExecutor) { imageProxy ->
+                                        val nowFrame = System.currentTimeMillis()
+                                        if (isDisposed.get() ||
+                                            !currentAutoEnabled ||
+                                            currentPendingDraft != null ||
+                                            currentProcessing ||
+                                            captureInFlight.get() ||
+                                            currentScanProblemDialog != null ||
+                                            (nowFrame - lastAnalyzedAtMs.get()) < 110L
+                                        ) {
+                                            imageProxy.close()
+                                            return@setAnalyzer
                                         }
-                                        if (corners.size == 4 && currentPendingDraft == null && !currentProcessing) {
-                                            detectedCorners = corners
-                                            val maxMove = if (prevCornersForStability.size == 4) {
-                                                corners.zip(prevCornersForStability).maxOf { (a, b) ->
-                                                    hypot((a.x - b.x).toDouble(), (a.y - b.y).toDouble()).toFloat()
-                                                }
-                                            } else 1f
-                                            prevCornersForStability = corners
-                                            if (maxMove < 0.014f) {
-                                                stableCornerStreak++
+                                        if (!isAnalyzing.compareAndSet(false, true)) {
+                                            imageProxy.close()
+                                            return@setAnalyzer
+                                        }
+                                        lastAnalyzedAtMs.set(nowFrame)
+                                        try {
+                                            val frameData = if (imageProxy.format == ImageFormat.YUV_420_888) {
+                                                extractRotatedLumaArgbFromImageProxy(
+                                                    imageProxy,
+                                                    targetShort = if (isHalfSheet) 320 else 560
+                                                )
                                             } else {
-                                                stableCornerStreak = 1
+                                                val bmp = imageProxyToRotatedBitmap(imageProxy, maxDim = 560)
+                                                if (bmp != null) {
+                                                    val bw = bmp.width
+                                                    val bh = bmp.height
+                                                    val px = IntArray(bw * bh)
+                                                    bmp.getPixels(px, 0, bw, 0, 0, bw, bh)
+                                                    bmp.recycle()
+                                                    Triple(px, bw, bh)
+                                                } else null
                                             }
-                                            val now = System.currentTimeMillis()
-                                            if (currentAutoEnabled &&
-                                                !captureInFlight.get() &&
-                                                currentScanProblemDialog == null &&
-                                                (now - lastFocusTapMs) > 650L &&
-                                                stableCornerStreak >= 4 &&
-                                                (now - lastAutoCaptureMs) > 2200L
-                                            ) {
-                                                lastAutoCaptureMs = now
-                                                stableCornerStreak = 0
-                                                triggerShutterCapture(fromAutoLock = true)
+                                            if (frameData != null && !isDisposed.get()) {
+                                                val (pixels, w, h) = frameData
+                                                val frameAspect = w.toFloat() / h.coerceAtLeast(1).toFloat()
+                                                val corners = OmrVisionEngine.detectCornersOnly(
+                                                    pixels = pixels,
+                                                    width = w,
+                                                    height = h,
+                                                    expectedHalfSheet = isHalfSheet
+                                                )
+                                                ContextCompat.getMainExecutor(ctx).execute {
+                                                    if (isDisposed.get()) return@execute
+                                                    if (abs(analysisAspectWOverH - frameAspect) > 0.01f) {
+                                                        analysisAspectWOverH = frameAspect
+                                                    }
+                                                    if (corners.size == 4 && currentPendingDraft == null && !currentProcessing) {
+                                                        missedCornerFrames = 0
+                                                        detectedCorners = corners
+                                                        val maxMove = if (prevCornersForStability.size == 4) {
+                                                            corners.zip(prevCornersForStability).maxOf { (a, b) ->
+                                                                hypot((a.x - b.x).toDouble(), (a.y - b.y).toDouble()).toFloat()
+                                                            }
+                                                        } else 1f
+                                                        prevCornersForStability = corners
+                                                        if (maxMove < 0.022f) {
+                                                            stableCornerStreak++
+                                                        } else {
+                                                            stableCornerStreak = 1
+                                                        }
+                                                        val now = System.currentTimeMillis()
+                                                        if (currentAutoEnabled &&
+                                                            !captureInFlight.get() &&
+                                                            currentScanProblemDialog == null &&
+                                                            (now - lastFocusTapMs) > 650L &&
+                                                            stableCornerStreak >= 3 &&
+                                                            (now - lastAutoCaptureMs) > 2200L
+                                                        ) {
+                                                            lastAutoCaptureMs = now
+                                                            stableCornerStreak = 0
+                                                            missedCornerFrames = 0
+                                                            triggerShutterCapture(fromAutoLock = true)
+                                                        }
+                                                    } else {
+                                                        missedCornerFrames++
+                                                        if (missedCornerFrames >= 2 || currentPendingDraft != null || currentProcessing) {
+                                                            detectedCorners = emptyList()
+                                                            prevCornersForStability = emptyList()
+                                                            stableCornerStreak = 0
+                                                        }
+                                                    }
+                                                }
                                             }
-                                        } else {
-                                            detectedCorners = emptyList()
-                                            prevCornersForStability = emptyList()
-                                            stableCornerStreak = 0
+                                        } catch (_: Throwable) {
+                                            // Ignore transient frame decode / buffer glitches on live analyzer
+                                        } finally {
+                                            runCatching { imageProxy.close() }
+                                            isAnalyzing.set(false)
                                         }
                                     }
                                 }
-                            } catch (_: Throwable) {
-                                // Ignore transient frame decode / buffer glitches on live analyzer
-                            } finally {
-                                runCatching { imageProxy.close() }
-                                isAnalyzing.set(false)
-                            }
                         }
 
-                        runCatching {
-                            cameraProvider.unbindAll()
-                            val cam = cameraProvider.bindToLifecycle(
-                                lifecycleOwner,
-                                CameraSelector.DEFAULT_BACK_CAMERA,
-                                preview,
-                                capture,
-                                analysis
+                        fun bindCameraWithFallback(): Boolean {
+                            val previewAspectSelector = ResolutionSelector.Builder()
+                                .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                                .build()
+                            val selectorsToTry = listOf(
+                                Triple(android.util.Size(2560, 1920), ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY, android.util.Size(960, 720)),
+                                Triple(android.util.Size(1920, 1440), ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY, android.util.Size(640, 480)),
+                                Triple(android.util.Size(1280, 960), ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY, null)
                             )
-                            cameraRef = cam
-                            // Initial center continuous AF trigger after PreviewView lays out
-                            previewView.post {
-                                if (!isDisposed.get() && previewView.width > 0 && previewView.height > 0) {
-                                    runCatching {
-                                        val centerPt = previewView.meteringPointFactory.createPoint(
-                                            previewView.width * 0.5f,
-                                            previewView.height * 0.5f
+                            var lastErr: Throwable? = null
+                            for ((capSize, capMode, anaSize) in selectorsToTry) {
+                                val preview = Preview.Builder()
+                                    .setResolutionSelector(previewAspectSelector)
+                                    .build()
+                                    .also { it.surfaceProvider = previewView.surfaceProvider }
+                                val captureSelector = ResolutionSelector.Builder()
+                                    .setAspectRatioStrategy(AspectRatioStrategy.RATIO_4_3_FALLBACK_AUTO_STRATEGY)
+                                    .setResolutionStrategy(
+                                        ResolutionStrategy(capSize, ResolutionStrategy.FALLBACK_RULE_CLOSEST_HIGHER_THEN_LOWER)
+                                    )
+                                    .build()
+                                val capture = ImageCapture.Builder()
+                                    .setCaptureMode(capMode)
+                                    .setResolutionSelector(captureSelector)
+                                    .build()
+                                val analysis = anaSize?.let { createAnalyzerUseCase(it.width, it.height) }
+                                try {
+                                    cameraProvider.unbindAll()
+                                    val cam = if (analysis != null) {
+                                        cameraProvider.bindToLifecycle(
+                                            lifecycleOwner,
+                                            CameraSelector.DEFAULT_BACK_CAMERA,
+                                            preview,
+                                            capture,
+                                            analysis
                                         )
-                                        cam.cameraControl.startFocusAndMetering(
-                                            FocusMeteringAction.Builder(centerPt, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE).build()
+                                    } else {
+                                        cameraProvider.bindToLifecycle(
+                                            lifecycleOwner,
+                                            CameraSelector.DEFAULT_BACK_CAMERA,
+                                            preview,
+                                            capture
                                         )
                                     }
+                                    cameraRef = cam
+                                    imageCaptureRef = capture
+                                    imageAnalysisRef.set(analysis)
+                                    if (analysis == null) {
+                                        autoCaptureEnabled = false
+                                        statusTip = "Manual shutter ready (Auto disabled on this camera)"
+                                    }
+                                    previewView.post {
+                                        if (!isDisposed.get() && previewView.width > 0 && previewView.height > 0) {
+                                            runCatching {
+                                                val centerPt = previewView.meteringPointFactory.createPoint(
+                                                    previewView.width * 0.5f,
+                                                    previewView.height * 0.5f
+                                                )
+                                                cam.cameraControl.startFocusAndMetering(
+                                                    FocusMeteringAction.Builder(centerPt, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE).build()
+                                                )
+                                            }
+                                        }
+                                    }
+                                    return true
+                                } catch (t: Throwable) {
+                                    lastErr = t
+                                    runCatching { analysis?.clearAnalyzer() }
                                 }
                             }
+                            imageCaptureRef = null
+                            imageAnalysisRef.set(null)
+                            cameraRef = null
+                            val errMsg = "Could not open camera (${lastErr?.localizedMessage ?: "Unsupported surface configuration"}). You can still import OMR photos from Gallery."
+                            statusTip = errMsg
+                            scanProblemDialog = "Camera Unavailable" to errMsg
+                            return false
                         }
+                        bindCameraWithFallback()
                     }, ContextCompat.getMainExecutor(ctx))
                     previewView
                 }
@@ -789,6 +853,39 @@ fun ScannerScreen(
                             contentDescription = if (torchEnabled) "Flashlight, on" else "Flashlight, off",
                             tint = if (torchEnabled) ScanColors.ScannerHudAmber else Color.White
                         )
+                    }
+                }
+
+                // Non-blocking warning if user launched Scanner (e.g. Home -> Quick Scan) with no Answer Key saved yet
+                if (!isKeyScanMode && !hasAnswerKey) {
+                    Surface(
+                        onClick = { onOpenAnswerKey?.invoke() },
+                        shape = RoundedCornerShape(12.dp),
+                        color = ScanColors.ScannerPillAmberBg,
+                        border = BorderStroke(1.dp, ScanColors.ScannerHudAmber.copy(alpha = 0.7f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.WarningAmber,
+                                contentDescription = null,
+                                tint = ScanColors.ScannerHudAmber,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "No Answer Key saved yet — scores will show 0. Tap to set Answer Key.",
+                                color = ScanColors.ScannerPillAmberFg,
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
                 }
 
@@ -990,6 +1087,7 @@ fun ScannerScreen(
                                 onClick = {
                                     autoCaptureEnabled = true
                                     stableCornerStreak = 0
+                                    missedCornerFrames = 0
                                     prevCornersForStability = emptyList()
                                     statusTip = if (isHalfSheet) "Auto mode: align 50Q cut half-sheet" else "Auto mode: align all 4 corners"
                                 },
@@ -1026,6 +1124,7 @@ fun ScannerScreen(
                                     autoCaptureEnabled = false
                                     detectedCorners = emptyList()
                                     stableCornerStreak = 0
+                                    missedCornerFrames = 0
                                     prevCornersForStability = emptyList()
                                     statusTip = "Manual mode: align sheet & tap shutter"
                                 },
@@ -1464,10 +1563,24 @@ private fun extractRotatedLumaArgbFromImageProxy(
                     dy = oy
                 }
             }
-            val sx = (dx / downScale).toInt().coerceIn(0, srcW - 1)
-            val sy = (dy / downScale).toInt().coerceIn(0, srcH - 1)
-            val idx = sy * rowStride + sx * pixelStride
-            val lum = if (idx in 0 until bufCap) (buf.get(idx).toInt() and 0xFF) else 128
+            val sx0 = (dx / downScale).toInt().coerceIn(0, srcW - 1)
+            val sy0 = (dy / downScale).toInt().coerceIn(0, srcH - 1)
+            val lum = if (downScale < 0.85f && sx0 + 1 < srcW && sy0 + 1 < srcH) {
+                val r0 = sy0 * rowStride
+                val r1 = (sy0 + 1) * rowStride
+                val i00 = r0 + sx0 * pixelStride
+                val i10 = r0 + (sx0 + 1) * pixelStride
+                val i01 = r1 + sx0 * pixelStride
+                val i11 = r1 + (sx0 + 1) * pixelStride
+                val l00 = if (i00 in 0 until bufCap) (buf.get(i00).toInt() and 0xFF) else 128
+                val l10 = if (i10 in 0 until bufCap) (buf.get(i10).toInt() and 0xFF) else l00
+                val l01 = if (i01 in 0 until bufCap) (buf.get(i01).toInt() and 0xFF) else l00
+                val l11 = if (i11 in 0 until bufCap) (buf.get(i11).toInt() and 0xFF) else l00
+                (l00 + l10 + l01 + l11 + 2) ushr 2
+            } else {
+                val idx = sy0 * rowStride + sx0 * pixelStride
+                if (idx in 0 until bufCap) (buf.get(idx).toInt() and 0xFF) else 128
+            }
             argb[dstRow + ox] = (0xFF shl 24) or (lum shl 16) or (lum shl 8) or lum
         }
     }

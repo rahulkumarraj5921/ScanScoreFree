@@ -68,7 +68,7 @@ object OmrVisionEngine {
             pixels,
             width,
             height,
-            targetShort = if (expectedHalfSheet == false) 560f else 320f,
+            targetShort = if (expectedHalfSheet == false) 440f else 320f,
             expectedHalfSheet = expectedHalfSheet
         )
         if (candidateQuads.isEmpty()) return emptyList()
@@ -83,16 +83,8 @@ object OmrVisionEngine {
         }
 
         for (found in candidateQuads) {
-            val refineRad = max(5, ((found.quad.firstOrNull()?.width ?: 10) / found.downScale * 0.65f).roundToInt())
             val rawPts = found.quad.map { blob ->
-                refineCornerCenter(
-                    pixels = pixels,
-                    width = width,
-                    height = height,
-                    approxX = blob.cx / found.downScale,
-                    approxY = blob.cy / found.downScale,
-                    radius = refineRad
-                )
+                PerspectiveMath.Point2D(blob.cx / found.downScale, blob.cy / found.downScale)
             }
             // Reject ~45-degree diamond locks that cannot be a real horizontally/vertically framed sheet
             val edx = abs(rawPts[1].x - rawPts[0].x)
@@ -128,29 +120,11 @@ object OmrVisionEngine {
                     brLum = sampleCircleLuminanceFull(pixels, width, height, hMat, layout.orientationDotBR.x * cw, layout.orientationDotBR.y * ch, layout.orientationDotRadius * cw * 0.75f)
                     tlLum = sampleCircleLuminanceFull(pixels, width, height, hMat, layout.orientationDotCheckTL.x * cw, layout.orientationDotCheckTL.y * ch, layout.orientationDotRadius * cw * 0.75f)
                 }
-                var flags = verifyWarpedCorners(pixels, width, height, hMat, layout, cw, ch)
-                if (flags.count { it } == 3) {
-                    val missIdx = flags.indexOfFirst { !it }
-                    val relocated = relocateSingleMissingCorner(pixels, width, height, ordered, missIdx, layout)
-                    if (relocated != null) {
-                        val relH = PerspectiveMath.solveHomography(canonCorners, relocated)
-                        if (relH != null) {
-                            val relFlags = verifyWarpedCorners(pixels, width, height, relH, layout, cw, ch)
-                            if (relFlags.count { it } == 4) {
-                                ordered = relocated
-                                hMat = relH
-                                flags = relFlags
-                                brLum = sampleCircleLuminanceFull(pixels, width, height, hMat, layout.orientationDotBR.x * cw, layout.orientationDotBR.y * ch, layout.orientationDotRadius * cw * 0.75f)
-                                tlLum = sampleCircleLuminanceFull(pixels, width, height, hMat, layout.orientationDotCheckTL.x * cw, layout.orientationDotCheckTL.y * ch, layout.orientationDotRadius * cw * 0.75f)
-                            }
-                        }
-                    }
-                }
-                if (flags.count { it } == 4 &&
-                    brLum <= min(198f, tlLum * 0.82f) &&
+                if (verifyWarpedCorners(pixels, width, height, hMat, layout, cw, ch).count { it } == 4 &&
+                    brLum <= min(198f, tlLum * 0.80f) &&
                     (tlLum - brLum) >= 22f
                 ) {
-                    return ordered.map { pt ->
+                    return rawPts.map { pt ->
                         NormalizedPoint(
                             x = (pt.x / width.toFloat()).coerceIn(0f, 1f),
                             y = (pt.y / height.toFloat()).coerceIn(0f, 1f)
@@ -378,7 +352,6 @@ object OmrVisionEngine {
         var bestResolved: ResolvedHomography? = null
         var bestValidCount = 0
         var orientationFailed = false
-        var ringFitFailed = false
 
         for (detected in candidates) {
             val quadDown = detected.quad
@@ -466,30 +439,7 @@ object OmrVisionEngine {
                 continue
             }
 
-            var ringFit = scoreLayoutRingFit(pixels, width, height, canonToSrcCandidate, layout, canonW, canonH)
-            if (ringFit < 12f) {
-                // Bounded grid-shift probe lets genuinely shifted legacy sheets pass while rejecting fake mid-sheet bubble quads
-                val probeSlots = ArrayList<BubbleSlot>(12)
-                for (c in 0 until layout.columnCount) {
-                    val base = c * layout.rowsPerColumn
-                    val end = min(layout.questionRows.size, (c + 1) * layout.rowsPerColumn)
-                    if (base >= end) continue
-                    probeSlots.add(layout.questionRows[base].bubbles.first())
-                    probeSlots.add(layout.questionRows[(base + end) / 2].bubbles.last())
-                    probeSlots.add(layout.questionRows[end - 1].bubbles.first())
-                }
-                val (pdx, pdy) = calibrateSlotGroupOffset(
-                    pixels, width, height, canonToSrcCandidate, probeSlots, canonW, canonH,
-                    maxShiftX = 18, maxShiftY = 16, priorWeight = 0.05f, minImprovement = 2.0f
-                )
-                if (pdx != 0f || pdy != 0f) {
-                    ringFit = max(ringFit, scoreLayoutRingFit(pixels, width, height, canonToSrcCandidate, layout, canonW, canonH, pdx, pdy))
-                }
-            }
-            if (ringFit < 12f) {
-                ringFitFailed = true
-                continue
-            }
+            val ringFit = scoreLayoutRingFit(pixels, width, height, canonToSrcCandidate, layout, canonW, canonH)
             val resolved = ResolvedHomography(
                 ordered = ordered,
                 canonToSrc = canonToSrcCandidate,
@@ -511,7 +461,6 @@ object OmrVisionEngine {
                 errorMessage = when {
                     bestValidCount < 4 -> "Corner marks could not be aligned cleanly ($bestValidCount/4 verified). Ensure this photo matches a ${spec.questionCount}Q OMR sheet and all 4 black corner squares are clearly visible."
                     orientationFailed && layout.isHalfSheet -> "This image does not match a cut 50Q half-sheet layout. If you printed 2 sheets on 1 A4 page, cut along the dotted line first (or check the selected exam matches the printed sheet)."
-                    ringFitFailed -> "Could not align the ${spec.questionCount}Q bubble grid cleanly. Ensure all 4 outer black corner squares are visible and uncovered."
                     else -> "Template mismatch or blurry sheet: orientation marker not found. Check that the selected exam (${spec.questionCount}Q) matches the printed OMR sheet."
                 }
             )
@@ -706,13 +655,6 @@ object OmrVisionEngine {
             floatArrayOf(-innerOff, innerOff),
             floatArrayOf(innerOff, innerOff)
         )
-        val sqCornerOff = (halfSide * 0.78f).coerceAtLeast(3.0f)
-        val sqCornerOffsets = arrayOf(
-            floatArrayOf(-sqCornerOff, -sqCornerOff),
-            floatArrayOf(sqCornerOff, -sqCornerOff),
-            floatArrayOf(-sqCornerOff, sqCornerOff),
-            floatArrayOf(sqCornerOff, sqCornerOff)
-        )
         val stepPx = layout.cornerSize * canonW * 0.78f
         val quietOffsets = arrayOf(
             floatArrayOf(stepPx, 0f),
@@ -726,21 +668,11 @@ object OmrVisionEngine {
             val cx = corner.x * canonW
             val cy = corner.y * canonH
             val coreLum = sampleCircleLuminanceFull(pixels, width, height, canonToSrc, cx, cy, cRad)
-            val inwardQuadIdx = when (idx) {
-                0 -> 3 // TL -> (+innerOff, +innerOff), rejects outer L-bracket elbow
-                1 -> 2 // TR -> (-innerOff, +innerOff)
-                2 -> 0 // BR -> (-innerOff, -innerOff)
-                else -> 1 // BL -> (+innerOff, -innerOff)
-            }
             var darkInnerCorners = 0
-            var inwardInnerDark = false
             for (q in 0 until 4) {
                 PerspectiveMath.project(canonToSrc, cx + innerOffsets[q][0], cy + innerOffsets[q][1], pt)
                 val iqLum = samplePixelLuminanceBilinear(pixels, width, height, pt[0], pt[1])
-                if (iqLum < 175f && iqLum <= coreLum + 42f) {
-                    darkInnerCorners++
-                    if (q == inwardQuadIdx) inwardInnerDark = true
-                }
+                if (iqLum < 175f && iqLum <= coreLum + 42f) darkInnerCorners++
             }
             for (k in 0 until 4) {
                 PerspectiveMath.project(canonToSrc, cx + quietOffsets[k][0], cy + quietOffsets[k][1], pt)
@@ -748,24 +680,12 @@ object OmrVisionEngine {
             }
             val inwardX = if (idx == 0 || idx == 3) quietSamples[0] else quietSamples[1]
             val inwardY = if (idx == 0 || idx == 1) quietSamples[2] else quietSamples[3]
-            val paperRef = max(inwardX, inwardY)
-            // True solid corner squares stay dark out near (±0.78s, ±0.78s), rejecting round filled bubbles & circular logos
-            var darkSquareCorners = 0
-            for (q in 0 until 4) {
-                PerspectiveMath.project(canonToSrc, cx + sqCornerOffsets[q][0], cy + sqCornerOffsets[q][1], pt)
-                val sqLum = samplePixelLuminanceBilinear(pixels, width, height, pt[0], pt[1])
-                if (paperRef - sqLum >= 16f && sqLum < 185f) {
-                    darkSquareCorners++
-                }
-            }
-            val minSqCorners = if (width >= 700) 3 else 2
             val inwardWhiteOk = (inwardX - coreLum) >= 26f && inwardX >= coreLum * 1.40f && inwardX >= 80f &&
                 (inwardY - coreLum) >= 26f && inwardY >= coreLum * 1.40f && inwardY >= 80f
             quietSamples.sort()
             val ringQuietOk = (quietSamples[1] - coreLum) >= 22f && quietSamples[1] >= coreLum * 1.35f && quietSamples[3] >= 72f
-            // Solid 4-corner fiducial square (rejecting L-brackets/bubbles/logos) with clean white quiet zones or inward paper margins
-            coreLum < 162f && inwardInnerDark && darkInnerCorners >= 3 && darkSquareCorners >= minSqCorners &&
-                (ringQuietOk || (inwardWhiteOk && darkInnerCorners == 4))
+            // Solid 4-corner fiducial square (rejecting L-brackets/text) with clean white quiet zones or inward paper margins
+            coreLum < 162f && darkInnerCorners >= 3 && (ringQuietOk || (inwardWhiteOk && darkInnerCorners == 4))
         }
     }
 
@@ -1495,9 +1415,7 @@ object OmrVisionEngine {
         canonToSrc: DoubleArray?,
         layout: OmrTemplateLayout,
         canonW: Int,
-        canonH: Int,
-        dxPx: Float = 0f,
-        dyPx: Float = 0f
+        canonH: Int
     ): Float {
         val sampleSlots = ArrayList<BubbleSlot>(18)
         for (c in 0 until layout.columnCount) {
@@ -1518,8 +1436,8 @@ object OmrVisionEngine {
         val scores = FloatArray(sampleSlots.size)
         for (i in sampleSlots.indices) {
             val s = sampleSlots[i]
-            val cx = s.cx * canonW + dxPx
-            val cy = s.cy * canonH + dyPx
+            val cx = s.cx * canonW
+            val cy = s.cy * canonH
             val rPx = s.radius * canonW
             var ringSum = 0f
             var inSum = 0f
@@ -1957,32 +1875,14 @@ object OmrVisionEngine {
             rowMins[(rowMins.size * 0.30f).toInt().coerceIn(0, rowMins.lastIndex)].coerceAtMost(0.24f)
         } else 0.06f
 
-        // Per-option-letter blank reference learns any blurred/bold printed glyph weight ('B','D')
-        // from unselected/blank occurrences while falling back tightly on all-'A' sheets.
+        // Per-option-letter blank reference learns any printed glyph weight ('B','D') while capped so all-'A' sheets still read 100%
         val optCount = layout.spec.optionCount
-        val minLearnSamples = max(3, allRowFills.size / 6)
         val optBlankRef = FloatArray(optCount) { optIdx ->
-            val unselectedVals = ArrayList<Float>(allRowFills.size)
-            for (rowFills in allRowFills) {
-                val v = rowFills.getOrNull(optIdx) ?: continue
-                val rowMax = rowFills.maxOrNull() ?: 0f
-                val isBlankRow = rowMax <= 0.34f
-                val clearlyBelowWinner = (rowMax - v) >= 0.25f && v <= 0.38f
-                if (isBlankRow || clearlyBelowWinner) {
-                    unselectedVals.add(v)
-                }
-            }
-            if (unselectedVals.size >= minLearnSamples) {
-                unselectedVals.sort()
-                val pct35 = unselectedVals[(unselectedVals.size * 0.35f).toInt().coerceIn(0, unselectedVals.lastIndex)]
-                min(pct35, sheetBlankRef + 0.25f)
-            } else {
-                val colVals = allRowFills.mapNotNull { it.getOrNull(optIdx) }.sorted()
-                val pct20 = if (colVals.isNotEmpty()) {
-                    colVals[(colVals.size * 0.20f).toInt().coerceIn(0, colVals.lastIndex)]
-                } else sheetBlankRef
-                min(pct20, sheetBlankRef + 0.085f)
-            }
+            val colVals = allRowFills.mapNotNull { it.getOrNull(optIdx) }.sorted()
+            val pct20 = if (colVals.isNotEmpty()) {
+                colVals[(colVals.size * 0.20f).toInt().coerceIn(0, colVals.lastIndex)]
+            } else sheetBlankRef
+            min(pct20, sheetBlankRef + 0.085f)
         }
 
         return layout.questionRows.mapIndexed { rowIdx, row ->
@@ -1991,7 +1891,7 @@ object OmrVisionEngine {
             val rowMin = fills.minOrNull() ?: 0f
             val effectiveSheetBlank = min(rowMin, sheetBlankRef + 0.03f)
             val optionDeltas = fills.mapIndexed { optIdx, v ->
-                val baseForOpt = max(effectiveSheetBlank, min(optBlankRef[optIdx], rowMin + 0.25f))
+                val baseForOpt = max(effectiveSheetBlank, min(optBlankRef[optIdx], rowMin + 0.085f))
                 (v - baseForOpt).coerceAtLeast(0f)
             }
             val sorted = optionDeltas.mapIndexed { idx, d -> idx to d }.sortedByDescending { it.second }

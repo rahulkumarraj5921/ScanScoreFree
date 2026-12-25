@@ -218,7 +218,6 @@ fun ScannerScreen(
     var lastAutoCaptureMs by remember { mutableLongStateOf(0L) }
     var lastFocusTapMs by remember { mutableLongStateOf(0L) }
     var stableCornerStreak by remember { mutableIntStateOf(0) }
-    var missedCornerFrames by remember { mutableIntStateOf(0) }
     var scanProblemDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
     var lastScanWasFromGallery by remember { mutableStateOf(false) }
     var showHardwareScannerDialog by rememberSaveable { mutableStateOf(false) }
@@ -295,7 +294,6 @@ fun ScannerScreen(
                 val msg = outcome.errorMessage ?: "Could not detect all 4 black corner marks"
                 statusTip = msg
                 stableCornerStreak = 0
-                missedCornerFrames = 0
                 if (!showErrorDialog) {
                     lastAutoCaptureMs = System.currentTimeMillis()
                 }
@@ -442,7 +440,6 @@ fun ScannerScreen(
                             val err = "Capture error: ${exception.message ?: "Camera busy"}"
                             statusTip = err
                             stableCornerStreak = 0
-                            missedCornerFrames = 0
                             if (!fromAutoLock) {
                                 scanProblemDialog = "Camera Error" to err
                             }
@@ -464,7 +461,6 @@ fun ScannerScreen(
             detectedCorners = emptyList()
             prevCornersForStability = emptyList()
             stableCornerStreak = 0
-            missedCornerFrames = 0
         }
     }
 
@@ -498,7 +494,6 @@ fun ScannerScreen(
                             if (event.action == MotionEvent.ACTION_UP && view.width > 0 && view.height > 0) {
                                 lastFocusTapMs = System.currentTimeMillis()
                                 stableCornerStreak = 0
-                                missedCornerFrames = 0
                                 runCatching {
                                     val pt = meteringPointFactory.createPoint(event.x, event.y)
                                     val action = FocusMeteringAction.Builder(pt, FocusMeteringAction.FLAG_AF or FocusMeteringAction.FLAG_AE)
@@ -559,10 +554,10 @@ fun ScannerScreen(
                                             val frameData = if (imageProxy.format == ImageFormat.YUV_420_888) {
                                                 extractRotatedLumaArgbFromImageProxy(
                                                     imageProxy,
-                                                    targetShort = if (isHalfSheet) 320 else 560
+                                                    targetShort = if (isHalfSheet) 320 else 440
                                                 )
                                             } else {
-                                                val bmp = imageProxyToRotatedBitmap(imageProxy, maxDim = 560)
+                                                val bmp = imageProxyToRotatedBitmap(imageProxy, maxDim = 480)
                                                 if (bmp != null) {
                                                     val bw = bmp.width
                                                     val bh = bmp.height
@@ -587,7 +582,6 @@ fun ScannerScreen(
                                                         analysisAspectWOverH = frameAspect
                                                     }
                                                     if (corners.size == 4 && currentPendingDraft == null && !currentProcessing) {
-                                                        missedCornerFrames = 0
                                                         detectedCorners = corners
                                                         val maxMove = if (prevCornersForStability.size == 4) {
                                                             corners.zip(prevCornersForStability).maxOf { (a, b) ->
@@ -595,7 +589,7 @@ fun ScannerScreen(
                                                             }
                                                         } else 1f
                                                         prevCornersForStability = corners
-                                                        if (maxMove < 0.022f) {
+                                                        if (maxMove < 0.014f) {
                                                             stableCornerStreak++
                                                         } else {
                                                             stableCornerStreak = 1
@@ -605,21 +599,17 @@ fun ScannerScreen(
                                                             !captureInFlight.get() &&
                                                             currentScanProblemDialog == null &&
                                                             (now - lastFocusTapMs) > 650L &&
-                                                            stableCornerStreak >= 3 &&
+                                                            stableCornerStreak >= 4 &&
                                                             (now - lastAutoCaptureMs) > 2200L
                                                         ) {
                                                             lastAutoCaptureMs = now
                                                             stableCornerStreak = 0
-                                                            missedCornerFrames = 0
                                                             triggerShutterCapture(fromAutoLock = true)
                                                         }
                                                     } else {
-                                                        missedCornerFrames++
-                                                        if (missedCornerFrames >= 2 || currentPendingDraft != null || currentProcessing) {
-                                                            detectedCorners = emptyList()
-                                                            prevCornersForStability = emptyList()
-                                                            stableCornerStreak = 0
-                                                        }
+                                                        detectedCorners = emptyList()
+                                                        prevCornersForStability = emptyList()
+                                                        stableCornerStreak = 0
                                                     }
                                                 }
                                             }
@@ -1087,7 +1077,6 @@ fun ScannerScreen(
                                 onClick = {
                                     autoCaptureEnabled = true
                                     stableCornerStreak = 0
-                                    missedCornerFrames = 0
                                     prevCornersForStability = emptyList()
                                     statusTip = if (isHalfSheet) "Auto mode: align 50Q cut half-sheet" else "Auto mode: align all 4 corners"
                                 },
@@ -1124,7 +1113,6 @@ fun ScannerScreen(
                                     autoCaptureEnabled = false
                                     detectedCorners = emptyList()
                                     stableCornerStreak = 0
-                                    missedCornerFrames = 0
                                     prevCornersForStability = emptyList()
                                     statusTip = "Manual mode: align sheet & tap shutter"
                                 },
@@ -1563,24 +1551,10 @@ private fun extractRotatedLumaArgbFromImageProxy(
                     dy = oy
                 }
             }
-            val sx0 = (dx / downScale).toInt().coerceIn(0, srcW - 1)
-            val sy0 = (dy / downScale).toInt().coerceIn(0, srcH - 1)
-            val lum = if (downScale < 0.85f && sx0 + 1 < srcW && sy0 + 1 < srcH) {
-                val r0 = sy0 * rowStride
-                val r1 = (sy0 + 1) * rowStride
-                val i00 = r0 + sx0 * pixelStride
-                val i10 = r0 + (sx0 + 1) * pixelStride
-                val i01 = r1 + sx0 * pixelStride
-                val i11 = r1 + (sx0 + 1) * pixelStride
-                val l00 = if (i00 in 0 until bufCap) (buf.get(i00).toInt() and 0xFF) else 128
-                val l10 = if (i10 in 0 until bufCap) (buf.get(i10).toInt() and 0xFF) else l00
-                val l01 = if (i01 in 0 until bufCap) (buf.get(i01).toInt() and 0xFF) else l00
-                val l11 = if (i11 in 0 until bufCap) (buf.get(i11).toInt() and 0xFF) else l00
-                (l00 + l10 + l01 + l11 + 2) ushr 2
-            } else {
-                val idx = sy0 * rowStride + sx0 * pixelStride
-                if (idx in 0 until bufCap) (buf.get(idx).toInt() and 0xFF) else 128
-            }
+            val sx = (dx / downScale).toInt().coerceIn(0, srcW - 1)
+            val sy = (dy / downScale).toInt().coerceIn(0, srcH - 1)
+            val idx = sy * rowStride + sx * pixelStride
+            val lum = if (idx in 0 until bufCap) (buf.get(idx).toInt() and 0xFF) else 128
             argb[dstRow + ox] = (0xFF shl 24) or (lum shl 16) or (lum shl 8) or lum
         }
     }

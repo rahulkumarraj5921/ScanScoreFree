@@ -45,10 +45,12 @@ import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
+import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -60,12 +62,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -118,6 +124,7 @@ fun SettingsScreen(
     val restorePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) onRestoreBackup(uri)
     }
+    var showPrivacyDialog by rememberSaveable { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -528,6 +535,19 @@ fun SettingsScreen(
             }
 
             item {
+                ScanCard(onClick = { showPrivacyDialog = true }) {
+                    Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(Icons.Rounded.PrivacyTip, null, tint = colorScheme.primary)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Privacy Policy & Data Safety", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colorScheme.onSurface)
+                            Text("100% offline • No ads, no tracking, no cloud backup", fontSize = 12.5.sp, color = colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+
+            item {
                 WhatsAppChannelCard()
             }
 
@@ -535,6 +555,49 @@ fun SettingsScreen(
                 DeveloperCreditCard()
             }
         }
+    }
+
+    if (showPrivacyDialog) {
+        AlertDialog(
+            onDismissRequest = { showPrivacyDialog = false },
+            icon = { Icon(Icons.Rounded.PrivacyTip, null, tint = colorScheme.primary) },
+            title = { Text("Privacy & Offline Data", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        "ScanScore Free runs 100% offline on your device. We do not collect analytics, show ads, create accounts, or upload student sheets to any developer server.",
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp
+                    )
+                    Text(
+                        "• Camera: Used only when you scan OMR sheets or Answer Keys.\n" +
+                            "• Local Storage / Photo Picker: Used only for OMR imports, CSV/JSON backups, logos, and PDF exports you choose.\n" +
+                            "• Wi-Fi / Local Network: Used only when you connect to a Mopria / AirScan (eSCL) scanner on your own Wi-Fi.\n" +
+                            "• Biometric / App Lock: Verified locally by Android; PIN hashes stay private on this device.\n" +
+                            "• Auto Cloud Backup: Disabled so student records and PIN hashes are never uploaded automatically.\n" +
+                            "• External Links: WhatsApp Channel and share sheets open only when you tap them.\n" +
+                            "• Data Deletion: Delete exams/students anytime in-app, or uninstall/clear app data to remove everything permanently.",
+                        fontSize = 12.2.sp,
+                        color = colorScheme.onSurfaceVariant,
+                        lineHeight = 17.5.sp
+                    )
+                    Text(
+                        "Support & Privacy Contact: rahulkumarrajak592@gmail.com",
+                        fontSize = 12.2.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colorScheme.primary
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showPrivacyDialog = false }) {
+                    Text("Close")
+                }
+            }
+        )
     }
 }
 
@@ -856,7 +919,7 @@ fun ScanTipsScreen(
                             ) {
                                 Icon(Icons.Rounded.CameraAlt, null, tint = colorScheme.primary, modifier = Modifier.size(26.dp))
                                 Column {
-                                    Text("Complete App Workflow (6 Easy Steps)", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colorScheme.onPrimaryContainer)
+                                    Text("Complete App Workflow (8 Easy Steps)", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colorScheme.onPrimaryContainer)
                                     Text("Create exam -> Print PDF -> Set key -> Scan in Full HD -> Export Result PDF", fontSize = 12.sp, color = colorScheme.primary)
                                 }
                             }

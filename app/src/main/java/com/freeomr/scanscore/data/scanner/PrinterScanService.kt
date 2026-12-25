@@ -289,7 +289,7 @@ class PrinterScanForegroundService : Service() {
                 Notification.Builder(context)
             }
             return builder
-                .setSmallIcon(R.mipmap.ic_launcher)
+                .setSmallIcon(R.drawable.ic_stat_scan)
                 .setContentTitle("ScanScore Free • Printer Scan Active")
                 .setContentText(statusText)
                 .setOngoing(true)

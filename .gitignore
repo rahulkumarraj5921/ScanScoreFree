@@ -15,3 +15,9 @@
 *.class
 local.properties
 .kotlin/
+*.jks
+*.keystore
+.env
+.env.*
+secrets.properties
+mapping.txt

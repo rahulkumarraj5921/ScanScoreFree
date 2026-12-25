@@ -1028,6 +1028,25 @@ object EsclNetworkClient {
         val retryAfterMs: Long = 900L
     )
 
+    private const val MAX_SCAN_RESPONSE_BYTES = 40 * 1024 * 1024
+    private const val MAX_XML_RESPONSE_BYTES = 2 * 1024 * 1024
+
+    private fun readStreamBounded(stream: java.io.InputStream, maxBytes: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        while (true) {
+            val read = stream.read(buf)
+            if (read <= 0) break
+            total += read
+            if (total > maxBytes) {
+                throw java.io.IOException("Scanner response exceeded safe limit (${maxBytes / (1024 * 1024)} MB)")
+            }
+            out.write(buf, 0, read)
+        }
+        return out.toByteArray()
+    }
+
     private fun httpGetBytes(urlStr: String, timeoutMs: Int): Pair<Int, ByteArray> {
         val r = httpGetBytesWithContentType(urlStr, timeoutMs)
         return r.code to r.bytes
@@ -1036,6 +1055,7 @@ object EsclNetworkClient {
     private fun httpGetBytesWithContentType(urlStr: String, timeoutMs: Int): HttpBinaryResponse {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
+            instanceFollowRedirects = false
             connectTimeout = minOf(timeoutMs, 10000)
             readTimeout = timeoutMs
             useCaches = false
@@ -1048,7 +1068,7 @@ object EsclNetworkClient {
             val retryAfterSec = conn.getHeaderField("Retry-After")?.trim()?.toLongOrNull()
             val retryMs = if (retryAfterSec != null && retryAfterSec > 0L) retryAfterSec * 1000L else 900L
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-            val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+            val bytes = stream?.use { readStreamBounded(it, MAX_SCAN_RESPONSE_BYTES) } ?: ByteArray(0)
             val expectedLen = conn.contentLengthLong
             if (code == 200 && expectedLen > 0L && bytes.size.toLong() != expectedLen) {
                 throw java.io.IOException("Incomplete printer image transfer (${bytes.size}/$expectedLen bytes)")
@@ -1062,6 +1082,7 @@ object EsclNetworkClient {
     private fun httpPostXml(urlStr: String, xmlBody: String, timeoutMs: Int): Triple<Int, String?, String> {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
+            instanceFollowRedirects = false
             doOutput = true
             connectTimeout = minOf(timeoutMs, 10000)
             readTimeout = timeoutMs
@@ -1074,7 +1095,7 @@ object EsclNetworkClient {
             val code = conn.responseCode
             val location = conn.getHeaderField("Location") ?: conn.getHeaderField("location")
             val body = (if (code in 200..299) conn.inputStream else conn.errorStream)
-                ?.use { it.readBytes().toString(Charsets.UTF_8) }
+                ?.use { readStreamBounded(it, MAX_XML_RESPONSE_BYTES).toString(Charsets.UTF_8) }
                 .orEmpty()
             Triple(code, location, body)
         } finally {
@@ -1085,6 +1106,7 @@ object EsclNetworkClient {
     private fun httpDelete(urlStr: String) {
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "DELETE"
+            instanceFollowRedirects = false
             connectTimeout = 2500
             readTimeout = 2500
             setRequestProperty("Connection", "close")

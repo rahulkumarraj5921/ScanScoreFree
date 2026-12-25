@@ -40,6 +40,15 @@ object ShareAndExportHelper {
     internal fun sanitizeFilenamePart(raw: String, fallback: String): String =
         raw.replace(Regex("[^A-Za-z0-9_-]"), "_").trim('_').take(28).ifBlank { fallback }
 
+    internal fun escapeCsvCell(raw: String): String {
+        val neutralized = if (raw.isNotEmpty() && raw[0] in charArrayOf('=', '+', '-', '@', '\t', '\r')) {
+            "'$raw"
+        } else {
+            raw
+        }
+        return neutralized.replace("\"", "\"\"")
+    }
+
     internal fun isSafeExternalUrl(url: String): Boolean {
         val trimmed = url.trim().lowercase()
         return trimmed.startsWith("https://") || trimmed.startsWith("http://")
@@ -198,7 +207,7 @@ object ShareAndExportHelper {
 
             ranked.forEachIndexed { idx, s ->
                 val marked = JsonCodec.fromMarkedOptionsJson(s.markedOptionsJson)
-                writer.write("${idx + 1},\"${s.rollNumber}\",\"${s.studentNameSnapshot.replace("\"", "\"\"")}\",${s.detectedSetCode},${s.attendanceStatus},${GradingEngine.formatScore(s.totalScore)},${GradingEngine.formatScore(s.maxScore)},${GradingEngine.formatScore(s.percentage)},${s.letterGrade},${s.correctCount},${s.wrongCount},${s.skippedCount}")
+                writer.write("${idx + 1},\"${escapeCsvCell(s.rollNumber)}\",\"${escapeCsvCell(s.studentNameSnapshot)}\",${s.detectedSetCode},${s.attendanceStatus},${GradingEngine.formatScore(s.totalScore)},${GradingEngine.formatScore(s.maxScore)},${GradingEngine.formatScore(s.percentage)},${s.letterGrade},${s.correctCount},${s.wrongCount},${s.skippedCount}")
                 for (q in 1..exam.questionCount) {
                     val opts = marked[q].orEmpty().joinToString("/") { ('A' + it).toString() }
                     writer.write(",\"$opts\"")

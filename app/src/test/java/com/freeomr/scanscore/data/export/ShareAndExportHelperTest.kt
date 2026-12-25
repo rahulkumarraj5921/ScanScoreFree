@@ -39,6 +39,16 @@ class ShareAndExportHelperTest {
     }
 
     @Test
+    fun `escapes CSV cells against formula injection and embedded quotes`() {
+        assertEquals("'=1+1", ShareAndExportHelper.escapeCsvCell("=1+1"))
+        assertEquals("'+cmd|' /C calc'!A0", ShareAndExportHelper.escapeCsvCell("+cmd|' /C calc'!A0"))
+        assertEquals("'-SUM(A1:A2)", ShareAndExportHelper.escapeCsvCell("-SUM(A1:A2)"))
+        assertEquals("'@HYPERLINK(\"\"http://x\"\")", ShareAndExportHelper.escapeCsvCell("@HYPERLINK(\"http://x\")"))
+        assertEquals("Rahul \"\"Topper\"\" Kumar", ShareAndExportHelper.escapeCsvCell("Rahul \"Topper\" Kumar"))
+        assertEquals("0012", ShareAndExportHelper.escapeCsvCell("0012"))
+    }
+
+    @Test
     fun `checked OMR PDF helpers scale resolution, sort scans, and classify preview rings accurately`() {
         assertEquals(1440, ReportPdfGenerator.computeCheckedOmrTargetMaxDim(32))
         assertEquals(1200, ReportPdfGenerator.computeCheckedOmrTargetMaxDim(80))

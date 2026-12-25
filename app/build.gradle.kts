@@ -16,8 +16,8 @@ android {
         applicationId = "com.freeomr.scanscore"
         minSdk = 24
         targetSdk = 35
-        versionCode = 39
-        versionName = "1.9.29"
+        versionCode = 40
+        versionName = "1.9.30"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -47,7 +47,8 @@ android {
 
     buildTypes {
         release {
-            isMinifyEnabled = false
+            isMinifyEnabled = true
+            isShrinkResources = true
             val hasReleaseKey = signingConfigs.findByName("release")?.storeFile?.exists() == true
             signingConfig = if (hasReleaseKey) {
                 signingConfigs.getByName("release")

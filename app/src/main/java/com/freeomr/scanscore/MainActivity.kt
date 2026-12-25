@@ -387,8 +387,12 @@ fun ScanScoreRootApp(
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
     val hostWindow = (context as? Activity)?.window
-    DisposableEffect(currentRoute, lockConfig.enabled, hostWindow) {
-        val blockCapture = lockConfig.enabled && currentRoute == Routes.ANSWER_KEY
+    val fullAppLockedNow = lockConfig.enabled && lockConfig.lockEntireApp && !isSessionUnlocked
+    val blockCapture = (lockConfig.enabled && currentRoute == Routes.ANSWER_KEY) ||
+        fullAppLockedNow ||
+        pendingProtectedAction != null ||
+        showPinSetupDialog
+    DisposableEffect(blockCapture, hostWindow) {
         if (blockCapture && hostWindow != null) {
             hostWindow.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         }

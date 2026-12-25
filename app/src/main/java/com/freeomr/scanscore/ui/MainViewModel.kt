@@ -599,8 +599,24 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(safeHandler) {
             runCatching {
                 val json = withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    val maxBytes = 25 * 1024 * 1024
+                    val stream = context.contentResolver.openInputStream(uri)
                         ?: throw IllegalStateException("Cannot read file")
+                    stream.use { input ->
+                        val out = java.io.ByteArrayOutputStream()
+                        val buf = ByteArray(16 * 1024)
+                        var total = 0
+                        while (true) {
+                            val read = input.read(buf)
+                            if (read <= 0) break
+                            total += read
+                            if (total > maxBytes) {
+                                throw IllegalArgumentException("Backup file is too large (max 25 MB)")
+                            }
+                            out.write(buf, 0, read)
+                        }
+                        out.toString("UTF-8")
+                    }
                 }
                 BackupRestoreManager.restoreBackupJson(json, db)
             }.onSuccess { count ->

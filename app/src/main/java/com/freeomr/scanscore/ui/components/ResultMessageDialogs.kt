@@ -24,17 +24,18 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Message
 import androidx.compose.material.icons.automirrored.rounded.Send
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Groups
-import androidx.compose.material.icons.rounded.Message
 import androidx.compose.material.icons.rounded.PhoneDisabled
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Sms
-import androidx.compose.material.icons.rounded.Undo
+import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -56,8 +57,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -66,6 +69,7 @@ import androidx.compose.ui.window.DialogProperties
 import com.freeomr.scanscore.data.local.ScanResultEntity
 import com.freeomr.scanscore.domain.model.ExamConfig
 import com.freeomr.scanscore.domain.model.MessageChannel
+import com.freeomr.scanscore.domain.model.MessageLanguagePreset
 import com.freeomr.scanscore.domain.model.ResultMessageTemplate
 import com.freeomr.scanscore.domain.omr.GradingEngine
 import com.freeomr.scanscore.ui.theme.ScanTheme
@@ -86,6 +90,8 @@ data class QueueStudentMessageItem(
 @Composable
 fun ResultMessageTemplateDialog(
     coachingName: String,
+    coachingPhone: String = "",
+    coachingAddress: String = "",
     initialTemplate: String,
     initialChannel: MessageChannel,
     initialCountryCode: String,
@@ -97,7 +103,14 @@ fun ResultMessageTemplateDialog(
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val palette = ScanTheme.colors
-    var draftTemplate by remember { mutableStateOf(initialTemplate) }
+    var draftValue by remember {
+        mutableStateOf(
+            TextFieldValue(
+                text = initialTemplate,
+                selection = TextRange(initialTemplate.length)
+            )
+        )
+    }
     var draftChannel by remember { mutableStateOf(initialChannel) }
     var draftCountryCode by remember { mutableStateOf(initialCountryCode) }
 
@@ -114,7 +127,7 @@ fun ResultMessageTemplateDialog(
         previewScan ?: ScanResultEntity(
             id = 0L,
             examId = sampleExam.id,
-            studentNameSnapshot = "Rahul Kumar",
+            studentNameSnapshot = "राहुल कुमार",
             rollNumber = "102",
             detectedSetCode = "A",
             correctCount = 42,
@@ -127,8 +140,16 @@ fun ResultMessageTemplateDialog(
             letterGrade = "A"
         )
     }
-    val previewText = remember(draftTemplate, coachingName, sampleExam, sampleScan, previewRank) {
-        ResultMessageTemplate.renderMessage(draftTemplate, coachingName, sampleExam, sampleScan, previewRank)
+    val previewText = remember(draftValue.text, coachingName, coachingPhone, coachingAddress, sampleExam, sampleScan, previewRank) {
+        ResultMessageTemplate.renderMessage(
+            template = draftValue.text,
+            coachingName = coachingName,
+            exam = sampleExam,
+            scan = sampleScan,
+            rank = previewRank,
+            coachingPhone = coachingPhone,
+            coachingAddress = coachingAddress
+        )
     }
 
     Dialog(
@@ -161,7 +182,7 @@ fun ResultMessageTemplateDialog(
                             .background(colorScheme.primaryContainer),
                         contentAlignment = Alignment.Center
                     ) {
-                        Icon(Icons.Rounded.Message, null, tint = colorScheme.primary, modifier = Modifier.size(21.dp))
+                        Icon(Icons.AutoMirrored.Rounded.Message, null, tint = colorScheme.primary, modifier = Modifier.size(21.dp))
                     }
                     Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
@@ -228,9 +249,44 @@ fun ResultMessageTemplateDialog(
                     )
                 }
 
+                // Language Preset Switcher (Hindi default / Hinglish / English)
+                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                        Icon(Icons.Rounded.Translate, null, tint = colorScheme.primary, modifier = Modifier.size(15.dp))
+                        Text("Message Language Preset", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colorScheme.onSurfaceVariant)
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        MessageLanguagePreset.entries.forEach { preset ->
+                            val isSelected = draftValue.text.trim() == preset.template.trim()
+                            Surface(
+                                onClick = {
+                                    draftValue = TextFieldValue(
+                                        text = preset.template,
+                                        selection = TextRange(preset.template.length)
+                                    )
+                                },
+                                modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (isSelected) colorScheme.primaryContainer else colorScheme.surfaceVariant,
+                                border = BorderStroke(1.dp, if (isSelected) colorScheme.primary else colorScheme.outline)
+                            ) {
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp)) {
+                                    Text(
+                                        text = preset.label,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
+                                        color = if (isSelected) colorScheme.onPrimaryContainer else colorScheme.onSurface,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        "Tap any placeholder to insert:",
+                        "Place cursor in message, then tap placeholder to insert:",
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colorScheme.onSurfaceVariant
@@ -244,11 +300,16 @@ fun ResultMessageTemplateDialog(
                         ResultMessageTemplate.placeholders.forEach { ph ->
                             Surface(
                                 onClick = {
-                                    draftTemplate = if (draftTemplate.isBlank() || draftTemplate.endsWith(" ") || draftTemplate.endsWith("\n")) {
-                                        draftTemplate + ph.token
-                                    } else {
-                                        "$draftTemplate ${ph.token}"
-                                    }
+                                    val (updatedText, newCursor) = ResultMessageTemplate.insertPlaceholderAtSelection(
+                                        text = draftValue.text,
+                                        selStart = draftValue.selection.start,
+                                        selEnd = draftValue.selection.end,
+                                        token = ph.token
+                                    )
+                                    draftValue = TextFieldValue(
+                                        text = updatedText,
+                                        selection = TextRange(newCursor)
+                                    )
                                 },
                                 shape = RoundedCornerShape(50),
                                 color = colorScheme.primaryContainer,
@@ -267,13 +328,13 @@ fun ResultMessageTemplateDialog(
                 }
 
                 OutlinedTextField(
-                    value = draftTemplate,
-                    onValueChange = { draftTemplate = it },
+                    value = draftValue,
+                    onValueChange = { draftValue = it },
                     label = { Text("Coaching Message Template") },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 132.dp, max = 210.dp),
-                    maxLines = 8,
+                        .heightIn(min = 152.dp, max = 230.dp),
+                    maxLines = 10,
                     shape = RoundedCornerShape(14.dp)
                 )
 
@@ -305,10 +366,15 @@ fun ResultMessageTemplateDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = { draftTemplate = ResultMessageTemplate.DEFAULT_TEMPLATE }) {
+                    TextButton(
+                        onClick = {
+                            val def = ResultMessageTemplate.DEFAULT_TEMPLATE_HINDI
+                            draftValue = TextFieldValue(text = def, selection = TextRange(def.length))
+                        }
+                    ) {
                         Icon(Icons.Rounded.RestartAlt, null, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
-                        Text("Reset Default", fontSize = 12.5.sp)
+                        Text("Reset Hindi", fontSize = 12.5.sp)
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         OutlinedButton(onClick = onDismiss, shape = RoundedCornerShape(12.dp)) {
@@ -317,7 +383,7 @@ fun ResultMessageTemplateDialog(
                         Button(
                             onClick = {
                                 onSave(
-                                    draftTemplate.ifBlank { ResultMessageTemplate.DEFAULT_TEMPLATE },
+                                    draftValue.text.ifBlank { ResultMessageTemplate.DEFAULT_TEMPLATE_HINDI },
                                     draftChannel,
                                     ResultMessageTemplate.sanitizeCountryCode(draftCountryCode)
                                 )
@@ -650,7 +716,7 @@ fun BulkResultMessageQueueDialog(
                                     ) {
                                         if (row.isSent) {
                                             TextButton(onClick = { onToggleSent(row, false) }) {
-                                                Icon(Icons.Rounded.Undo, null, modifier = Modifier.size(15.dp))
+                                                Icon(Icons.AutoMirrored.Rounded.Undo, null, modifier = Modifier.size(15.dp))
                                                 Spacer(Modifier.width(4.dp))
                                                 Text("Undo", fontSize = 12.sp)
                                             }

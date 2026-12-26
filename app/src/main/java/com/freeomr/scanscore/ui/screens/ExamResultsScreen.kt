@@ -181,199 +181,126 @@ fun ExamResultsScreen(
             .fillMaxSize()
             .background(colorScheme.background)
     ) {
-        // Header (mirrors rank.webp)
+        // Clean, spacious top header bar
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(onClick = onBack) {
                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = colorScheme.onBackground)
             }
-            Text(
-                text = exam.title,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.Bold,
-                color = colorScheme.onBackground,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f)
-            )
-            Surface(
-                onClick = { onOpenReportStudio(null) },
-                modifier = Modifier.heightIn(min = 44.dp),
-                shape = RoundedCornerShape(10.dp),
-                color = colorScheme.surface,
-                border = BorderStroke(1.dp, colorScheme.outline)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Icon(Icons.Rounded.PictureAsPdf, null, tint = colorScheme.error, modifier = Modifier.size(16.dp))
-                    Text("Export PDF", fontWeight = FontWeight.SemiBold, fontSize = 13.sp, color = colorScheme.onSurface)
-                }
-            }
-            IconButton(onClick = onExportCsv) {
-                Icon(Icons.Rounded.FileDownload, contentDescription = "Export CSV", tint = colorScheme.primary)
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = exam.title,
+                    fontSize = 19.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = colorScheme.onBackground,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = "${exam.subject.ifBlank { "General" }} • ${exam.questionCount}Q • ${presentScans.size} graded",
+                    fontSize = 11.5.sp,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
             if (onOpenHardwareScanner != null) {
-                IconButton(onClick = onOpenHardwareScanner) {
-                    Icon(Icons.Rounded.Print, contentDescription = "Wi-Fi / ADF Scanner", tint = colorScheme.primary)
+                Surface(
+                    onClick = onOpenHardwareScanner,
+                    shape = RoundedCornerShape(12.dp),
+                    color = colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.28f)),
+                    modifier = Modifier.heightIn(min = 40.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Icon(Icons.Rounded.Print, contentDescription = "Wi-Fi / ADF Scanner", tint = colorScheme.onPrimaryContainer, modifier = Modifier.size(16.dp))
+                        Text("Scanner", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colorScheme.onPrimaryContainer)
+                    }
                 }
             }
         }
 
-        // Export & Share banner
-        Surface(
-            onClick = onExportCsv,
+        // Sleek 2x2 Quick Actions Grid (replaces tall stacked banners)
+        val isExportingChecked = checkedOmrExportProgress != null
+        val canUseScans = presentScans.isNotEmpty()
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = ScanTouchTargets.MinSize)
                 .padding(horizontal = 16.dp),
-            shape = RoundedCornerShape(12.dp),
-            color = colorScheme.surface,
-            border = BorderStroke(1.dp, colorScheme.outline)
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Icons.Rounded.Share, null, tint = colorScheme.primary, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    "Export CSV spreadsheet & share full marks",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Card 1: Send Result Messages
+                if (onOpenMessageQueue != null) {
+                    ResultsQuickActionTile(
+                        modifier = Modifier.weight(1f),
+                        title = "Send Messages",
+                        subtitle = if (sentMessageCount > 0) "$sentMessageCount/${presentScans.size} sent • SMS/WA" else "Hindi SMS / WA queue",
+                        icon = Icons.Rounded.Sms,
+                        iconTint = colorScheme.primary,
+                        iconBg = colorScheme.primaryContainer,
+                        enabled = canUseScans,
+                        onClick = onOpenMessageQueue
+                    )
+                }
+                // Card 2: Checked OMR Sheets PDF
+                if (onDownloadAllCheckedOmr != null) {
+                    ResultsQuickActionTile(
+                        modifier = Modifier.weight(1f),
+                        title = if (isExportingChecked) "Generating PDF..." else "Checked OMR",
+                        subtitle = checkedOmrExportProgress ?: "${presentScans.size} sheets • 1/page",
+                        icon = Icons.AutoMirrored.Rounded.FactCheck,
+                        iconTint = palette.passFg,
+                        iconBg = palette.passBg,
+                        enabled = canUseScans && !isExportingChecked,
+                        showProgress = isExportingChecked,
+                        onClick = onDownloadAllCheckedOmr
+                    )
+                }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // Card 3: Export CSV
+                ResultsQuickActionTile(
+                    modifier = Modifier.weight(1f),
+                    title = "Export CSV",
+                    subtitle = "Excel marks sheet",
+                    icon = Icons.Rounded.FileDownload,
+                    iconTint = palette.tilePrintFg,
+                    iconBg = palette.tilePrintBg,
+                    enabled = true,
+                    onClick = onExportCsv
+                )
+                // Card 4: Report Studio / Merit PDF
+                ResultsQuickActionTile(
+                    modifier = Modifier.weight(1f),
+                    title = "Merit / PDF",
+                    subtitle = "Report cards & rank",
+                    icon = Icons.Rounded.PictureAsPdf,
+                    iconTint = colorScheme.error,
+                    iconBg = palette.redBg,
+                    enabled = true,
+                    onClick = { onOpenReportStudio(null) }
+                )
+            }
+            if (isExportingChecked) {
+                LinearProgressIndicator(
+                    modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(50)),
                     color = colorScheme.primary,
-                    modifier = Modifier.weight(1f)
+                    trackColor = colorScheme.surfaceVariant,
+                    gapSize = 0.dp
                 )
             }
         }
 
-        if (onDownloadAllCheckedOmr != null) {
-            val isExportingChecked = checkedOmrExportProgress != null
-            val canDownloadChecked = presentScans.isNotEmpty() && !isExportingChecked
-            Spacer(Modifier.height(6.dp))
-            Surface(
-                onClick = { if (canDownloadChecked) onDownloadAllCheckedOmr() },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = ScanTouchTargets.MinSize)
-                    .padding(horizontal = 16.dp),
-                shape = RoundedCornerShape(12.dp),
-                color = if (presentScans.isNotEmpty()) colorScheme.primaryContainer else colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, if (presentScans.isNotEmpty()) colorScheme.primary.copy(alpha = 0.35f) else colorScheme.outline)
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.AutoMirrored.Rounded.FactCheck,
-                            contentDescription = null,
-                            tint = if (presentScans.isNotEmpty()) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(19.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = checkedOmrExportProgress ?: "Download All Checked OMR Sheets PDF (${presentScans.size})",
-                                fontSize = 12.8.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (presentScans.isNotEmpty()) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = if (isExportingChecked) "Generating preview sheets with green/red rings..."
-                                else "All students' preview-checked sheets together • 1 per page",
-                                fontSize = 11.sp,
-                                color = colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (isExportingChecked) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 2.dp,
-                                color = colorScheme.primary
-                            )
-                        } else {
-                            Icon(
-                                Icons.Rounded.PictureAsPdf,
-                                contentDescription = null,
-                                tint = if (presentScans.isNotEmpty()) colorScheme.error else colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(17.dp)
-                            )
-                        }
-                    }
-                    if (isExportingChecked) {
-                        Spacer(Modifier.height(6.dp))
-                        LinearProgressIndicator(
-                            modifier = Modifier.fillMaxWidth(),
-                            color = colorScheme.primary
-                        )
-                    }
-                }
-            }
-        }
-
-        if (onOpenMessageQueue != null) {
-            Spacer(Modifier.height(6.dp))
-            Surface(
-                onClick = { if (presentScans.isNotEmpty()) onOpenMessageQueue() },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = ScanTouchTargets.MinSize)
-                    .padding(horizontal = 16.dp),
-                shape = RoundedCornerShape(12.dp),
-                color = if (presentScans.isNotEmpty()) colorScheme.surface else colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, if (presentScans.isNotEmpty()) colorScheme.primary.copy(alpha = 0.4f) else colorScheme.outline)
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Icon(
-                        Icons.Rounded.Sms,
-                        contentDescription = null,
-                        tint = if (presentScans.isNotEmpty()) colorScheme.primary else colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(19.dp)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = if (sentMessageCount > 0) {
-                                "Send Result Messages ($sentMessageCount/${presentScans.size} sent)"
-                            } else {
-                                "Send Result Messages (SMS / WhatsApp)"
-                            },
-                            fontSize = 12.8.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = if (presentScans.isNotEmpty()) colorScheme.onSurface else colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                        Text(
-                            text = "Custom coaching template • 1-tap queue for all students",
-                            fontSize = 11.sp,
-                            color = colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    StatusPill(
-                        "Send",
-                        if (presentScans.isNotEmpty()) colorScheme.primaryContainer else colorScheme.surfaceVariant,
-                        if (presentScans.isNotEmpty()) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-        }
-
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(6.dp))
 
         // Tabs: Students (N) | Class analysis
         TabRow(
@@ -1089,22 +1016,24 @@ private fun RankedStudentCard(
                 progress = { (scan.percentage / 100.0).toFloat().coerceIn(0f, 1f) },
                 modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(50)),
                 color = scoreColor,
-                trackColor = colorScheme.surfaceVariant
+                trackColor = colorScheme.surfaceVariant,
+                gapSize = 0.dp,
+                drawStopIndicator = {}
             )
 
             Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (onSendMessage != null) {
                     OutlinedButton(
                         onClick = onSendMessage,
-                        modifier = Modifier.heightIn(min = ScanTouchTargets.MinSize),
-                        shape = RoundedCornerShape(10.dp),
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
-                        border = BorderStroke(1.dp, colorScheme.outline)
+                        modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                        shape = RoundedCornerShape(11.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        border = BorderStroke(1.dp, colorScheme.primary.copy(alpha = 0.35f))
                     ) {
                         Icon(Icons.Rounded.Sms, null, modifier = Modifier.size(15.dp), tint = colorScheme.primary)
                         Spacer(Modifier.width(4.dp))
@@ -1113,9 +1042,9 @@ private fun RankedStudentCard(
                 }
                 OutlinedButton(
                     onClick = onWhatsApp,
-                    modifier = Modifier.heightIn(min = ScanTouchTargets.MinSize),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                    shape = RoundedCornerShape(11.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                     border = BorderStroke(1.dp, colorScheme.outline)
                 ) {
                     Icon(Icons.Rounded.Share, null, modifier = Modifier.size(15.dp), tint = colorScheme.primary)
@@ -1124,15 +1053,79 @@ private fun RankedStudentCard(
                 }
                 OutlinedButton(
                     onClick = onViewReport,
-                    modifier = Modifier.heightIn(min = ScanTouchTargets.MinSize),
-                    shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                    modifier = Modifier.weight(1f).heightIn(min = 42.dp),
+                    shape = RoundedCornerShape(11.dp),
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
                     border = BorderStroke(1.dp, colorScheme.outline)
                 ) {
                     Icon(Icons.Rounded.PictureAsPdf, null, modifier = Modifier.size(15.dp), tint = colorScheme.error)
                     Spacer(Modifier.width(4.dp))
                     Text("PDF", fontSize = 12.sp, color = colorScheme.onSurface, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ResultsQuickActionTile(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    iconTint: Color,
+    iconBg: Color,
+    enabled: Boolean,
+    showProgress: Boolean = false,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        onClick = { if (enabled) onClick() },
+        modifier = modifier.heightIn(min = 56.dp),
+        shape = RoundedCornerShape(14.dp),
+        color = if (enabled) colorScheme.surface else colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        border = BorderStroke(1.dp, if (enabled) colorScheme.outline else colorScheme.outlineVariant)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (enabled) iconBg else colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                if (showProgress) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = iconTint)
+                } else {
+                    Icon(
+                        icon,
+                        contentDescription = null,
+                        tint = if (enabled) iconTint else colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = title,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (enabled) colorScheme.onSurface else colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    fontSize = 10.5.sp,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

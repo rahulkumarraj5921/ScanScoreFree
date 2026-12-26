@@ -6,24 +6,59 @@ import com.freeomr.scanscore.domain.model.ResultMessageTemplate
 
 /**
  * Private SharedPreferences persistence for per-coaching result message templates,
- * preferred send channel (SMS / WhatsApp), country code, and per-exam sent scan IDs.
- * Automatically excluded from Google Drive auto-backup via backup_rules.xml.
+ * coaching contact info (phone & address), preferred send channel (SMS / WhatsApp),
+ * country code, and per-exam sent scan IDs.
+ * Excluded from Google Drive auto-backup via backup_rules.xml.
  */
 class ResultMessagePreferences(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     fun readTemplate(workspaceId: Long): String {
         val saved = prefs.getString(keyTemplate(workspaceId), null)
-        return if (saved.isNullOrBlank()) ResultMessageTemplate.DEFAULT_TEMPLATE else saved
+        return if (saved.isNullOrBlank()) ResultMessageTemplate.DEFAULT_TEMPLATE_HINDI else saved
     }
 
     fun saveTemplate(workspaceId: Long, template: String) {
         val clean = template.trim()
-        if (clean.isEmpty() || clean == ResultMessageTemplate.DEFAULT_TEMPLATE) {
+        if (clean.isEmpty() || clean == ResultMessageTemplate.DEFAULT_TEMPLATE_HINDI) {
             prefs.edit().remove(keyTemplate(workspaceId)).apply()
         } else {
             prefs.edit().putString(keyTemplate(workspaceId), clean).apply()
         }
+    }
+
+    fun readCoachingPhone(workspaceId: Long): String =
+        prefs.getString(keyCoachingPhone(workspaceId), null)
+            ?.takeIf { it.isNotBlank() }
+            ?: prefs.getString(KEY_FALLBACK_ORG_PHONE, "").orEmpty()
+
+    fun saveCoachingPhone(workspaceId: Long?, phone: String) {
+        val clean = phone.trim()
+        val editor = prefs.edit()
+        if (workspaceId != null && workspaceId > 0L) {
+            if (clean.isEmpty()) editor.remove(keyCoachingPhone(workspaceId))
+            else editor.putString(keyCoachingPhone(workspaceId), clean)
+        }
+        if (clean.isEmpty()) editor.remove(KEY_FALLBACK_ORG_PHONE)
+        else editor.putString(KEY_FALLBACK_ORG_PHONE, clean)
+        editor.apply()
+    }
+
+    fun readCoachingAddress(workspaceId: Long): String =
+        prefs.getString(keyCoachingAddress(workspaceId), null)
+            ?.takeIf { it.isNotBlank() }
+            ?: prefs.getString(KEY_FALLBACK_ORG_ADDRESS, "").orEmpty()
+
+    fun saveCoachingAddress(workspaceId: Long?, address: String) {
+        val clean = address.trim()
+        val editor = prefs.edit()
+        if (workspaceId != null && workspaceId > 0L) {
+            if (clean.isEmpty()) editor.remove(keyCoachingAddress(workspaceId))
+            else editor.putString(keyCoachingAddress(workspaceId), clean)
+        }
+        if (clean.isEmpty()) editor.remove(KEY_FALLBACK_ORG_ADDRESS)
+        else editor.putString(KEY_FALLBACK_ORG_ADDRESS, clean)
+        editor.apply()
     }
 
     fun readDefaultChannel(): MessageChannel =
@@ -66,11 +101,15 @@ class ResultMessagePreferences(context: Context) {
     }
 
     private fun keyTemplate(workspaceId: Long) = "template_ws_$workspaceId"
+    private fun keyCoachingPhone(workspaceId: Long) = "coaching_phone_ws_$workspaceId"
+    private fun keyCoachingAddress(workspaceId: Long) = "coaching_address_ws_$workspaceId"
     private fun keySentIds(examId: Long) = "sent_exam_$examId"
 
     companion object {
         private const val PREFS_NAME = "scanscore_result_message_prefs"
         private const val KEY_DEFAULT_CHANNEL = "default_channel"
         private const val KEY_COUNTRY_CODE = "default_country_code"
+        private const val KEY_FALLBACK_ORG_PHONE = "fallback_org_phone"
+        private const val KEY_FALLBACK_ORG_ADDRESS = "fallback_org_address"
     }
 }

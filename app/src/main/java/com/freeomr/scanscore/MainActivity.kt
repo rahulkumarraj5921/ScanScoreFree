@@ -286,6 +286,8 @@ fun ScanScoreRootApp(
     var msgChannel by remember { mutableStateOf(messagePrefs.readDefaultChannel()) }
     var msgCountryCode by remember { mutableStateOf(messagePrefs.readCountryCode()) }
     var msgTemplate by remember(selectedWorkspaceId) { mutableStateOf(messagePrefs.readTemplate(selectedWorkspaceId)) }
+    var coachingPhone by remember(selectedWorkspaceId) { mutableStateOf(messagePrefs.readCoachingPhone(selectedWorkspaceId)) }
+    var coachingAddress by remember(selectedWorkspaceId) { mutableStateOf(messagePrefs.readCoachingAddress(selectedWorkspaceId)) }
     var showMsgTemplateDialog by rememberSaveable { mutableStateOf(false) }
     val studentsByClassId = remember(allStudents) { allStudents.groupBy { it.classId } }
     val currentCoachingName = currentWorkspace?.name?.takeIf { it.isNotBlank() } ?: "ScanScore Free"
@@ -314,7 +316,9 @@ fun ScanScoreRootApp(
             coachingName = currentCoachingName,
             exam = examDomain,
             scan = scan,
-            rank = rank
+            rank = rank,
+            coachingPhone = messagePrefs.readCoachingPhone(examDomain.workspaceId),
+            coachingAddress = messagePrefs.readCoachingAddress(examDomain.workspaceId)
         )
         val launched = when (channel) {
             MessageChannel.SMS -> ShareAndExportHelper.openSmsComposer(context, phone, rendered)
@@ -1005,7 +1009,7 @@ fun ScanScoreRootApp(
                         val rankMap = remember(presentRanked) {
                             presentRanked.mapIndexed { idx, s -> s.id to (idx + 1) }.toMap()
                         }
-                        val queueItems = remember(presentRanked, rankMap, workspaceClasses, studentsByClassId, sentScanIds, msgTemplate, currentCoachingName, examDomain) {
+                        val queueItems = remember(presentRanked, rankMap, workspaceClasses, studentsByClassId, sentScanIds, msgTemplate, currentCoachingName, coachingPhone, coachingAddress, examDomain) {
                             presentRanked.map { s ->
                                 val rank = rankMap[s.id] ?: 1
                                 val phone = ResultMessageTemplate.resolveStudentPhone(
@@ -1020,7 +1024,9 @@ fun ScanScoreRootApp(
                                     coachingName = currentCoachingName,
                                     exam = examDomain,
                                     scan = s,
-                                    rank = rank
+                                    rank = rank,
+                                    coachingPhone = coachingPhone,
+                                    coachingAddress = coachingAddress
                                 )
                                 QueueStudentMessageItem(
                                     scan = s,
@@ -1201,9 +1207,18 @@ fun ScanScoreRootApp(
 
                 composable(Routes.MANAGE_ORG) {
                     val orgWorkspace = workspaces.firstOrNull { it.isOrganisation }
+                    val orgTargetId = orgWorkspace?.id ?: selectedWorkspaceId
                     ManageOrgScreen(
                         orgWorkspace = orgWorkspace,
+                        initialPhone = messagePrefs.readCoachingPhone(orgTargetId),
+                        initialAddress = messagePrefs.readCoachingAddress(orgTargetId),
                         onBack = { safePopBackStack() },
+                        onSaveContactInfo = { phone, address ->
+                            messagePrefs.saveCoachingPhone(orgWorkspace?.id, phone)
+                            messagePrefs.saveCoachingAddress(orgWorkspace?.id, address)
+                            coachingPhone = phone
+                            coachingAddress = address
+                        },
                         onSaveOrg = { name, tagline, accentHex, logoUri ->
                             vm.saveWorkspaceBranding(name, tagline, accentHex, logoUri, context)
                         }
@@ -1281,6 +1296,8 @@ fun ScanScoreRootApp(
     if (showMsgTemplateDialog) {
         ResultMessageTemplateDialog(
             coachingName = currentCoachingName,
+            coachingPhone = coachingPhone,
+            coachingAddress = coachingAddress,
             initialTemplate = messagePrefs.readTemplate(selectedWorkspaceId),
             initialChannel = msgChannel,
             initialCountryCode = msgCountryCode,

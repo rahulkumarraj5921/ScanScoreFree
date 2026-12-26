@@ -15,58 +15,135 @@ enum class MessageChannel(val storageKey: String, val label: String) {
     }
 }
 
+enum class MessageLanguagePreset(val label: String, val template: String) {
+    HINDI("हिंदी", ResultMessageTemplate.DEFAULT_TEMPLATE_HINDI),
+    HINGLISH("Hinglish", ResultMessageTemplate.DEFAULT_TEMPLATE_HINGLISH),
+    ENGLISH("English", ResultMessageTemplate.DEFAULT_TEMPLATE_ENGLISH)
+}
+
 data class MessagePlaceholder(
     val token: String,
     val label: String
 )
 
 /**
- * Pure Kotlin message template renderer, strict class-scoped phone resolver, and
- * phone normalizer for Play Store-safe SMS / WhatsApp result messaging.
+ * Pure Kotlin message template renderer, cursor-aware placeholder inserter,
+ * strict class-scoped phone resolver, and phone normalizer for Play Store-safe
+ * SMS / WhatsApp result messaging.
  */
 object ResultMessageTemplate {
 
-    const val DEFAULT_TEMPLATE: String =
-        "Hello {name}, your result for {exam} ({coaching}) is out!\n" +
+    const val DEFAULT_TEMPLATE_HINDI: String =
+        "नमस्ते {name},\n" +
+            "{coaching} की परीक्षा {exam} का आपका परिणाम जारी हो गया है।\n" +
+            "रोल नं: {roll} | सेट: {set}\n" +
+            "अंक: {score}/{max} ({percent}%) | रैंक: #{rank} | ग्रेड: {grade}\n" +
+            "सही: {correct} | गलत: {wrong} | छोड़े गए: {skipped}\n" +
+            "स्थिति: {status}\n" +
+            "संपर्क: {phone}\n" +
+            "पता: {address}"
+
+    const val DEFAULT_TEMPLATE_HINGLISH: String =
+        "Namaste {name},\n" +
+            "{coaching} ke exam {exam} ka aapka result aa gaya hai.\n" +
             "Roll No: {roll} | Set: {set}\n" +
-            "Score: {score}/{max} ({percent}%) | Grade: {grade} | Rank: #{rank}\n" +
+            "Marks: {score}/{max} ({percent}%) | Rank: #{rank} | Grade: {grade}\n" +
+            "Sahi: {correct} | Galat: {wrong} | Chhode: {skipped}\n" +
+            "Status: {status}\n" +
+            "Sampark: {phone}\n" +
+            "Pata: {address}"
+
+    const val DEFAULT_TEMPLATE_ENGLISH: String =
+        "Hello {name},\n" +
+            "Your result for {exam} ({coaching}) is out!\n" +
+            "Roll No: {roll} | Set: {set}\n" +
+            "Score: {score}/{max} ({percent}%) | Rank: #{rank} | Grade: {grade}\n" +
             "Correct: {correct} | Wrong: {wrong} | Skipped: {skipped}\n" +
-            "Status: {status}"
+            "Status: {status}\n" +
+            "Contact: {phone}\n" +
+            "Address: {address}"
+
+    const val DEFAULT_TEMPLATE: String = DEFAULT_TEMPLATE_HINDI
 
     val placeholders: List<MessagePlaceholder> = listOf(
-        MessagePlaceholder("{name}", "Name"),
-        MessagePlaceholder("{roll}", "Roll No"),
-        MessagePlaceholder("{score}", "Score"),
-        MessagePlaceholder("{max}", "Max"),
+        MessagePlaceholder("{name}", "नाम"),
+        MessagePlaceholder("{roll}", "रोल नं"),
+        MessagePlaceholder("{score}", "अंक"),
+        MessagePlaceholder("{max}", "पूर्णांक"),
         MessagePlaceholder("{percent}", "%"),
-        MessagePlaceholder("{rank}", "Rank"),
-        MessagePlaceholder("{grade}", "Grade"),
-        MessagePlaceholder("{status}", "Pass/Fail"),
-        MessagePlaceholder("{correct}", "Correct"),
-        MessagePlaceholder("{wrong}", "Wrong"),
-        MessagePlaceholder("{skipped}", "Skipped"),
-        MessagePlaceholder("{set}", "Set"),
-        MessagePlaceholder("{exam}", "Exam"),
-        MessagePlaceholder("{subject}", "Subject"),
-        MessagePlaceholder("{class}", "Class"),
-        MessagePlaceholder("{coaching}", "Coaching")
+        MessagePlaceholder("{rank}", "रैंक"),
+        MessagePlaceholder("{grade}", "ग्रेड"),
+        MessagePlaceholder("{status}", "स्थिति"),
+        MessagePlaceholder("{correct}", "सही"),
+        MessagePlaceholder("{wrong}", "गलत"),
+        MessagePlaceholder("{skipped}", "छोड़े"),
+        MessagePlaceholder("{set}", "सेट"),
+        MessagePlaceholder("{exam}", "परीक्षा"),
+        MessagePlaceholder("{subject}", "विषय"),
+        MessagePlaceholder("{class}", "कक्षा"),
+        MessagePlaceholder("{coaching}", "कोचिंग"),
+        MessagePlaceholder("{phone}", "फ़ोन"),
+        MessagePlaceholder("{address}", "पता")
     )
+
+    private fun containsDevanagari(text: String): Boolean =
+        text.any { it in '\u0900'..'\u097F' }
+
+    /**
+     * Inserts a placeholder token exactly at the current cursor/selection range
+     * instead of appending to the end of the template, returning updated text and cursor index.
+     */
+    fun insertPlaceholderAtSelection(
+        text: String,
+        selStart: Int,
+        selEnd: Int,
+        token: String
+    ): Pair<String, Int> {
+        val start = minOf(selStart, selEnd).coerceIn(0, text.length)
+        val end = maxOf(selStart, selEnd).coerceIn(0, text.length)
+        val before = text.substring(0, start)
+        val after = text.substring(end)
+
+        val needLeadingSpace = before.isNotEmpty() && !before.last().isWhitespace() &&
+            before.last() !in charArrayOf('(', '[', '{', ':', ',', '/', '|', '-')
+        val needTrailingSpace = after.isNotEmpty() && !after.first().isWhitespace() &&
+            after.first() !in charArrayOf(')', ']', '}', '.', ',', '!', '?', ':', ';', '/', '|', '-')
+
+        val inserted = buildString {
+            if (needLeadingSpace) append(' ')
+            append(token)
+            if (needTrailingSpace) append(' ')
+        }
+        val newText = before + inserted + after
+        val cursorAfterToken = start + (if (needLeadingSpace) 1 else 0) + token.length
+        return newText to cursorAfterToken
+    }
 
     fun renderMessage(
         template: String,
         coachingName: String,
         exam: ExamConfig,
         scan: ScanResultEntity,
-        rank: Int
+        rank: Int,
+        coachingPhone: String = "",
+        coachingAddress: String = ""
     ): String {
-        val effectiveTemplate = template.ifBlank { DEFAULT_TEMPLATE }
+        val effectiveTemplate = template.ifBlank { DEFAULT_TEMPLATE_HINDI }
+        val isHindi = containsDevanagari(effectiveTemplate)
         val cleanCoaching = coachingName.trim().ifBlank { "ScanScore Free" }
-        val cleanName = scan.studentNameSnapshot.trim().ifBlank { "Student" }
+        val cleanName = scan.studentNameSnapshot.trim().ifBlank { if (isHindi) "छात्र" else "Student" }
         val cleanRoll = scan.rollNumber.trim().ifBlank { "-" }
         val cleanClass = exam.className.trim().ifBlank { "-" }
-        val cleanSubject = exam.subject.trim().ifBlank { "General" }
-        val cleanExam = exam.title.trim().ifBlank { "OMR Test" }
-        val statusText = if (scan.passed) "Passed" else "Needs Improvement"
+        val cleanSubject = exam.subject.trim().ifBlank { if (isHindi) "सामान्य" else "General" }
+        val cleanExam = exam.title.trim().ifBlank { if (isHindi) "OMR परीक्षा" else "OMR Test" }
+        val cleanPhone = coachingPhone.trim()
+        val cleanAddress = coachingAddress.trim()
+        val statusText = when {
+            isHindi && scan.passed -> "उत्तीर्ण"
+            isHindi && !scan.passed -> "सुधार आवश्यक"
+            scan.passed -> "Passed"
+            else -> "Needs Improvement"
+        }
         val rankText = if (rank > 0) rank.toString() else "-"
 
         val values = mapOf(
@@ -85,14 +162,25 @@ object ResultMessageTemplate {
             "{correct}" to scan.correctCount.toString(),
             "{wrong}" to scan.wrongCount.toString(),
             "{skipped}" to scan.skippedCount.toString(),
-            "{status}" to statusText
+            "{status}" to statusText,
+            "{phone}" to cleanPhone,
+            "{address}" to cleanAddress
         )
 
-        var output = effectiveTemplate
-        for ((token, replacement) in values) {
-            output = output.replace(token, replacement)
+        val cleanedLines = ArrayList<String>()
+        for (rawLine in effectiveTemplate.lines()) {
+            val onlyMissingPhone = rawLine.contains("{phone}") && cleanPhone.isEmpty() && !rawLine.contains("{name}") && !rawLine.contains("{score}")
+            val onlyMissingAddress = rawLine.contains("{address}") && cleanAddress.isEmpty() && !rawLine.contains("{name}") && !rawLine.contains("{score}")
+            if (onlyMissingPhone || onlyMissingAddress) {
+                continue
+            }
+            var line = rawLine
+            for ((token, replacement) in values) {
+                line = line.replace(token, replacement)
+            }
+            cleanedLines.add(line.trimEnd())
         }
-        return output
+        return cleanedLines.joinToString("\n").trim()
     }
 
     /**

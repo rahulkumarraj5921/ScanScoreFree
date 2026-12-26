@@ -5,6 +5,7 @@ import com.freeomr.scanscore.data.local.ScanResultEntity
 import com.freeomr.scanscore.data.local.SchoolClassEntity
 import com.freeomr.scanscore.data.local.StudentEntity
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -12,7 +13,57 @@ import org.junit.Test
 class ResultMessageTemplateTest {
 
     @Test
-    fun `renders all placeholders with formatted scores and defaults`() {
+    fun `renders Hindi default template with localized status and omits blank coaching contact lines`() {
+        val exam = ExamConfig(
+            id = 7L,
+            title = "Weekly Test",
+            subject = "Physics",
+            className = "Class 10",
+            questionCount = 50
+        )
+        val scan = ScanResultEntity(
+            id = 10L,
+            examId = 7L,
+            studentNameSnapshot = "राहुल कुमार",
+            rollNumber = "012",
+            detectedSetCode = "A",
+            correctCount = 42,
+            wrongCount = 6,
+            skippedCount = 2,
+            totalScore = 42.0,
+            maxScore = 50.0,
+            percentage = 84.0,
+            passed = true,
+            letterGrade = "A"
+        )
+
+        val msgWithoutContact = ResultMessageTemplate.renderMessage(
+            template = ResultMessageTemplate.DEFAULT_TEMPLATE_HINDI,
+            coachingName = "सफलता कोचिंग",
+            exam = exam,
+            scan = scan,
+            rank = 1
+        )
+        assertTrue(msgWithoutContact.contains("नमस्ते राहुल कुमार,"))
+        assertTrue(msgWithoutContact.contains("स्थिति: उत्तीर्ण"))
+        assertFalse(msgWithoutContact.contains("संपर्क:"))
+        assertFalse(msgWithoutContact.contains("पता:"))
+
+        val msgWithContact = ResultMessageTemplate.renderMessage(
+            template = ResultMessageTemplate.DEFAULT_TEMPLATE_HINDI,
+            coachingName = "सफलता कोचिंग",
+            exam = exam,
+            scan = scan,
+            rank = 1,
+            coachingPhone = "9876543210",
+            coachingAddress = "Main Road, Patna"
+        )
+        assertTrue(msgWithContact.contains("संपर्क: 9876543210"))
+        assertTrue(msgWithContact.contains("पता: Main Road, Patna"))
+    }
+
+    @Test
+    fun `renders English placeholders and inserts tokens strictly at cursor selection`() {
         val exam = ExamConfig(
             id = 7L,
             title = "Weekly NEET Test",
@@ -43,11 +94,25 @@ class ResultMessageTemplateTest {
             scan = scan,
             rank = 2
         )
-
         assertEquals(
             "Safalta Coaching | Aman Kumar (Roll 012) | Batch A Weekly NEET Test (Biology) Set B: 44.25/50 (88.5%) #2 [A+] C:45 W:3 S:2 Passed",
             msg
         )
+
+        // Cursor in the middle of text (right after "Hello, ")
+        val (midText, midCursor) = ResultMessageTemplate.insertPlaceholderAtSelection("Hello, marks done", 7, 7, "{name}")
+        assertEquals("Hello, {name} marks done", midText)
+        assertEquals(13, midCursor)
+
+        // Cursor immediately after comma keeps compact formatting (no forced space)
+        val (csvText, csvCursor) = ResultMessageTemplate.insertPlaceholderAtSelection("Roll,", 5, 5, "{name}")
+        assertEquals("Roll,{name}", csvText)
+        assertEquals(11, csvCursor)
+
+        // Replacing highlighted range
+        val (repText, repCursor) = ResultMessageTemplate.insertPlaceholderAtSelection("Roll: OLD!", 6, 9, "{roll}")
+        assertEquals("Roll: {roll}!", repText)
+        assertEquals(12, repCursor)
     }
 
     @Test
@@ -85,7 +150,6 @@ class ResultMessageTemplateTest {
             ResultMessageTemplate.resolveStudentPhone(scanClass10, 1L, "Class 10", listOf(c9, c10, cOtherWs), students)
         )
 
-        // Mismatched studentId whose roll no longer matches must fall back to roll match, never leak wrong student's phone
         val staleIdScan = ScanResultEntity(id = 2L, examId = 1L, studentId = 101L, rollNumber = "99", studentNameSnapshot = "Unknown")
         assertEquals(
             "",

@@ -115,12 +115,14 @@ import com.freeomr.scanscore.data.scanner.HardwareScanCoordinator
 import com.freeomr.scanscore.data.security.BiometricHelper
 import com.freeomr.scanscore.data.security.PinVerifyResult
 import com.freeomr.scanscore.data.security.TeacherLockManager
+import com.freeomr.scanscore.data.update.AppUpdateChecker
+import com.freeomr.scanscore.data.update.AppUpdateInfo
 import com.freeomr.scanscore.domain.model.AttendanceStatus
 import com.freeomr.scanscore.domain.model.MessageChannel
 import com.freeomr.scanscore.domain.model.ResultMessageTemplate
 import com.freeomr.scanscore.ui.MainViewModel
+import com.freeomr.scanscore.ui.components.AppUpdateDialog
 import com.freeomr.scanscore.ui.components.BrandSplashScreen
-import com.freeomr.scanscore.ui.components.BulkResultMessageQueueDialog
 import com.freeomr.scanscore.ui.components.FullAppLockOverlay
 import com.freeomr.scanscore.ui.components.HardwareScannerDialog
 import com.freeomr.scanscore.ui.components.PinUnlockDialog
@@ -135,6 +137,7 @@ import com.freeomr.scanscore.ui.screens.ExamResultsScreen
 import com.freeomr.scanscore.ui.screens.ExamsScreen
 import com.freeomr.scanscore.ui.screens.HomeScreen
 import com.freeomr.scanscore.ui.screens.ManageOrgScreen
+import com.freeomr.scanscore.ui.screens.MessageQueueScreen
 import com.freeomr.scanscore.ui.screens.ReportStudioScreen
 import com.freeomr.scanscore.ui.screens.ScanResultScreen
 import com.freeomr.scanscore.ui.screens.ScanTipsScreen
@@ -155,6 +158,7 @@ private object Routes {
     const val SCANNER = "scanner/{examId}?keyMode={keyMode}"
     const val SCAN_RESULT = "scan_result/{examId}/{scanId}"
     const val EXAM_RESULTS = "exam_results/{examId}"
+    const val MESSAGE_QUEUE = "message_queue/{examId}"
     const val REPORT_STUDIO = "report_studio/{examId}?scanId={scanId}"
     const val MANAGE_ORG = "manage_org"
     const val STUDENTS = "students?className={className}"
@@ -165,6 +169,7 @@ private object Routes {
     fun scanner(examId: Long, keyMode: Boolean = false) = "scanner/$examId?keyMode=$keyMode"
     fun scanResult(examId: Long, scanId: Long) = "scan_result/$examId/$scanId"
     fun examResults(examId: Long) = "exam_results/$examId"
+    fun messageQueue(examId: Long) = "message_queue/$examId"
     fun reportStudio(examId: Long, scanId: Long? = null) = "report_studio/$examId?scanId=${scanId ?: -1L}"
     fun students(className: String = "") = "students?className=${android.net.Uri.encode(className)}"
     fun scanTips(tab: Int = 0) = "scan_tips?tab=$tab"
@@ -289,17 +294,51 @@ fun ScanScoreRootApp(
     var coachingPhone by remember(selectedWorkspaceId) { mutableStateOf(messagePrefs.readCoachingPhone(selectedWorkspaceId)) }
     var coachingAddress by remember(selectedWorkspaceId) { mutableStateOf(messagePrefs.readCoachingAddress(selectedWorkspaceId)) }
     var showMsgTemplateDialog by rememberSaveable { mutableStateOf(false) }
+    var sendingOmrScanId by remember { mutableStateOf<Long?>(null) }
+    var availableUpdate by remember { mutableStateOf<AppUpdateInfo?>(null) }
+    var isCheckingUpdate by remember { mutableStateOf(false) }
     val studentsByClassId = remember(allStudents) { allStudents.groupBy { it.classId } }
     val currentCoachingName = currentWorkspace?.name?.takeIf { it.isNotBlank() } ?: "ScanScore Free"
 
-    fun launchStudentScoreMessage(
+    fun checkForAppUpdates(manual: Boolean) {
+        if (isCheckingUpdate) return
+        isCheckingUpdate = true
+        rootScope.launch(navSafeHandler) {
+            try {
+                val res = AppUpdateChecker.checkForUpdate(context, ignoreSkip = manual)
+                res.onSuccess { info ->
+                    if (info != null) {
+                        availableUpdate = info
+                    } else if (manual) {
+                        vm.showMessage("You are on the latest version (v${BuildConfig.VERSION_NAME}).")
+                    }
+                }.onFailure {
+                    if (manual) {
+                        vm.showMessage("Could not check updates right now. Check your internet connection.")
+                    }
+                }
+            } finally {
+                isCheckingUpdate = false
+            }
+        }
+    }
+
+    LaunchedEffect(showSplash) {
+        if (!showSplash && AppUpdateChecker.shouldRunAutoCheck(context)) {
+            delay(1200L)
+            checkForAppUpdates(manual = false)
+        }
+    }
+
+    fun sendCheckedOmrToWhatsApp(
         examDomain: com.freeomr.scanscore.domain.model.ExamConfig,
+        allScans: List<ScanResultEntity>,
         scan: ScanResultEntity,
         rank: Int,
-        channel: MessageChannel = msgChannel,
         overridePhone: String? = null,
+        requireValidPhone: Boolean = false,
         onMarkedSent: ((Set<Long>) -> Unit)? = null
-    ): Boolean {
+    ) {
         val phone = overridePhone ?: ResultMessageTemplate.resolveStudentPhone(
             scan = scan,
             workspaceId = examDomain.workspaceId,
@@ -307,9 +346,9 @@ fun ScanScoreRootApp(
             classesInWorkspace = workspaceClasses,
             studentsByClassId = studentsByClassId
         )
-        if (!ResultMessageTemplate.isValidPhoneForChannel(phone, channel, msgCountryCode)) {
+        if (requireValidPhone && !ResultMessageTemplate.isValidPhoneForChannel(phone, MessageChannel.WHATSAPP, msgCountryCode)) {
             vm.showMessage("No valid phone saved for ${scan.studentNameSnapshot} (Roll ${scan.rollNumber}). Add it in Students List.")
-            return false
+            return
         }
         val rendered = ResultMessageTemplate.renderMessage(
             template = messagePrefs.readTemplate(examDomain.workspaceId),
@@ -320,19 +359,84 @@ fun ScanScoreRootApp(
             coachingPhone = messagePrefs.readCoachingPhone(examDomain.workspaceId),
             coachingAddress = messagePrefs.readCoachingAddress(examDomain.workspaceId)
         )
-        val launched = when (channel) {
-            MessageChannel.SMS -> ShareAndExportHelper.openSmsComposer(context, phone, rendered)
-            MessageChannel.WHATSAPP -> ShareAndExportHelper.openWhatsAppDirectMessage(context, phone, rendered, msgCountryCode)
+        sendingOmrScanId = scan.id
+        rootScope.launch(navSafeHandler) {
+            try {
+                val imgFile = vm.generateCheckedOmrImageFile(
+                    context = context,
+                    exam = examDomain,
+                    scans = allScans,
+                    selectedScan = scan
+                )
+                val launched = ShareAndExportHelper.shareImageToWhatsAppPhone(
+                    context = context,
+                    imageFile = imgFile,
+                    rawPhone = phone,
+                    captionText = rendered,
+                    defaultCountryCode = msgCountryCode
+                )
+                if (launched && scan.id > 0L) {
+                    val updated = messagePrefs.markScanSent(examDomain.id, scan.id)
+                    onMarkedSent?.invoke(updated)
+                } else if (!launched) {
+                    vm.showMessage("Could not open WhatsApp for this OMR sheet.")
+                }
+            } finally {
+                sendingOmrScanId = null
+            }
         }
+    }
+
+    fun launchStudentScoreMessage(
+        examDomain: com.freeomr.scanscore.domain.model.ExamConfig,
+        allScans: List<ScanResultEntity>,
+        scan: ScanResultEntity,
+        rank: Int,
+        channel: MessageChannel = msgChannel,
+        overridePhone: String? = null,
+        onMarkedSent: ((Set<Long>) -> Unit)? = null
+    ) {
+        if (channel == MessageChannel.WHATSAPP) {
+            sendCheckedOmrToWhatsApp(
+                examDomain = examDomain,
+                allScans = allScans,
+                scan = scan,
+                rank = rank,
+                overridePhone = overridePhone,
+                requireValidPhone = true,
+                onMarkedSent = onMarkedSent
+            )
+            return
+        }
+        val phone = overridePhone ?: ResultMessageTemplate.resolveStudentPhone(
+            scan = scan,
+            workspaceId = examDomain.workspaceId,
+            examClassName = examDomain.className,
+            classesInWorkspace = workspaceClasses,
+            studentsByClassId = studentsByClassId
+        )
+        if (!ResultMessageTemplate.isValidPhoneForChannel(phone, channel, msgCountryCode)) {
+            vm.showMessage("No valid phone saved for ${scan.studentNameSnapshot} (Roll ${scan.rollNumber}). Add it in Students List.")
+            return
+        }
+        val rendered = ResultMessageTemplate.renderMessage(
+            template = messagePrefs.readTemplate(examDomain.workspaceId),
+            coachingName = currentCoachingName,
+            exam = examDomain,
+            scan = scan,
+            rank = rank,
+            coachingPhone = messagePrefs.readCoachingPhone(examDomain.workspaceId),
+            coachingAddress = messagePrefs.readCoachingAddress(examDomain.workspaceId)
+        )
+        val launched = ShareAndExportHelper.openSmsComposer(context, phone, rendered)
         if (launched) {
             if (scan.id > 0L) {
                 val updated = messagePrefs.markScanSent(examDomain.id, scan.id)
                 onMarkedSent?.invoke(updated)
             }
         } else {
-            vm.showMessage("Could not open ${channel.label} for this number. Check that ${channel.label} is installed.")
+            vm.showMessage("Could not open SMS app for this number.")
         }
-        return launched
     }
     val biometricAvailable = remember(context) { BiometricHelper.canUseBiometric(context) }
     var unlockedAtElapsedMs by remember { mutableStateOf<Long?>(null) }
@@ -692,7 +796,10 @@ fun ScanScoreRootApp(
                         onOpenMessageTemplate = {
                             msgTemplate = messagePrefs.readTemplate(selectedWorkspaceId)
                             showMsgTemplateDialog = true
-                        }
+                        },
+                        currentVersionName = BuildConfig.VERSION_NAME,
+                        isCheckingUpdate = isCheckingUpdate,
+                        onCheckForUpdates = { checkForAppUpdates(manual = true) }
                     )
                 }
 
@@ -930,21 +1037,27 @@ fun ScanScoreRootApp(
                                 }
                             },
                             onShareImage = {
-                                vm.shareStudentReportCardImage(
-                                    context = context,
-                                    exam = currentExam.toDomain(),
-                                    scans = (allScansForExam + shownScan).distinctBy { it.id },
-                                    selectedScan = shownScan
+                                val domainExam = currentExam.toDomain()
+                                val pool = (allScansForExam + shownScan).distinctBy { it.id }
+                                val rankedPool = pool.filter { it.attendanceStatus != AttendanceStatus.ABSENT.name }
+                                    .sortedByDescending { it.totalScore }
+                                val rank = rankedPool.indexOfFirst { it.id == shownScan.id }.let { if (it >= 0) it + 1 else 1 }
+                                sendCheckedOmrToWhatsApp(
+                                    examDomain = domainExam,
+                                    allScans = pool,
+                                    scan = shownScan,
+                                    rank = rank,
+                                    requireValidPhone = false
                                 )
                             },
                             onSendMessage = {
                                 val domainExam = currentExam.toDomain()
-                                val rankedPool = (allScansForExam + shownScan)
-                                    .distinctBy { it.id }
+                                val pool = (allScansForExam + shownScan).distinctBy { it.id }
+                                val rankedPool = pool
                                     .filter { it.attendanceStatus != AttendanceStatus.ABSENT.name }
                                     .sortedByDescending { it.totalScore }
                                 val rank = rankedPool.indexOfFirst { it.id == shownScan.id }.let { if (it >= 0) it + 1 else 0 }
-                                launchStudentScoreMessage(domainExam, shownScan, rank)
+                                launchStudentScoreMessage(domainExam, pool, shownScan, rank)
                             },
                             onRescan = {
                                 if (!isCommitting) {
@@ -999,7 +1112,6 @@ fun ScanScoreRootApp(
                             value = vm.buildClassAnalysisAsync(exam.toDomain(), scans)
                         }
                         var showHardwareScanner by rememberSaveable { mutableStateOf(false) }
-                        var showMessageQueue by rememberSaveable { mutableStateOf(false) }
                         var sentScanIds by remember(examId) { mutableStateOf(messagePrefs.readSentScanIds(examId)) }
                         val examDomain = remember(exam) { exam.toDomain() }
                         val presentRanked = remember(scans) {
@@ -1009,33 +1121,8 @@ fun ScanScoreRootApp(
                         val rankMap = remember(presentRanked) {
                             presentRanked.mapIndexed { idx, s -> s.id to (idx + 1) }.toMap()
                         }
-                        val queueItems = remember(presentRanked, rankMap, workspaceClasses, studentsByClassId, sentScanIds, msgTemplate, currentCoachingName, coachingPhone, coachingAddress, examDomain) {
-                            presentRanked.map { s ->
-                                val rank = rankMap[s.id] ?: 1
-                                val phone = ResultMessageTemplate.resolveStudentPhone(
-                                    scan = s,
-                                    workspaceId = examDomain.workspaceId,
-                                    examClassName = examDomain.className,
-                                    classesInWorkspace = workspaceClasses,
-                                    studentsByClassId = studentsByClassId
-                                )
-                                val rendered = ResultMessageTemplate.renderMessage(
-                                    template = msgTemplate,
-                                    coachingName = currentCoachingName,
-                                    exam = examDomain,
-                                    scan = s,
-                                    rank = rank,
-                                    coachingPhone = coachingPhone,
-                                    coachingAddress = coachingAddress
-                                )
-                                QueueStudentMessageItem(
-                                    scan = s,
-                                    rank = rank,
-                                    phone = phone,
-                                    isSent = s.id in sentScanIds,
-                                    renderedMessage = rendered
-                                )
-                            }
+                        LaunchedEffect(examId, scans.size) {
+                            sentScanIds = messagePrefs.readSentScanIds(examId)
                         }
                         ExamResultsScreen(
                             examEntity = exam,
@@ -1056,11 +1143,13 @@ fun ScanScoreRootApp(
                                 )
                             },
                             onShareStudentImage = { scan ->
-                                vm.shareStudentReportCardImage(
-                                    context = context,
-                                    exam = exam.toDomain(),
-                                    scans = scans,
-                                    selectedScan = scan
+                                sendCheckedOmrToWhatsApp(
+                                    examDomain = examDomain,
+                                    allScans = scans,
+                                    scan = scan,
+                                    rank = rankMap[scan.id] ?: 1,
+                                    requireValidPhone = false,
+                                    onMarkedSent = { updated -> sentScanIds = updated }
                                 )
                             },
                             onOpenScanResult = { scanId ->
@@ -1098,60 +1187,18 @@ fun ScanScoreRootApp(
                             },
                             sentMessageCount = sentScanIds.count { id -> presentRanked.any { it.id == id } },
                             onOpenMessageQueue = {
-                                msgTemplate = messagePrefs.readTemplate(examDomain.workspaceId)
-                                sentScanIds = messagePrefs.readSentScanIds(examId)
-                                showMessageQueue = true
+                                navController.navigate(Routes.messageQueue(examId))
                             },
                             onSendSingleMessage = { scan ->
                                 launchStudentScoreMessage(
                                     examDomain = examDomain,
+                                    allScans = scans,
                                     scan = scan,
                                     rank = rankMap[scan.id] ?: 1,
                                     onMarkedSent = { updated -> sentScanIds = updated }
                                 )
                             }
                         )
-                        if (showMessageQueue) {
-                            BulkResultMessageQueueDialog(
-                                examTitle = exam.title,
-                                coachingName = currentCoachingName,
-                                items = queueItems,
-                                selectedChannel = msgChannel,
-                                countryCode = msgCountryCode,
-                                onSelectChannel = { ch ->
-                                    msgChannel = ch
-                                    messagePrefs.saveDefaultChannel(ch)
-                                },
-                                onEditTemplate = {
-                                    msgTemplate = messagePrefs.readTemplate(examDomain.workspaceId)
-                                    showMsgTemplateDialog = true
-                                },
-                                onSendStudent = { item, ch ->
-                                    launchStudentScoreMessage(
-                                        examDomain = examDomain,
-                                        scan = item.scan,
-                                        rank = item.rank,
-                                        channel = ch,
-                                        overridePhone = item.phone,
-                                        onMarkedSent = { updated -> sentScanIds = updated }
-                                    )
-                                },
-                                onToggleSent = { item, markSent ->
-                                    sentScanIds = if (markSent) {
-                                        messagePrefs.markScanSent(examId, item.scan.id)
-                                    } else {
-                                        messagePrefs.unmarkScanSent(examId, item.scan.id)
-                                    }
-                                },
-                                onResetAllSent = {
-                                    messagePrefs.clearExamSentIds(examId)
-                                    sentScanIds = emptySet()
-                                    vm.showMessage("Message sent status reset for this exam.")
-                                },
-                                onOpenStudentsList = { navController.navigate(Routes.students(exam.className)) },
-                                onDismiss = { showMessageQueue = false }
-                            )
-                        }
                         if (showHardwareScanner) {
                             HardwareScannerDialog(
                                 exam = exam.toDomain(),
@@ -1161,6 +1208,95 @@ fun ScanScoreRootApp(
                                 }
                             )
                         }
+                    }
+                }
+
+                composable(
+                    route = Routes.MESSAGE_QUEUE,
+                    arguments = listOf(navArgument("examId") { type = NavType.LongType })
+                ) { entry ->
+                    val examId = entry.arguments?.getLong("examId") ?: 0L
+                    val examEntity by vm.observeExam(examId).collectAsStateWithLifecycle(initialValue = null)
+                    val scans by vm.observeScanResults(examId).collectAsStateWithLifecycle(initialValue = emptyList())
+                    examEntity?.let { exam ->
+                        val examDomain = remember(exam) { exam.toDomain() }
+                        var sentScanIds by remember(examId) { mutableStateOf(messagePrefs.readSentScanIds(examId)) }
+                        val presentRanked = remember(scans) {
+                            scans.filter { it.attendanceStatus != AttendanceStatus.ABSENT.name }
+                                .sortedByDescending { it.totalScore }
+                        }
+                        val rankMap = remember(presentRanked) {
+                            presentRanked.mapIndexed { idx, s -> s.id to (idx + 1) }.toMap()
+                        }
+                        val queueItems = remember(presentRanked, rankMap, workspaceClasses, studentsByClassId, sentScanIds, msgTemplate, currentCoachingName, coachingPhone, coachingAddress, examDomain) {
+                            presentRanked.map { s ->
+                                val rank = rankMap[s.id] ?: 1
+                                val phone = ResultMessageTemplate.resolveStudentPhone(
+                                    scan = s,
+                                    workspaceId = examDomain.workspaceId,
+                                    examClassName = examDomain.className,
+                                    classesInWorkspace = workspaceClasses,
+                                    studentsByClassId = studentsByClassId
+                                )
+                                val rendered = ResultMessageTemplate.renderMessage(
+                                    template = msgTemplate,
+                                    coachingName = currentCoachingName,
+                                    exam = examDomain,
+                                    scan = s,
+                                    rank = rank,
+                                    coachingPhone = coachingPhone,
+                                    coachingAddress = coachingAddress
+                                )
+                                QueueStudentMessageItem(
+                                    scan = s,
+                                    rank = rank,
+                                    phone = phone,
+                                    isSent = s.id in sentScanIds,
+                                    renderedMessage = rendered
+                                )
+                            }
+                        }
+                        MessageQueueScreen(
+                            examTitle = exam.title,
+                            coachingName = currentCoachingName,
+                            items = queueItems,
+                            selectedChannel = msgChannel,
+                            countryCode = msgCountryCode,
+                            sendingScanId = sendingOmrScanId,
+                            onBack = { safePopBackStack() },
+                            onSelectChannel = { ch ->
+                                msgChannel = ch
+                                messagePrefs.saveDefaultChannel(ch)
+                            },
+                            onEditTemplate = {
+                                msgTemplate = messagePrefs.readTemplate(examDomain.workspaceId)
+                                showMsgTemplateDialog = true
+                            },
+                            onSendStudent = { item, ch ->
+                                launchStudentScoreMessage(
+                                    examDomain = examDomain,
+                                    allScans = scans,
+                                    scan = item.scan,
+                                    rank = item.rank,
+                                    channel = ch,
+                                    overridePhone = item.phone,
+                                    onMarkedSent = { updated -> sentScanIds = updated }
+                                )
+                            },
+                            onToggleSent = { item, markSent ->
+                                sentScanIds = if (markSent) {
+                                    messagePrefs.markScanSent(examId, item.scan.id)
+                                } else {
+                                    messagePrefs.unmarkScanSent(examId, item.scan.id)
+                                }
+                            },
+                            onResetAllSent = {
+                                messagePrefs.clearExamSentIds(examId)
+                                sentScanIds = emptySet()
+                                vm.showMessage("Message sent status reset for this exam.")
+                            },
+                            onOpenStudentsList = { navController.navigate(Routes.students(exam.className)) }
+                        )
                     }
                 }
 
@@ -1290,6 +1426,26 @@ fun ScanScoreRootApp(
                 }
             },
             onDismiss = { examPickerPurpose = null }
+        )
+    }
+
+    availableUpdate?.let { info ->
+        AppUpdateDialog(
+            currentVersion = BuildConfig.VERSION_NAME,
+            updateInfo = info,
+            onDownloadUpdate = {
+                val targetUrl = info.apkDownloadUrl ?: info.htmlUrl
+                val opened = ShareAndExportHelper.openExternalUrl(context, targetUrl)
+                if (!opened) {
+                    ShareAndExportHelper.openExternalUrl(context, info.htmlUrl)
+                }
+                availableUpdate = null
+            },
+            onSkipVersion = {
+                AppUpdateChecker.skipTag(context, info.tagName)
+                availableUpdate = null
+            },
+            onDismiss = { availableUpdate = null }
         )
     }
 

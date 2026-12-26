@@ -138,6 +138,7 @@ object ReportPdfGenerator {
         workspace: WorkspaceEntity?,
         options: ReportOptions = ReportOptions(),
         answerKeysBySet: Map<String, Map<Int, Int>> = emptyMap(),
+        overrideRankInfo: Pair<Int, Int>? = null,
         onProgress: (current: Int, total: Int) -> Unit = { _, _ -> }
     ): File {
         val (orderedAll, meritRanks) = sortScansForCheckedExport(scans, options.classSortBy)
@@ -170,7 +171,8 @@ object ReportPdfGenerator {
                     onProgress(idx + 1, totalTargets)
                     val page = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, idx + 1).create())
                     val canvas = page.canvas
-                    val rank = meritRanks[scan.id] ?: (idx + 1)
+                    val rank = overrideRankInfo?.first ?: meritRanks[scan.id] ?: (idx + 1)
+                    val totalRanked = overrideRankInfo?.second ?: orderedAll.size
                     val activeKey = answerKeysBySet[scan.detectedSetCode]
                         ?.takeIf { it.isNotEmpty() }
                         ?: answerKeysBySet["A"]
@@ -196,7 +198,7 @@ object ReportPdfGenerator {
                         )
                     }
                     val textLeft = marginX + logoSize + 9f
-                    val rightChipText = "CHECKED OMR  •  Rank #$rank/${orderedAll.size}"
+                    val rightChipText = "CHECKED OMR  •  Rank #$rank/$totalRanked"
                     val chipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                         color = palette.dark; textSize = 8.2f; typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
                     }
@@ -511,6 +513,73 @@ object ReportPdfGenerator {
         } finally {
             runCatching { logoBmp?.recycle() }
             runCatching { doc.close() }
+        }
+    }
+
+    /**
+     * Renders a single student's Checked OMR Sheet (with green/red/amber rings, branding, rank & score)
+     * as a crisp 2.2x PNG in cacheDir/share_cards so it can be sent directly to the student's WhatsApp number.
+     */
+    fun generateSingleCheckedOmrImage(
+        context: Context,
+        exam: ExamConfig,
+        allScans: List<ScanResultEntity>,
+        workspace: WorkspaceEntity?,
+        singleScan: ScanResultEntity,
+        answerKeysBySet: Map<String, Map<Int, Int>> = emptyMap()
+    ): File {
+        val (orderedAll, meritRanks) = sortScansForCheckedExport(
+            (allScans + singleScan).distinctBy { it.id },
+            "RANK"
+        )
+        val trueRank = meritRanks[singleScan.id] ?: 1
+        val trueTotal = maxOf(1, orderedAll.size)
+
+        val pdfFile = generateCheckedOmrSheetsPdf(
+            context = context,
+            exam = exam,
+            scans = listOf(singleScan),
+            workspace = workspace,
+            options = ReportOptions(includeOrgBranding = true),
+            answerKeysBySet = answerKeysBySet,
+            overrideRankInfo = trueRank to trueTotal
+        )
+        var pfd: ParcelFileDescriptor? = null
+        var renderer: PdfRenderer? = null
+        var page: PdfRenderer.Page? = null
+        var bitmap: Bitmap? = null
+        return try {
+            pfd = ParcelFileDescriptor.open(pdfFile, ParcelFileDescriptor.MODE_READ_ONLY)
+            renderer = PdfRenderer(pfd)
+            if (renderer.pageCount <= 0) {
+                throw IllegalStateException("Rendered checked OMR sheet has no pages")
+            }
+            page = renderer.openPage(0)
+            val outW = (page.width * 2.2f).roundToInt().coerceAtLeast(1080)
+            val outH = (outW.toFloat() * page.height / page.width.coerceAtLeast(1))
+                .roundToInt()
+                .coerceAtLeast(1)
+            val bmp = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            bitmap = bmp
+            bmp.eraseColor(Color.WHITE)
+            page.render(bmp, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+
+            val shareDir = File(context.cacheDir, "share_cards").apply { mkdirs() }
+            pruneOldShareCards(shareDir)
+            val safeRoll = ShareAndExportHelper.sanitizeFilenamePart(singleScan.rollNumber, "Student")
+            val outPng = File(shareDir, "Checked_OMR_${safeRoll}_${System.currentTimeMillis()}.png")
+            FileOutputStream(outPng).use { out ->
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            }
+            outPng
+        } finally {
+            runCatching { page?.close() }
+            runCatching { renderer?.close() }
+            runCatching { pfd?.close() }
+            runCatching {
+                bitmap?.let { if (!it.isRecycled) it.recycle() }
+            }
+            runCatching { pdfFile.delete() }
         }
     }
 

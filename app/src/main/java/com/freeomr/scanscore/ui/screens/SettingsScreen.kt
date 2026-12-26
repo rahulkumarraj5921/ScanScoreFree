@@ -50,6 +50,7 @@ import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Sms
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -119,7 +120,10 @@ fun SettingsScreen(
     onRequestRestore: (launchPicker: () -> Unit) -> Unit,
     onRestoreBackup: (Uri) -> Unit,
     onOpenScanTips: () -> Unit,
-    onOpenMessageTemplate: (() -> Unit)? = null
+    onOpenMessageTemplate: (() -> Unit)? = null,
+    currentVersionName: String = "1.9.33",
+    isCheckingUpdate: Boolean = false,
+    onCheckForUpdates: (() -> Unit)? = null
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val palette = ScanTheme.colors
@@ -546,6 +550,25 @@ fun SettingsScreen(
                         Column {
                             Text("App Manual, OMR Guide & Help", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colorScheme.onSurface)
                             Text("Complete user manual, PDF printing guide & troubleshooting", fontSize = 12.5.sp, color = colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
+            }
+
+            if (onCheckForUpdates != null) {
+                item {
+                    ScanCard(onClick = { if (!isCheckingUpdate) onCheckForUpdates() }) {
+                        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.SystemUpdate, null, tint = colorScheme.primary)
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Check for App Updates", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colorScheme.onSurface)
+                                Text(
+                                    text = if (isCheckingUpdate) "Checking latest release..." else "Current v$currentVersionName • Safe update (keeps all data & backups)",
+                                    fontSize = 12.5.sp,
+                                    color = colorScheme.onSurfaceVariant
+                                )
+                            }
                         }
                     }
                 }

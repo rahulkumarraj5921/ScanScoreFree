@@ -224,6 +224,52 @@ object ShareAndExportHelper {
         )
     }
 
+    /**
+     * Sends a checked OMR sheet PNG (with optional caption text) directly to a student's
+     * WhatsApp / WhatsApp Business chat using the normalized phone JID, falling back safely
+     * to the standard Android image share chooser if WhatsApp is unavailable.
+     */
+    fun shareImageToWhatsAppPhone(
+        context: Context,
+        imageFile: File,
+        rawPhone: String,
+        captionText: String,
+        defaultCountryCode: String = "91"
+    ): Boolean {
+        val uri = uriForFile(context, imageFile)
+        val waDigits = ResultMessageTemplate.normalizePhoneForWhatsApp(rawPhone, defaultCountryCode)
+        if (waDigits != null) {
+            for (pkg in listOf("com.whatsapp", "com.whatsapp.w4b")) {
+                val sentDirect = runCatching {
+                    val intent = Intent(Intent.ACTION_SEND).apply {
+                        type = "image/png"
+                        setPackage(pkg)
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        if (captionText.isNotBlank()) putExtra(Intent.EXTRA_TEXT, captionText)
+                        putExtra("jid", "$waDigits@s.whatsapp.net")
+                        clipData = ClipData.newUri(context.contentResolver, "Checked OMR Sheet", uri)
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    }
+                    context.startActivity(intent)
+                    true
+                }.getOrDefault(false)
+                if (sentDirect) return true
+            }
+        }
+        return runCatching {
+            val fallback = Intent(Intent.ACTION_SEND).apply {
+                type = "image/png"
+                putExtra(Intent.EXTRA_STREAM, uri)
+                if (captionText.isNotBlank()) putExtra(Intent.EXTRA_TEXT, captionText)
+                clipData = ClipData.newUri(context.contentResolver, "Checked OMR Sheet", uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            launchChooser(context, fallback, "Send Checked OMR Sheet")
+            true
+        }.getOrDefault(false)
+    }
+
     fun exportExamCsv(
         context: Context,
         exam: ExamConfig,

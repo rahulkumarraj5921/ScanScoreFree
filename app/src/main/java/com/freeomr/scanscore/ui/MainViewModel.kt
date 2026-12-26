@@ -588,6 +588,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    suspend fun generateCheckedOmrImageFile(
+        context: Context,
+        exam: ExamConfig,
+        scans: List<ScanResultEntity>,
+        selectedScan: ScanResultEntity
+    ): File = withContext(Dispatchers.IO) {
+        val keysBySet = repository.getAnswerKeysBySet(exam.id)
+        ReportPdfGenerator.generateSingleCheckedOmrImage(
+            context = context,
+            exam = exam,
+            allScans = scans,
+            workspace = currentWorkspace.value,
+            singleScan = selectedScan,
+            answerKeysBySet = keysBySet
+        )
+    }
+
     fun exportFullBackup(context: Context) {
         viewModelScope.launch(safeHandler) {
             val file = BackupRestoreManager.exportBackupJson(context, db)

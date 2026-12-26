@@ -114,6 +114,24 @@ object ShareAndExportHelper {
     }
 
     /**
+     * Opens the app's Google Play Store listing safely (native Play Store app first,
+     * falling back cleanly to the HTTPS Play Store web URL with zero crashes).
+     */
+    fun openPlayStoreListing(context: Context): Boolean {
+        val pkg = context.packageName
+        val nativeMarket = runCatching {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=$pkg")).apply {
+                setPackage("com.android.vending")
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+        if (nativeMarket) return true
+        return openExternalUrl(context, "https://play.google.com/store/apps/details?id=$pkg")
+    }
+
+    /**
      * Opens the WhatsApp Channel directly via WhatsApp's native deep-link URI scheme
      * (matching WhatsApp's own "View in WhatsApp" handler), falling back to the canonical
      * https://www.whatsapp.com/channel/... App Link if no direct scheme handler responds.

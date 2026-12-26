@@ -1,6 +1,7 @@
 package com.freeomr.scanscore.data.update
 
 import android.content.Context
+import android.os.Build
 import com.freeomr.scanscore.BuildConfig
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +36,50 @@ object AppUpdateChecker {
         "https://api.github.com/repos/rahulkumarraj5921/ScanScoreFree/releases/latest"
     const val RELEASES_PAGE_URL =
         "https://github.com/rahulkumarraj5921/ScanScoreFree/releases/latest"
+    const val PLAY_STORE_PACKAGE = "com.android.vending"
+
+    fun isInstalledFromPlayStore(context: Context): Boolean {
+        return runCatching {
+            val pm = context.applicationContext.packageManager
+            val pkg = context.applicationContext.packageName
+            val installer = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                pm.getInstallSourceInfo(pkg).installingPackageName
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstallerPackageName(pkg)
+            }
+            installer == PLAY_STORE_PACKAGE
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Returns true when the user is 2 or more releases behind (e.g. 1.9.33 -> 1.9.36 or 1.9.33 -> 2.0.0)
+     * so the dialog highlights jumping straight to the newest version without step-by-step updates.
+     */
+    internal fun isMultiVersionJump(currentVersion: String, remoteTagOrVersion: String): Boolean {
+        val cur = parseVersionParts(currentVersion)
+        val rem = parseVersionParts(remoteTagOrVersion)
+        if (cur.isEmpty() || rem.isEmpty()) return false
+        val cMajor = cur.getOrElse(0) { 0 }
+        val rMajor = rem.getOrElse(0) { 0 }
+        val cMinor = cur.getOrElse(1) { 0 }
+        val rMinor = rem.getOrElse(1) { 0 }
+        val cPatch = cur.getOrElse(2) { 0 }
+        val rPatch = rem.getOrElse(2) { 0 }
+        if (rMajor > cMajor) return true
+        if (rMajor == cMajor && rMinor > cMinor) return true
+        return rMajor == cMajor && rMinor == cMinor && (rPatch - cPatch) >= 2
+    }
+
+    /**
+     * A skipped tag only suppresses that exact tag. Any newer release supersedes it
+     * immediately so skipped users always see the latest available version.
+     */
+    internal fun shouldNotifySkippedTag(skippedTag: String?, remoteTag: String): Boolean {
+        if (skippedTag.isNullOrBlank()) return true
+        if (skippedTag == remoteTag) return false
+        return isRemoteVersionNewer(skippedTag, remoteTag)
+    }
 
     internal fun parseVersionParts(raw: String): List<Int> {
         val cleaned = raw.trim().removePrefix("v").removePrefix("V")
@@ -64,7 +109,8 @@ object AppUpdateChecker {
             if (!root.isJsonObject) return@runCatching null
             val obj = root.asJsonObject
             val isDraft = obj.get("draft")?.takeIf { it.isJsonPrimitive }?.asBoolean ?: false
-            if (isDraft) return@runCatching null
+            val isPrerelease = obj.get("prerelease")?.takeIf { it.isJsonPrimitive }?.asBoolean ?: false
+            if (isDraft || isPrerelease) return@runCatching null
             val tag = obj.get("tag_name")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
             if (tag.isEmpty()) return@runCatching null
             val title = obj.get("name")?.takeIf { it.isJsonPrimitive }?.asString?.trim()
@@ -123,7 +169,12 @@ object AppUpdateChecker {
 
     fun isTagSkipped(context: Context, tagName: String): Boolean {
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        return prefs.getString(KEY_SKIPPED_TAG, null) == tagName
+        val skipped = prefs.getString(KEY_SKIPPED_TAG, null)
+        val shouldNotify = shouldNotifySkippedTag(skipped, tagName)
+        if (shouldNotify && !skipped.isNullOrBlank() && skipped != tagName) {
+            prefs.edit().remove(KEY_SKIPPED_TAG).apply()
+        }
+        return !shouldNotify
     }
 
     fun skipTag(context: Context, tagName: String) {

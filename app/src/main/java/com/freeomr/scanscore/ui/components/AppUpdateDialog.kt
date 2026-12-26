@@ -19,6 +19,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Shop
 import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -36,24 +37,30 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.freeomr.scanscore.data.update.AppUpdateChecker
 import com.freeomr.scanscore.data.update.AppUpdateInfo
 import com.freeomr.scanscore.ui.theme.ScanTheme
 
 /**
- * Clean in-app update prompt shown automatically when a newer GitHub Release exists.
- * Downloads safely via the device browser / official release link (no REQUEST_INSTALL_PACKAGES,
- * 100% Google Play Store compliant) while reassuring users their DB & backups stay intact.
+ * Source-aware, Play Store-safe update dialog:
+ * - Always jumps straight to the single latest release (skipping older intermediate releases).
+ * - If installed from Google Play Store, routes ONLY to Google Play Store (never external APK links).
+ * - If installed directly from GitHub, downloads the newest release in the browser and also offers Play Store.
  */
 @Composable
 fun AppUpdateDialog(
     currentVersion: String,
     updateInfo: AppUpdateInfo,
+    isPlayStoreInstall: Boolean,
     onDownloadUpdate: () -> Unit,
+    onOpenPlayStore: () -> Unit,
     onSkipVersion: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val palette = ScanTheme.colors
+    val isJump = AppUpdateChecker.isMultiVersionJump(currentVersion, updateInfo.latestVersionName)
+
     Dialog(onDismissRequest = onDismiss) {
         Surface(
             shape = RoundedCornerShape(22.dp),
@@ -88,7 +95,7 @@ fun AppUpdateDialog(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "New Update Available",
+                            text = "Latest Update Available",
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             color = colorScheme.onSurface
@@ -100,6 +107,14 @@ fun AppUpdateDialog(
                             color = colorScheme.primary
                         )
                     }
+                }
+
+                if (isJump) {
+                    StatusPill(
+                        text = "Direct jump to latest — skips older updates",
+                        backgroundColor = palette.amberBg,
+                        textColor = palette.amberFg
+                    )
                 }
 
                 Surface(
@@ -130,7 +145,11 @@ fun AppUpdateDialog(
                     ) {
                         Icon(Icons.Rounded.Shield, null, tint = palette.passFg, modifier = Modifier.size(16.dp))
                         Text(
-                            text = "Safe update: all saved exams, results, student lists & backups stay intact.",
+                            text = if (isPlayStoreInstall) {
+                                "Safe Google Play update: all saved exams, results & backups stay intact. If v${updateInfo.latestVersionName} isn't visible yet, review may still be pending."
+                            } else {
+                                "Safe update: all saved exams, results, student lists & backups stay intact."
+                            },
                             fontSize = 11.5.sp,
                             color = colorScheme.onSurface,
                             lineHeight = 15.sp
@@ -139,19 +158,45 @@ fun AppUpdateDialog(
                 }
 
                 Spacer(Modifier.height(2.dp))
-                Button(
-                    onClick = onDownloadUpdate,
-                    modifier = Modifier.fillMaxWidth().height(48.dp),
-                    shape = RoundedCornerShape(12.dp),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = colorScheme.primary,
-                        contentColor = colorScheme.onPrimary
-                    )
-                ) {
-                    Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(6.dp))
-                    Text("Download Update v${updateInfo.latestVersionName}", fontWeight = FontWeight.Bold)
+                if (isPlayStoreInstall) {
+                    Button(
+                        onClick = onOpenPlayStore,
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colorScheme.primary,
+                            contentColor = colorScheme.onPrimary
+                        )
+                    ) {
+                        Icon(Icons.Rounded.Shop, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Update on Play Store", fontWeight = FontWeight.Bold)
+                    }
+                } else {
+                    Button(
+                        onClick = onDownloadUpdate,
+                        modifier = Modifier.fillMaxWidth().height(48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colorScheme.primary,
+                            contentColor = colorScheme.onPrimary
+                        )
+                    ) {
+                        Icon(Icons.Rounded.Download, null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Download Latest v${updateInfo.latestVersionName}", fontWeight = FontWeight.Bold)
+                    }
+                    OutlinedButton(
+                        onClick = onOpenPlayStore,
+                        modifier = Modifier.fillMaxWidth().height(44.dp),
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.Shop, null, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Open on Google Play Store", fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold)
+                    }
                 }
+
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

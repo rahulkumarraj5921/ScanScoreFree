@@ -1429,15 +1429,24 @@ fun ScanScoreRootApp(
         )
     }
 
+    val isPlayStoreInstall = remember(context) { AppUpdateChecker.isInstalledFromPlayStore(context) }
     availableUpdate?.let { info ->
         AppUpdateDialog(
             currentVersion = BuildConfig.VERSION_NAME,
             updateInfo = info,
+            isPlayStoreInstall = isPlayStoreInstall,
             onDownloadUpdate = {
                 val targetUrl = info.apkDownloadUrl ?: info.htmlUrl
                 val opened = ShareAndExportHelper.openExternalUrl(context, targetUrl)
                 if (!opened) {
                     ShareAndExportHelper.openExternalUrl(context, info.htmlUrl)
+                }
+                availableUpdate = null
+            },
+            onOpenPlayStore = {
+                val opened = ShareAndExportHelper.openPlayStoreListing(context)
+                if (!opened) {
+                    vm.showMessage("Could not open Google Play Store on this device.")
                 }
                 availableUpdate = null
             },

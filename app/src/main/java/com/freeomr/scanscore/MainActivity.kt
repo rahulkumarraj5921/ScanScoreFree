@@ -103,20 +103,29 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.freeomr.scanscore.data.export.ReportOptions
+import com.freeomr.scanscore.data.export.ShareAndExportHelper
 import com.freeomr.scanscore.data.local.AnswerKeyDraftStore
 import com.freeomr.scanscore.data.local.AppThemeMode
 import com.freeomr.scanscore.data.local.ExamEntity
 import com.freeomr.scanscore.data.local.JsonCodec
+import com.freeomr.scanscore.data.local.ResultMessagePreferences
+import com.freeomr.scanscore.data.local.ScanResultEntity
 import com.freeomr.scanscore.data.local.ThemePreferences
 import com.freeomr.scanscore.data.scanner.HardwareScanCoordinator
 import com.freeomr.scanscore.data.security.BiometricHelper
 import com.freeomr.scanscore.data.security.PinVerifyResult
 import com.freeomr.scanscore.data.security.TeacherLockManager
+import com.freeomr.scanscore.domain.model.AttendanceStatus
+import com.freeomr.scanscore.domain.model.MessageChannel
+import com.freeomr.scanscore.domain.model.ResultMessageTemplate
 import com.freeomr.scanscore.ui.MainViewModel
 import com.freeomr.scanscore.ui.components.BrandSplashScreen
+import com.freeomr.scanscore.ui.components.BulkResultMessageQueueDialog
 import com.freeomr.scanscore.ui.components.FullAppLockOverlay
 import com.freeomr.scanscore.ui.components.HardwareScannerDialog
 import com.freeomr.scanscore.ui.components.PinUnlockDialog
+import com.freeomr.scanscore.ui.components.QueueStudentMessageItem
+import com.freeomr.scanscore.ui.components.ResultMessageTemplateDialog
 import com.freeomr.scanscore.ui.components.SetupOrChangePinDialog
 import com.freeomr.scanscore.ui.components.StatusPill
 import com.freeomr.scanscore.ui.components.WorkspaceSwitcherPill
@@ -273,6 +282,54 @@ fun ScanScoreRootApp(
     val lifecycleOwner = LocalLifecycleOwner.current
     val lockManager = remember(context) { TeacherLockManager(context) }
     var lockConfig by remember { mutableStateOf(lockManager.readConfig()) }
+    val messagePrefs = remember(context) { ResultMessagePreferences(context) }
+    var msgChannel by remember { mutableStateOf(messagePrefs.readDefaultChannel()) }
+    var msgCountryCode by remember { mutableStateOf(messagePrefs.readCountryCode()) }
+    var msgTemplate by remember(selectedWorkspaceId) { mutableStateOf(messagePrefs.readTemplate(selectedWorkspaceId)) }
+    var showMsgTemplateDialog by rememberSaveable { mutableStateOf(false) }
+    val studentsByClassId = remember(allStudents) { allStudents.groupBy { it.classId } }
+    val currentCoachingName = currentWorkspace?.name?.takeIf { it.isNotBlank() } ?: "ScanScore Free"
+
+    fun launchStudentScoreMessage(
+        examDomain: com.freeomr.scanscore.domain.model.ExamConfig,
+        scan: ScanResultEntity,
+        rank: Int,
+        channel: MessageChannel = msgChannel,
+        overridePhone: String? = null,
+        onMarkedSent: ((Set<Long>) -> Unit)? = null
+    ): Boolean {
+        val phone = overridePhone ?: ResultMessageTemplate.resolveStudentPhone(
+            scan = scan,
+            workspaceId = examDomain.workspaceId,
+            examClassName = examDomain.className,
+            classesInWorkspace = workspaceClasses,
+            studentsByClassId = studentsByClassId
+        )
+        if (!ResultMessageTemplate.isValidPhoneForChannel(phone, channel, msgCountryCode)) {
+            vm.showMessage("No valid phone saved for ${scan.studentNameSnapshot} (Roll ${scan.rollNumber}). Add it in Students List.")
+            return false
+        }
+        val rendered = ResultMessageTemplate.renderMessage(
+            template = messagePrefs.readTemplate(examDomain.workspaceId),
+            coachingName = currentCoachingName,
+            exam = examDomain,
+            scan = scan,
+            rank = rank
+        )
+        val launched = when (channel) {
+            MessageChannel.SMS -> ShareAndExportHelper.openSmsComposer(context, phone, rendered)
+            MessageChannel.WHATSAPP -> ShareAndExportHelper.openWhatsAppDirectMessage(context, phone, rendered, msgCountryCode)
+        }
+        if (launched) {
+            if (scan.id > 0L) {
+                val updated = messagePrefs.markScanSent(examDomain.id, scan.id)
+                onMarkedSent?.invoke(updated)
+            }
+        } else {
+            vm.showMessage("Could not open ${channel.label} for this number. Check that ${channel.label} is installed.")
+        }
+        return launched
+    }
     val biometricAvailable = remember(context) { BiometricHelper.canUseBiometric(context) }
     var unlockedAtElapsedMs by remember { mutableStateOf<Long?>(null) }
     var wentBackgroundAtElapsedMs by remember { mutableStateOf<Long?>(null) }
@@ -627,7 +684,11 @@ fun ScanScoreRootApp(
                             }
                         },
                         onRestoreBackup = { uri -> vm.restoreFullBackup(context, uri) },
-                        onOpenScanTips = { navController.navigate(Routes.scanTips(0)) }
+                        onOpenScanTips = { navController.navigate(Routes.scanTips(0)) },
+                        onOpenMessageTemplate = {
+                            msgTemplate = messagePrefs.readTemplate(selectedWorkspaceId)
+                            showMsgTemplateDialog = true
+                        }
                     )
                 }
 
@@ -872,6 +933,15 @@ fun ScanScoreRootApp(
                                     selectedScan = shownScan
                                 )
                             },
+                            onSendMessage = {
+                                val domainExam = currentExam.toDomain()
+                                val rankedPool = (allScansForExam + shownScan)
+                                    .distinctBy { it.id }
+                                    .filter { it.attendanceStatus != AttendanceStatus.ABSENT.name }
+                                    .sortedByDescending { it.totalScore }
+                                val rank = rankedPool.indexOfFirst { it.id == shownScan.id }.let { if (it >= 0) it + 1 else 0 }
+                                launchStudentScoreMessage(domainExam, shownScan, rank)
+                            },
                             onRescan = {
                                 if (!isCommitting) {
                                     if (activeSavedId == 0L) {
@@ -925,6 +995,42 @@ fun ScanScoreRootApp(
                             value = vm.buildClassAnalysisAsync(exam.toDomain(), scans)
                         }
                         var showHardwareScanner by rememberSaveable { mutableStateOf(false) }
+                        var showMessageQueue by rememberSaveable { mutableStateOf(false) }
+                        var sentScanIds by remember(examId) { mutableStateOf(messagePrefs.readSentScanIds(examId)) }
+                        val examDomain = remember(exam) { exam.toDomain() }
+                        val presentRanked = remember(scans) {
+                            scans.filter { it.attendanceStatus != AttendanceStatus.ABSENT.name }
+                                .sortedByDescending { it.totalScore }
+                        }
+                        val rankMap = remember(presentRanked) {
+                            presentRanked.mapIndexed { idx, s -> s.id to (idx + 1) }.toMap()
+                        }
+                        val queueItems = remember(presentRanked, rankMap, workspaceClasses, studentsByClassId, sentScanIds, msgTemplate, currentCoachingName, examDomain) {
+                            presentRanked.map { s ->
+                                val rank = rankMap[s.id] ?: 1
+                                val phone = ResultMessageTemplate.resolveStudentPhone(
+                                    scan = s,
+                                    workspaceId = examDomain.workspaceId,
+                                    examClassName = examDomain.className,
+                                    classesInWorkspace = workspaceClasses,
+                                    studentsByClassId = studentsByClassId
+                                )
+                                val rendered = ResultMessageTemplate.renderMessage(
+                                    template = msgTemplate,
+                                    coachingName = currentCoachingName,
+                                    exam = examDomain,
+                                    scan = s,
+                                    rank = rank
+                                )
+                                QueueStudentMessageItem(
+                                    scan = s,
+                                    rank = rank,
+                                    phone = phone,
+                                    isSent = s.id in sentScanIds,
+                                    renderedMessage = rendered
+                                )
+                            }
+                        }
                         ExamResultsScreen(
                             examEntity = exam,
                             scans = scans,
@@ -983,8 +1089,63 @@ fun ScanScoreRootApp(
                                     exam = exam.toDomain(),
                                     scans = scans
                                 )
+                            },
+                            sentMessageCount = sentScanIds.count { id -> presentRanked.any { it.id == id } },
+                            onOpenMessageQueue = {
+                                msgTemplate = messagePrefs.readTemplate(examDomain.workspaceId)
+                                sentScanIds = messagePrefs.readSentScanIds(examId)
+                                showMessageQueue = true
+                            },
+                            onSendSingleMessage = { scan ->
+                                launchStudentScoreMessage(
+                                    examDomain = examDomain,
+                                    scan = scan,
+                                    rank = rankMap[scan.id] ?: 1,
+                                    onMarkedSent = { updated -> sentScanIds = updated }
+                                )
                             }
                         )
+                        if (showMessageQueue) {
+                            BulkResultMessageQueueDialog(
+                                examTitle = exam.title,
+                                coachingName = currentCoachingName,
+                                items = queueItems,
+                                selectedChannel = msgChannel,
+                                countryCode = msgCountryCode,
+                                onSelectChannel = { ch ->
+                                    msgChannel = ch
+                                    messagePrefs.saveDefaultChannel(ch)
+                                },
+                                onEditTemplate = {
+                                    msgTemplate = messagePrefs.readTemplate(examDomain.workspaceId)
+                                    showMsgTemplateDialog = true
+                                },
+                                onSendStudent = { item, ch ->
+                                    launchStudentScoreMessage(
+                                        examDomain = examDomain,
+                                        scan = item.scan,
+                                        rank = item.rank,
+                                        channel = ch,
+                                        overridePhone = item.phone,
+                                        onMarkedSent = { updated -> sentScanIds = updated }
+                                    )
+                                },
+                                onToggleSent = { item, markSent ->
+                                    sentScanIds = if (markSent) {
+                                        messagePrefs.markScanSent(examId, item.scan.id)
+                                    } else {
+                                        messagePrefs.unmarkScanSent(examId, item.scan.id)
+                                    }
+                                },
+                                onResetAllSent = {
+                                    messagePrefs.clearExamSentIds(examId)
+                                    sentScanIds = emptySet()
+                                    vm.showMessage("Message sent status reset for this exam.")
+                                },
+                                onOpenStudentsList = { navController.navigate(Routes.students(exam.className)) },
+                                onDismiss = { showMessageQueue = false }
+                            )
+                        }
                         if (showHardwareScanner) {
                             HardwareScannerDialog(
                                 exam = exam.toDomain(),
@@ -1114,6 +1275,26 @@ fun ScanScoreRootApp(
                 }
             },
             onDismiss = { examPickerPurpose = null }
+        )
+    }
+
+    if (showMsgTemplateDialog) {
+        ResultMessageTemplateDialog(
+            coachingName = currentCoachingName,
+            initialTemplate = messagePrefs.readTemplate(selectedWorkspaceId),
+            initialChannel = msgChannel,
+            initialCountryCode = msgCountryCode,
+            onSave = { template, ch, cc ->
+                messagePrefs.saveTemplate(selectedWorkspaceId, template)
+                messagePrefs.saveDefaultChannel(ch)
+                messagePrefs.saveCountryCode(cc)
+                msgTemplate = messagePrefs.readTemplate(selectedWorkspaceId)
+                msgChannel = ch
+                msgCountryCode = cc
+                showMsgTemplateDialog = false
+                vm.showMessage("Result message template saved.")
+            },
+            onDismiss = { showMsgTemplateDialog = false }
         )
     }
 

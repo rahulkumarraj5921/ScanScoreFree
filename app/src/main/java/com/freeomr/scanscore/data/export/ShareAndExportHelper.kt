@@ -20,12 +20,14 @@ import com.freeomr.scanscore.data.local.StudentEntity
 import com.freeomr.scanscore.data.local.WorkspaceEntity
 import com.freeomr.scanscore.domain.model.AttendanceStatus
 import com.freeomr.scanscore.domain.model.ExamConfig
+import com.freeomr.scanscore.domain.model.ResultMessageTemplate
 import com.freeomr.scanscore.domain.model.StudentRosterParser
 import com.freeomr.scanscore.domain.omr.GradingEngine
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
+import java.net.URLEncoder
 
 object ShareAndExportHelper {
 
@@ -60,6 +62,43 @@ object ShareAndExportHelper {
     internal fun buildWhatsAppChannelNativeUriString(channelCode: String): String {
         val code = sanitizeChannelCode(channelCode)
         return "whatsapp://channel/$code"
+    }
+
+    internal fun buildWhatsAppDirectSendUrl(waDigits: String, message: String): String {
+        val cleanDigits = waDigits.filter { it.isDigit() }
+        val encoded = URLEncoder.encode(message, "UTF-8").replace("+", "%20")
+        return "https://api.whatsapp.com/send?phone=$cleanDigits&text=$encoded"
+    }
+
+    /**
+     * Play Store-safe SMS composer intent (ACTION_SENDTO smsto:).
+     * Requires zero SEND_SMS permission; opens pre-filled message for the exact student.
+     */
+    fun openSmsComposer(context: Context, rawPhone: String, message: String): Boolean {
+        val normalized = ResultMessageTemplate.normalizePhoneForSms(rawPhone) ?: return false
+        return runCatching {
+            val intent = Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:$normalized")).apply {
+                putExtra("sms_body", message)
+                if (context !is android.app.Activity) addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+            true
+        }.getOrDefault(false)
+    }
+
+    /**
+     * Opens a pre-filled WhatsApp chat directly to the student's normalized phone number
+     * (compatible with both WhatsApp and WhatsApp Business).
+     */
+    fun openWhatsAppDirectMessage(
+        context: Context,
+        rawPhone: String,
+        message: String,
+        defaultCountryCode: String = "91"
+    ): Boolean {
+        val waDigits = ResultMessageTemplate.normalizePhoneForWhatsApp(rawPhone, defaultCountryCode) ?: return false
+        val url = buildWhatsAppDirectSendUrl(waDigits, message)
+        return openExternalUrl(context, url)
     }
 
     fun openExternalUrl(context: Context, url: String): Boolean {

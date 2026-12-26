@@ -36,6 +36,7 @@ import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -89,6 +90,7 @@ fun ScanResultScreen(
     onSaveDraft: (() -> Unit)? = null,
     onDownloadPdf: (() -> Unit)? = null,
     onShareImage: (() -> Unit)? = null,
+    onSendMessage: (() -> Unit)? = null,
     onRescan: () -> Unit,
     onNextStudent: () -> Unit,
     onUpdateScan: (rollNumber: String?, setCode: String?, marked: Map<Int, List<Int>>?, studentName: String?) -> Unit
@@ -191,6 +193,11 @@ fun ScanResultScreen(
             if (onShareImage != null) {
                 IconButton(onClick = onShareImage) {
                     Icon(Icons.Rounded.Share, contentDescription = "Share Report Card Image", tint = colorScheme.primary)
+                }
+            }
+            if (onSendMessage != null) {
+                IconButton(onClick = onSendMessage) {
+                    Icon(Icons.Rounded.Sms, contentDescription = "Send Score Message", tint = colorScheme.primary)
                 }
             }
         }

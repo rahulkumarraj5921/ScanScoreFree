@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Sync
 import androidx.compose.material.icons.automirrored.rounded.ShowChart
 import androidx.compose.material.icons.rounded.SwapVert
@@ -121,7 +122,10 @@ fun ExamResultsScreen(
     onOpenStudentsList: (() -> Unit)? = null,
     onSyncStudentNames: (() -> Unit)? = null,
     checkedOmrExportProgress: String? = null,
-    onDownloadAllCheckedOmr: (() -> Unit)? = null
+    onDownloadAllCheckedOmr: (() -> Unit)? = null,
+    sentMessageCount: Int = 0,
+    onOpenMessageQueue: (() -> Unit)? = null,
+    onSendSingleMessage: ((ScanResultEntity) -> Unit)? = null
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val palette = ScanTheme.colors
@@ -312,6 +316,59 @@ fun ExamResultsScreen(
                             color = colorScheme.primary
                         )
                     }
+                }
+            }
+        }
+
+        if (onOpenMessageQueue != null) {
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                onClick = { if (presentScans.isNotEmpty()) onOpenMessageQueue() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = ScanTouchTargets.MinSize)
+                    .padding(horizontal = 16.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = if (presentScans.isNotEmpty()) colorScheme.surface else colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, if (presentScans.isNotEmpty()) colorScheme.primary.copy(alpha = 0.4f) else colorScheme.outline)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Rounded.Sms,
+                        contentDescription = null,
+                        tint = if (presentScans.isNotEmpty()) colorScheme.primary else colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (sentMessageCount > 0) {
+                                "Send Result Messages ($sentMessageCount/${presentScans.size} sent)"
+                            } else {
+                                "Send Result Messages (SMS / WhatsApp)"
+                            },
+                            fontSize = 12.8.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (presentScans.isNotEmpty()) colorScheme.onSurface else colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Custom coaching template • 1-tap queue for all students",
+                            fontSize = 11.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    StatusPill(
+                        "Send",
+                        if (presentScans.isNotEmpty()) colorScheme.primaryContainer else colorScheme.surfaceVariant,
+                        if (presentScans.isNotEmpty()) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
@@ -539,9 +596,63 @@ fun ExamResultsScreen(
                             onInspect = { onOpenScanResult(scan.id) },
                             onViewReport = { onDownloadStudentPdf(scan) },
                             onWhatsApp = { onShareStudentImage(scan) },
+                            onSendMessage = onSendSingleMessage?.let { cb -> { cb(scan) } },
                             onDelete = { onDeleteScan(scan) }
                         )
                     }
+                }
+            }
+        }
+
+        if (onOpenMessageQueue != null) {
+            Spacer(Modifier.height(6.dp))
+            Surface(
+                onClick = { if (presentScans.isNotEmpty()) onOpenMessageQueue() },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = ScanTouchTargets.MinSize)
+                    .padding(horizontal = 16.dp),
+                shape = RoundedCornerShape(12.dp),
+                color = if (presentScans.isNotEmpty()) colorScheme.surface else colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, if (presentScans.isNotEmpty()) colorScheme.primary.copy(alpha = 0.4f) else colorScheme.outline)
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Rounded.Sms,
+                        contentDescription = null,
+                        tint = if (presentScans.isNotEmpty()) colorScheme.primary else colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(19.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (sentMessageCount > 0) {
+                                "Send Result Messages ($sentMessageCount/${presentScans.size} sent)"
+                            } else {
+                                "Send Result Messages (SMS / WhatsApp)"
+                            },
+                            fontSize = 12.8.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (presentScans.isNotEmpty()) colorScheme.onSurface else colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "Custom coaching template • 1-tap queue for all students",
+                            fontSize = 11.sp,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    StatusPill(
+                        "Send",
+                        if (presentScans.isNotEmpty()) colorScheme.primaryContainer else colorScheme.surfaceVariant,
+                        if (presentScans.isNotEmpty()) colorScheme.onPrimaryContainer else colorScheme.onSurfaceVariant
+                    )
                 }
             }
         } else {
@@ -882,6 +993,7 @@ private fun RankedStudentCard(
     onInspect: () -> Unit,
     onViewReport: () -> Unit,
     onWhatsApp: () -> Unit,
+    onSendMessage: (() -> Unit)? = null,
     onDelete: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -960,6 +1072,9 @@ private fun RankedStudentCard(
                     DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
                         DropdownMenuItem(text = { Text("Inspect / Correct Bubbles") }, onClick = { menuOpen = false; onInspect() })
                         DropdownMenuItem(text = { Text("Share on WhatsApp") }, onClick = { menuOpen = false; onWhatsApp() })
+                        if (onSendMessage != null) {
+                            DropdownMenuItem(text = { Text("Send Score Message (SMS/WA)") }, onClick = { menuOpen = false; onSendMessage() })
+                        }
                         DropdownMenuItem(
                             text = { Text("Delete Scan", color = colorScheme.error) },
                             leadingIcon = { Icon(Icons.Rounded.Delete, null, tint = colorScheme.error) },
@@ -980,31 +1095,43 @@ private fun RankedStudentCard(
             Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
+                horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.End),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (onSendMessage != null) {
+                    OutlinedButton(
+                        onClick = onSendMessage,
+                        modifier = Modifier.heightIn(min = ScanTouchTargets.MinSize),
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                        border = BorderStroke(1.dp, colorScheme.outline)
+                    ) {
+                        Icon(Icons.Rounded.Sms, null, modifier = Modifier.size(15.dp), tint = colorScheme.primary)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Msg", fontSize = 12.sp, color = colorScheme.primary, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                    }
+                }
                 OutlinedButton(
                     onClick = onWhatsApp,
                     modifier = Modifier.heightIn(min = ScanTouchTargets.MinSize),
                     shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     border = BorderStroke(1.dp, colorScheme.outline)
                 ) {
                     Icon(Icons.Rounded.Share, null, modifier = Modifier.size(15.dp), tint = colorScheme.primary)
-                    Spacer(Modifier.width(5.dp))
-                    Text("WhatsApp", fontSize = 12.5.sp, color = colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.width(4.dp))
+                    Text("Card", fontSize = 12.sp, color = colorScheme.primary, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
-                Spacer(Modifier.width(8.dp))
                 OutlinedButton(
                     onClick = onViewReport,
                     modifier = Modifier.heightIn(min = ScanTouchTargets.MinSize),
                     shape = RoundedCornerShape(10.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
                     border = BorderStroke(1.dp, colorScheme.outline)
                 ) {
                     Icon(Icons.Rounded.PictureAsPdf, null, modifier = Modifier.size(15.dp), tint = colorScheme.error)
-                    Spacer(Modifier.width(5.dp))
-                    Text("Result PDF", fontSize = 12.5.sp, color = colorScheme.onSurface, fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.width(4.dp))
+                    Text("PDF", fontSize = 12.sp, color = colorScheme.onSurface, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 }
             }
         }

@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.PrivacyTip
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.School
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -117,7 +118,8 @@ fun SettingsScreen(
     onExportBackup: () -> Unit,
     onRequestRestore: (launchPicker: () -> Unit) -> Unit,
     onRestoreBackup: (Uri) -> Unit,
-    onOpenScanTips: () -> Unit
+    onOpenScanTips: () -> Unit,
+    onOpenMessageTemplate: (() -> Unit)? = null
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val palette = ScanTheme.colors
@@ -515,6 +517,21 @@ fun SettingsScreen(
                                 Icon(Icons.Rounded.Restore, null, modifier = Modifier.size(17.dp))
                                 Spacer(Modifier.width(6.dp))
                                 Text("Restore")
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (onOpenMessageTemplate != null) {
+                item {
+                    ScanCard(onClick = onOpenMessageTemplate) {
+                        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.Sms, null, tint = colorScheme.primary)
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Result Message Template (SMS / WA)", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = colorScheme.onSurface)
+                                Text("Customize coaching message for student marks • Play Store safe", fontSize = 12.5.sp, color = colorScheme.onSurfaceVariant)
                             }
                         }
                     }

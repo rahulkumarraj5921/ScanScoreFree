@@ -163,6 +163,13 @@ class EsclProtocolTest {
             "http://192.168.1.45:8080/eSCL/ScanJobs/42",
             EsclProtocol.resolveJobLocationUrl("http://192.168.1.45:8080/eSCL/ScanJobs", "42")
         )
+        var rejectedCrossOrigin = false
+        try {
+            EsclProtocol.resolveJobLocationUrl("http://192.168.1.45:8080/eSCL/ScanJobs", "http://169.254.169.254/latest/meta-data/")
+        } catch (_: SecurityException) {
+            rejectedCrossOrigin = true
+        }
+        assertTrue("Expected cross-origin Location header hijack to be rejected", rejectedCrossOrigin)
     }
 
     @Test
@@ -254,7 +261,9 @@ class EsclProtocolTest {
 
         try {
             val port = serverSocket.localPort
-            val connectRes = EsclNetworkClient.connectManual("127.0.0.1:$port")
+            // Default production mode blocks loopback SSRF targets
+            assertTrue(EsclNetworkClient.connectManual("127.0.0.1:$port").exceptionOrNull() is SecurityException)
+            val connectRes = EsclNetworkClient.connectManual("127.0.0.1:$port", allowLoopbackForTesting = true)
             assertTrue("Expected manual connect to mock eSCL server: ${connectRes.exceptionOrNull()}", connectRes.isSuccess)
             val scanner = connectRes.getOrThrow()
             assertEquals("Test Epson ADF Wi-Fi", scanner.name)
@@ -265,6 +274,7 @@ class EsclProtocolTest {
                 scanner = scanner,
                 preferredSource = EsclInputSource.ADF,
                 onProgressStatus = {},
+                allowLoopbackForTesting = true,
                 onDocumentPage = { doc -> receivedPages.add(doc) }
             )
             assertTrue("Expected ADF eSCL job to succeed: ${scanRes.exceptionOrNull()}", scanRes.isSuccess)
@@ -383,7 +393,7 @@ class EsclProtocolTest {
 
         val tempCacheDir = Files.createTempDirectory("escl_queue_test").toFile()
         try {
-            val scanner = EsclNetworkClient.connectManual("127.0.0.1:${serverSocket.localPort}").getOrThrow()
+            val scanner = EsclNetworkClient.connectManual("127.0.0.1:${serverSocket.localPort}", allowLoopbackForTesting = true).getOrThrow()
             val cfg = EsclProtocol.pickScanConfig(scanner.capabilities, EsclInputSource.ADF)
             assertEquals("Photo", cfg.intent)
 
@@ -393,6 +403,7 @@ class EsclProtocolTest {
                 preferredSource = EsclInputSource.ADF,
                 cacheDir = tempCacheDir,
                 onProgressStatus = {},
+                allowLoopbackForTesting = true,
                 onDocumentPage = { doc ->
                     delay(15)
                     received.add(doc)
@@ -581,13 +592,14 @@ class EsclProtocolTest {
 
         val tempCacheDir = Files.createTempDirectory("escl_32_test").toFile()
         try {
-            val scanner = EsclNetworkClient.connectManual("127.0.0.1:${serverSocket.localPort}").getOrThrow()
+            val scanner = EsclNetworkClient.connectManual("127.0.0.1:${serverSocket.localPort}", allowLoopbackForTesting = true).getOrThrow()
             val received = ArrayList<EsclScannedDocument>(32)
             val res = EsclNetworkClient.executeScanJob(
                 scanner = scanner,
                 preferredSource = EsclInputSource.ADF,
                 cacheDir = tempCacheDir,
                 onProgressStatus = {},
+                allowLoopbackForTesting = true,
                 onDocumentPage = { doc ->
                     delay(10)
                     received.add(doc)
@@ -710,13 +722,14 @@ class EsclProtocolTest {
         }
 
         try {
-            val scanner = EsclNetworkClient.connectManual("127.0.0.1:${serverSocket.localPort}").getOrThrow()
+            val scanner = EsclNetworkClient.connectManual("127.0.0.1:${serverSocket.localPort}", allowLoopbackForTesting = true).getOrThrow()
             val received = ArrayList<EsclScannedDocument>()
             val res = EsclNetworkClient.executeScanJob(
                 scanner = scanner,
                 preferredSource = EsclInputSource.ADF,
                 onProgressStatus = {},
                 onDuplicatePageSkipped = { c -> dupCallbackCount.set(c) },
+                allowLoopbackForTesting = true,
                 onDocumentPage = { doc -> received.add(doc) }
             )
             assertTrue("Expected replay-guarded scan to succeed: ${res.exceptionOrNull()}", res.isSuccess)

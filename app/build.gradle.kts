@@ -16,8 +16,8 @@ android {
         applicationId = "com.freeomr.scanscore"
         minSdk = 24
         targetSdk = 35
-        versionCode = 44
-        versionName = "1.9.34"
+        versionCode = 45
+        versionName = "1.9.35"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

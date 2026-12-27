@@ -1,6 +1,7 @@
 package com.freeomr.scanscore.data.local
 
 import android.content.Context
+import com.freeomr.scanscore.data.security.FieldEncryptor
 import com.freeomr.scanscore.domain.model.MessageChannel
 import com.freeomr.scanscore.domain.model.ResultMessageTemplate
 
@@ -27,37 +28,49 @@ class ResultMessagePreferences(context: Context) {
         }
     }
 
-    fun readCoachingPhone(workspaceId: Long): String =
-        prefs.getString(keyCoachingPhone(workspaceId), null)
+    fun readCoachingPhone(workspaceId: Long): String {
+        val wsVal = prefs.getString(keyCoachingPhone(workspaceId), null)
+            ?.let { FieldEncryptor.decrypt(it) }
             ?.takeIf { it.isNotBlank() }
-            ?: prefs.getString(KEY_FALLBACK_ORG_PHONE, "").orEmpty()
+        if (wsVal != null) return wsVal
+        return prefs.getString(KEY_FALLBACK_ORG_PHONE, null)
+            ?.let { FieldEncryptor.decrypt(it) }
+            .orEmpty()
+    }
 
     fun saveCoachingPhone(workspaceId: Long?, phone: String) {
         val clean = phone.trim()
+        val encrypted = if (clean.isEmpty()) "" else FieldEncryptor.encrypt(clean)
         val editor = prefs.edit()
         if (workspaceId != null && workspaceId > 0L) {
             if (clean.isEmpty()) editor.remove(keyCoachingPhone(workspaceId))
-            else editor.putString(keyCoachingPhone(workspaceId), clean)
+            else editor.putString(keyCoachingPhone(workspaceId), encrypted)
         }
         if (clean.isEmpty()) editor.remove(KEY_FALLBACK_ORG_PHONE)
-        else editor.putString(KEY_FALLBACK_ORG_PHONE, clean)
+        else editor.putString(KEY_FALLBACK_ORG_PHONE, encrypted)
         editor.apply()
     }
 
-    fun readCoachingAddress(workspaceId: Long): String =
-        prefs.getString(keyCoachingAddress(workspaceId), null)
+    fun readCoachingAddress(workspaceId: Long): String {
+        val wsVal = prefs.getString(keyCoachingAddress(workspaceId), null)
+            ?.let { FieldEncryptor.decrypt(it) }
             ?.takeIf { it.isNotBlank() }
-            ?: prefs.getString(KEY_FALLBACK_ORG_ADDRESS, "").orEmpty()
+        if (wsVal != null) return wsVal
+        return prefs.getString(KEY_FALLBACK_ORG_ADDRESS, null)
+            ?.let { FieldEncryptor.decrypt(it) }
+            .orEmpty()
+    }
 
     fun saveCoachingAddress(workspaceId: Long?, address: String) {
         val clean = address.trim()
+        val encrypted = if (clean.isEmpty()) "" else FieldEncryptor.encrypt(clean)
         val editor = prefs.edit()
         if (workspaceId != null && workspaceId > 0L) {
             if (clean.isEmpty()) editor.remove(keyCoachingAddress(workspaceId))
-            else editor.putString(keyCoachingAddress(workspaceId), clean)
+            else editor.putString(keyCoachingAddress(workspaceId), encrypted)
         }
         if (clean.isEmpty()) editor.remove(KEY_FALLBACK_ORG_ADDRESS)
-        else editor.putString(KEY_FALLBACK_ORG_ADDRESS, clean)
+        else editor.putString(KEY_FALLBACK_ORG_ADDRESS, encrypted)
         editor.apply()
     }
 

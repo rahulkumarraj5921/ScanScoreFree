@@ -3,12 +3,14 @@ package com.freeomr.scanscore.data.update
 import android.content.Context
 import android.os.Build
 import com.freeomr.scanscore.BuildConfig
+import com.freeomr.scanscore.data.security.ClientRateLimiter
+import com.freeomr.scanscore.data.security.NetworkSecurityGuard
 import com.google.gson.JsonParser
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
-import java.net.HttpURLConnection
 import java.net.URL
+import javax.net.ssl.HttpsURLConnection
 
 data class AppUpdateInfo(
     val latestVersionName: String,
@@ -37,6 +39,11 @@ object AppUpdateChecker {
     const val RELEASES_PAGE_URL =
         "https://github.com/rahulkumarraj5921/ScanScoreFree/releases/latest"
     const val PLAY_STORE_PACKAGE = "com.android.vending"
+    private val manualCheckLimiter = ClientRateLimiter(
+        minIntervalMs = 10_000L,
+        maxCallsPerWindow = 5,
+        windowMs = 60_000L
+    )
 
     fun isInstalledFromPlayStore(context: Context): Boolean {
         return runCatching {
@@ -126,7 +133,7 @@ object AppUpdateChecker {
                     val asset = elem.asJsonObject
                     val name = asset.get("name")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
                     val dlUrl = asset.get("browser_download_url")?.takeIf { it.isJsonPrimitive }?.asString?.trim().orEmpty()
-                    if (name.endsWith(".apk", ignoreCase = true) && dlUrl.startsWith("https://")) {
+                    if (name.endsWith(".apk", ignoreCase = true) && NetworkSecurityGuard.isAllowedUpdateUrl(dlUrl)) {
                         apkUrl = dlUrl
                         break
                     }
@@ -137,7 +144,7 @@ object AppUpdateChecker {
                 tagName = tag,
                 releaseTitle = title,
                 releaseNotes = summarizeNotes(body),
-                htmlUrl = if (htmlUrl.startsWith("https://")) htmlUrl else RELEASES_PAGE_URL,
+                htmlUrl = if (NetworkSecurityGuard.isAllowedUpdateUrl(htmlUrl)) htmlUrl else RELEASES_PAGE_URL,
                 apkDownloadUrl = apkUrl
             )
         }.getOrNull()
@@ -186,12 +193,23 @@ object AppUpdateChecker {
         context: Context,
         ignoreSkip: Boolean = false
     ): Result<AppUpdateInfo?> = withContext(Dispatchers.IO) {
+        if (ignoreSkip && !manualCheckLimiter.tryAcquire()) {
+            return@withContext Result.failure(
+                IllegalStateException("Please wait a few seconds before checking for updates again.")
+            )
+        }
+        if (!NetworkSecurityGuard.isAllowedUpdateUrl(LATEST_RELEASE_API_URL)) {
+            return@withContext Result.failure(SecurityException("Blocked disallowed update server URL."))
+        }
+
         val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         prefs.edit().putLong(KEY_LAST_CHECK_MS, System.currentTimeMillis()).apply()
 
-        var conn: HttpURLConnection? = null
+        var conn: HttpsURLConnection? = null
         try {
-            conn = (URL(LATEST_RELEASE_API_URL).openConnection() as HttpURLConnection).apply {
+            val rawConn = URL(LATEST_RELEASE_API_URL).openConnection()
+            conn = (rawConn as? HttpsURLConnection
+                ?: throw SecurityException("Update check requires strict HTTPS transport.")).apply {
                 requestMethod = "GET"
                 instanceFollowRedirects = false
                 connectTimeout = 5000

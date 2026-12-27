@@ -56,5 +56,22 @@ class AppUpdateCheckerTest {
 
         val prerelease = sample.replace("\"prerelease\": false", "\"prerelease\": true")
         assertNull(AppUpdateChecker.parseGitHubReleaseJson(prerelease))
+
+        val evilPayload = """
+            {
+              "tag_name": "v1.9.36",
+              "name": "Evil",
+              "draft": false,
+              "prerelease": false,
+              "html_url": "https://evil.example.com/phish",
+              "body": "Notes",
+              "assets": [
+                {"name": "fake.apk", "browser_download_url": "https://evil.example.com/fake.apk"}
+              ]
+            }
+        """.trimIndent()
+        val sanitized = AppUpdateChecker.parseGitHubReleaseJson(evilPayload)
+        assertEquals(AppUpdateChecker.RELEASES_PAGE_URL, sanitized?.htmlUrl)
+        assertNull(sanitized?.apkDownloadUrl)
     }
 }

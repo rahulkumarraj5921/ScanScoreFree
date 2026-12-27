@@ -1,5 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <network-security-config>
-    <!-- Allow local LAN HTTP communication required by Mopria / AirScan (_uscan._tcp) printers and scanners -->
-    <base-config cleartextTrafficPermitted="true" />
+    <!-- Strict HTTPS + system CAs only for all public endpoints used by update checks & links -->
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">github.com</domain>
+        <domain includeSubdomains="true">api.github.com</domain>
+        <domain includeSubdomains="true">githubusercontent.com</domain>
+        <domain includeSubdomains="true">whatsapp.com</domain>
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </domain-config>
+
+    <!-- Local LAN HTTP is required by Mopria / AirScan (_uscan._tcp) printers & scanners;
+         NetworkSecurityGuard strictly blocks public WAN, loopback, and metadata targets in code. -->
+    <base-config cleartextTrafficPermitted="true">
+        <trust-anchors>
+            <certificates src="system" />
+        </trust-anchors>
+    </base-config>
 </network-security-config>

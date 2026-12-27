@@ -5,6 +5,8 @@ import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.net.wifi.WifiManager
 import android.os.Build
+import com.freeomr.scanscore.data.security.ClientRateLimiter
+import com.freeomr.scanscore.data.security.NetworkSecurityGuard
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
@@ -285,22 +287,27 @@ object EsclProtocol {
 
     fun resolveJobLocationUrl(scanJobsUrl: String, locationHeader: String): String {
         val loc = locationHeader.trim()
-        if (loc.startsWith("http://", ignoreCase = true) || loc.startsWith("https://", ignoreCase = true)) {
-            return loc.trimEnd('/')
-        }
-        val baseUri = runCatching { URI(scanJobsUrl.trimEnd('/') + "/") }.getOrNull()
-            ?: return "${scanJobsUrl.trimEnd('/')}/${loc.trimStart('/')}"
-        return runCatching {
-            if (loc.startsWith("/")) {
-                URI(baseUri.scheme, baseUri.userInfo, baseUri.host, baseUri.port, loc, null, null)
-                    .toString()
-                    .trimEnd('/')
-            } else {
-                baseUri.resolve(loc).toString().trimEnd('/')
+        val resolved = if (loc.startsWith("http://", ignoreCase = true) || loc.startsWith("https://", ignoreCase = true)) {
+            loc.trimEnd('/')
+        } else {
+            val baseUri = runCatching { URI(scanJobsUrl.trimEnd('/') + "/") }.getOrNull()
+                ?: return "${scanJobsUrl.trimEnd('/')}/${loc.trimStart('/')}"
+            runCatching {
+                if (loc.startsWith("/")) {
+                    URI(baseUri.scheme, baseUri.userInfo, baseUri.host, baseUri.port, loc, null, null)
+                        .toString()
+                        .trimEnd('/')
+                } else {
+                    baseUri.resolve(loc).toString().trimEnd('/')
+                }
+            }.getOrElse {
+                "${scanJobsUrl.trimEnd('/')}/${loc.trimStart('/')}"
             }
-        }.getOrElse {
-            "${scanJobsUrl.trimEnd('/')}/${loc.trimStart('/')}"
         }
+        if (!NetworkSecurityGuard.isSameOrigin(scanJobsUrl, resolved)) {
+            throw SecurityException("Rejected cross-origin scanner job Location URL")
+        }
+        return resolved
     }
 
     fun parseCapabilitiesXml(xml: String): EsclScannerCapabilities {
@@ -524,12 +531,25 @@ object EsclNetworkClient {
 
     private const val SERVICE_HTTP = "_uscan._tcp."
     private const val SERVICE_HTTPS = "_uscans._tcp."
+    private val manualConnectLimiter = ClientRateLimiter(
+        minIntervalMs = 700L,
+        maxCallsPerWindow = 10,
+        windowMs = 15_000L
+    )
+    private val discoveryLimiter = ClientRateLimiter(
+        minIntervalMs = 1_500L,
+        maxCallsPerWindow = 6,
+        windowMs = 20_000L
+    )
 
     suspend fun discoverWifiScanners(
         context: Context,
         timeoutMs: Long = 4000L,
         onScannerFound: (DiscoveredEsclScanner) -> Unit = {}
     ): List<DiscoveredEsclScanner> = withContext(Dispatchers.IO) {
+        if (!discoveryLimiter.tryAcquire()) {
+            return@withContext emptyList()
+        }
         val nsd = context.applicationContext.getSystemService(Context.NSD_SERVICE) as? NsdManager
             ?: return@withContext emptyList()
         val wifiMgr = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as? WifiManager
@@ -611,10 +631,13 @@ object EsclNetworkClient {
                     )
                     // Avoid duplicates if the same printer announces both _uscan._tcp and _uscans._tcp
                     if (scanners.containsKey(hostAddr)) continue
-                    val probed = probeBaseUrl(baseUrl, resolved.serviceName, hostAddr, isManual = false)
+                    if (!NetworkSecurityGuard.validateEsclUrl(baseUrl, allowLoopbackForTesting = false)) continue
+                    val probed = probeBaseUrl(baseUrl, resolved.serviceName, hostAddr, isManual = false, allowLoopbackForTesting = false)
                     val finalScanner = probed ?: if (useHttps) {
                         val httpFallback = EsclProtocol.normalizeBaseUrl(hostAddr, port = 80, rsPath = rsPath, useHttps = false)
-                        probeBaseUrl(httpFallback, resolved.serviceName, hostAddr, isManual = false)
+                        if (NetworkSecurityGuard.validateEsclUrl(httpFallback, allowLoopbackForTesting = false)) {
+                            probeBaseUrl(httpFallback, resolved.serviceName, hostAddr, isManual = false, allowLoopbackForTesting = false)
+                        } else null
                     } else null
                     if (finalScanner != null) {
                         scanners[hostAddr] = finalScanner
@@ -647,16 +670,32 @@ object EsclNetworkClient {
         return legacy?.hostAddress?.substringBefore('%')
     }
 
-    suspend fun connectManual(rawHostOrUrl: String): Result<DiscoveredEsclScanner> = withContext(Dispatchers.IO) {
+    suspend fun connectManual(
+        rawHostOrUrl: String,
+        allowLoopbackForTesting: Boolean = false
+    ): Result<DiscoveredEsclScanner> = withContext(Dispatchers.IO) {
+        if (!allowLoopbackForTesting && !manualConnectLimiter.tryAcquire()) {
+            return@withContext Result.failure(
+                IllegalStateException("Too many connection attempts. Wait a second and try again.")
+            )
+        }
         val candidates = EsclProtocol.candidateUrlsForManualHost(rawHostOrUrl)
         if (candidates.isEmpty()) {
             return@withContext Result.failure(IllegalArgumentException("Enter a valid Wi-Fi printer IP or eSCL URL (e.g. 192.168.1.45)"))
         }
+        val safeCandidates = candidates.filter {
+            NetworkSecurityGuard.validateEsclUrl(it, allowLoopbackForTesting = allowLoopbackForTesting)
+        }
+        if (safeCandidates.isEmpty()) {
+            return@withContext Result.failure(
+                SecurityException("Blocked unsafe address. Enter a local Wi-Fi printer IP (e.g. 192.168.1.45).")
+            )
+        }
         var lastError: String? = null
-        for (baseUrl in candidates) {
+        for (baseUrl in safeCandidates) {
             coroutineContext.ensureActive()
             val host = runCatching { URI(baseUrl).host ?: rawHostOrUrl.trim() }.getOrDefault(rawHostOrUrl.trim())
-            val found = probeBaseUrl(baseUrl, "Wi-Fi Scanner ($host)", host, isManual = true)
+            val found = probeBaseUrl(baseUrl, "Wi-Fi Scanner ($host)", host, isManual = true, allowLoopbackForTesting = allowLoopbackForTesting)
             if (found != null) {
                 return@withContext Result.success(found)
             }
@@ -669,9 +708,12 @@ object EsclNetworkClient {
         )
     }
 
-    suspend fun refreshStatus(baseUrl: String): EsclScannerStatus? = withContext(Dispatchers.IO) {
+    suspend fun refreshStatus(
+        baseUrl: String,
+        allowLoopbackForTesting: Boolean = false
+    ): EsclScannerStatus? = withContext(Dispatchers.IO) {
         runCatching {
-            val statusResp = httpGetBytes("$baseUrl/ScannerStatus", timeoutMs = 4500)
+            val statusResp = httpGetBytes("$baseUrl/ScannerStatus", timeoutMs = 4500, allowLoopbackForTesting = allowLoopbackForTesting)
             if (statusResp.first in 200..299) {
                 EsclProtocol.parseStatusXml(String(statusResp.second, Charsets.UTF_8))
             } else null
@@ -682,15 +724,16 @@ object EsclNetworkClient {
         baseUrl: String,
         fallbackName: String,
         hostAddr: String,
-        isManual: Boolean
+        isManual: Boolean,
+        allowLoopbackForTesting: Boolean
     ): DiscoveredEsclScanner? {
         return runCatching {
-            val (code, body) = httpGetBytes("$baseUrl/ScannerCapabilities", timeoutMs = 4200)
+            val (code, body) = httpGetBytes("$baseUrl/ScannerCapabilities", timeoutMs = 4200, allowLoopbackForTesting = allowLoopbackForTesting)
             if (code !in 200..299 || body.isEmpty()) return@runCatching null
             val xml = String(body, Charsets.UTF_8)
             val caps = EsclProtocol.parseCapabilitiesXml(xml)
             val status = runCatching {
-                val (sCode, sBody) = httpGetBytes("$baseUrl/ScannerStatus", timeoutMs = 3000)
+                val (sCode, sBody) = httpGetBytes("$baseUrl/ScannerStatus", timeoutMs = 3000, allowLoopbackForTesting = allowLoopbackForTesting)
                 if (sCode in 200..299) EsclProtocol.parseStatusXml(String(sBody, Charsets.UTF_8)) else null
             }.getOrNull()
             DiscoveredEsclScanner(
@@ -735,13 +778,15 @@ object EsclNetworkClient {
         cacheDir: File? = null,
         onProgressStatus: (String) -> Unit,
         onDuplicatePageSkipped: (Int) -> Unit = {},
+        allowLoopbackForTesting: Boolean = false,
         onDocumentPage: suspend (EsclScannedDocument) -> Unit
     ): Result<Int> = withContext(Dispatchers.IO) {
         var jobUrl: String? = null
         try {
+            NetworkSecurityGuard.requireSafeEsclUrl(scanner.baseUrl, allowLoopbackForTesting = allowLoopbackForTesting)
             val baseConfig = EsclProtocol.pickScanConfig(scanner.capabilities, preferredSource)
             onProgressStatus("Checking scanner status (${baseConfig.inputSource.label})...")
-            val currentStatus = refreshStatus(scanner.baseUrl)
+            val currentStatus = refreshStatus(scanner.baseUrl, allowLoopbackForTesting = allowLoopbackForTesting)
             if (currentStatus != null) {
                 if (currentStatus.hasAdfError && baseConfig.inputSource == EsclInputSource.ADF) {
                     return@withContext Result.failure(IllegalStateException("Printer ADF error: ${currentStatus.adfState}. Clear feeder and retry."))
@@ -754,15 +799,15 @@ object EsclNetworkClient {
             onProgressStatus("Starting ${baseConfig.dpi} DPI scan (${baseConfig.inputSource.label})...")
             val scanJobsEndpoint = "${scanner.baseUrl.trimEnd('/')}/ScanJobs"
             var activeConfig = baseConfig
-            var postResult = httpPostXml(scanJobsEndpoint, EsclProtocol.buildScanSettingsXml(activeConfig), timeoutMs = 15000)
+            var postResult = httpPostXml(scanJobsEndpoint, EsclProtocol.buildScanSettingsXml(activeConfig), timeoutMs = 15000, allowLoopbackForTesting = allowLoopbackForTesting)
             // Fallback cleanly if strict scanner firmware rejects Photo intent or explicit Duplex tag
             if ((postResult.first == 400 || postResult.first == 422) && activeConfig.intent != "Document") {
                 activeConfig = activeConfig.copy(intent = "Document")
-                postResult = httpPostXml(scanJobsEndpoint, EsclProtocol.buildScanSettingsXml(activeConfig), timeoutMs = 15000)
+                postResult = httpPostXml(scanJobsEndpoint, EsclProtocol.buildScanSettingsXml(activeConfig), timeoutMs = 15000, allowLoopbackForTesting = allowLoopbackForTesting)
             }
             if ((postResult.first == 400 || postResult.first == 422) && activeConfig.duplex != null) {
                 activeConfig = activeConfig.copy(duplex = null)
-                postResult = httpPostXml(scanJobsEndpoint, EsclProtocol.buildScanSettingsXml(activeConfig), timeoutMs = 15000)
+                postResult = httpPostXml(scanJobsEndpoint, EsclProtocol.buildScanSettingsXml(activeConfig), timeoutMs = 15000, allowLoopbackForTesting = allowLoopbackForTesting)
             }
             val (postCode, postLocation, postErrBody) = postResult
 
@@ -798,7 +843,7 @@ object EsclNetworkClient {
 
                     suspend fun shouldKeepPollingAfterNoPage(): Boolean {
                         if (activeConfig.inputSource == EsclInputSource.PLATEN) return false
-                        val st = runCatching { refreshStatus(scanner.baseUrl) }.getOrNull()
+                        val st = runCatching { refreshStatus(scanner.baseUrl, allowLoopbackForTesting = allowLoopbackForTesting) }.getOrNull()
                         if (st != null && st.hasAdfError) {
                             pullError.compareAndSet(
                                 null,
@@ -856,11 +901,11 @@ object EsclNetworkClient {
                                 )
                             }
                             val docResp = try {
-                                httpGetBytesWithContentType(nextDocUrl, timeoutMs = 120000)
+                                httpGetBytesWithContentType(nextDocUrl, timeoutMs = 120000, allowLoopbackForTesting = allowLoopbackForTesting)
                             } catch (ce: CancellationException) {
                                 throw ce
                             } catch (t: Throwable) {
-                                val st = runCatching { refreshStatus(scanner.baseUrl) }.getOrNull()
+                                val st = runCatching { refreshStatus(scanner.baseUrl, allowLoopbackForTesting = allowLoopbackForTesting) }.getOrNull()
                                 val jobInfo = st?.findJob(activeJobUrl)
                                 val stillActive = jobInfo?.jobState?.let {
                                     it.equals("Processing", ignoreCase = true) || it.equals("Pending", ignoreCase = true)
@@ -1016,7 +1061,7 @@ object EsclNetworkClient {
         } finally {
             val activeJob = jobUrl
             if (!activeJob.isNullOrBlank()) {
-                runCatching { httpDelete(activeJob) }
+                runCatching { httpDelete(activeJob, allowLoopbackForTesting = allowLoopbackForTesting) }
             }
         }
     }
@@ -1047,12 +1092,21 @@ object EsclNetworkClient {
         return out.toByteArray()
     }
 
-    private fun httpGetBytes(urlStr: String, timeoutMs: Int): Pair<Int, ByteArray> {
-        val r = httpGetBytesWithContentType(urlStr, timeoutMs)
+    private fun httpGetBytes(
+        urlStr: String,
+        timeoutMs: Int,
+        allowLoopbackForTesting: Boolean
+    ): Pair<Int, ByteArray> {
+        val r = httpGetBytesWithContentType(urlStr, timeoutMs, allowLoopbackForTesting)
         return r.code to r.bytes
     }
 
-    private fun httpGetBytesWithContentType(urlStr: String, timeoutMs: Int): HttpBinaryResponse {
+    private fun httpGetBytesWithContentType(
+        urlStr: String,
+        timeoutMs: Int,
+        allowLoopbackForTesting: Boolean
+    ): HttpBinaryResponse {
+        NetworkSecurityGuard.requireSafeEsclUrl(urlStr, allowLoopbackForTesting = allowLoopbackForTesting)
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "GET"
             instanceFollowRedirects = false
@@ -1079,7 +1133,13 @@ object EsclNetworkClient {
         }
     }
 
-    private fun httpPostXml(urlStr: String, xmlBody: String, timeoutMs: Int): Triple<Int, String?, String> {
+    private fun httpPostXml(
+        urlStr: String,
+        xmlBody: String,
+        timeoutMs: Int,
+        allowLoopbackForTesting: Boolean
+    ): Triple<Int, String?, String> {
+        NetworkSecurityGuard.requireSafeEsclUrl(urlStr, allowLoopbackForTesting = allowLoopbackForTesting)
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             instanceFollowRedirects = false
@@ -1103,7 +1163,8 @@ object EsclNetworkClient {
         }
     }
 
-    private fun httpDelete(urlStr: String) {
+    private fun httpDelete(urlStr: String, allowLoopbackForTesting: Boolean) {
+        NetworkSecurityGuard.requireSafeEsclUrl(urlStr, allowLoopbackForTesting = allowLoopbackForTesting)
         val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
             requestMethod = "DELETE"
             instanceFollowRedirects = false
